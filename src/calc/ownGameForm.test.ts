@@ -1,23 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import { ownGameError, type OwnGame } from '../poker/ownGame'
 import {
+  boardCount,
   canAddOwnGame,
   canAddRound,
   canRemoveRound,
   fromHandAllowed,
   fromHandChoices,
+  hiLoHint,
+  lowChoiceOf,
   OWN_GAME_NEW,
+  OWN_LOW_LABELS,
   ownFormError,
   ownGameFormOf,
   ownGameLine,
   ownGameOf,
   ownSeatsLine,
+  preBoardChoices,
   putOwnGame,
   removeOwnGame,
   upChoices,
   withDeck,
+  withHiLo,
   withHole,
+  withLowMax,
   withoutRound,
+  withPreBoard,
   withRound,
   withRoundCards,
   type OwnGameForm,
@@ -104,6 +112,60 @@ describe('форма своей игры (#225)', () => {
     expect(ownGameLine({ ...OMAHA6, up: 2 })).toBe('6 карт (2 открытые), ровно 2 из руки · стол 3-1-1 · пот-лимит · до 7 игроков')
     expect(ownGameLine({ ...OMAHA6, hole: 7, up: 5 })).toContain('7 карт (5 открытых),')
     expect(ownGameLine({ ...OMAHA6, up: 0 })).toBe(ownGameLine(OMAHA6))
+  })
+
+  it('квалификатор лоу (#331): «Без · 7 · 8 · 9» — только при хай/лоу; 8 — без поля; галочка снята — квалификатора нет', () => {
+    expect(OWN_LOW_LABELS.map(([, label]) => label)).toEqual(['Без', '7', '8', '9'])
+    const on = withHiLo(OMAHA6, true)
+    expect(lowChoiceOf(on)).toBe(8)
+    expect(withLowMax(OMAHA6, 9)).toEqual(OMAHA6) // без хай/лоу — не меняется
+    const nine = withLowMax(on, 9)
+    expect(nine.lowMax).toBe(9)
+    expect(lowChoiceOf(nine)).toBe(9)
+    expect(ownGameOf(nine, 'own-a').lowMax).toBe(9)
+    expect(ownGameOf(withLowMax(on, null), 'own-a').lowMax).toBeNull()
+    // 8 — без поля: такое описание прочтут телефоны до #331
+    expect(withLowMax(nine, 8)).not.toHaveProperty('lowMax')
+    expect(ownGameOf(withLowMax(nine, 8), 'own-a')).not.toHaveProperty('lowMax')
+    // Снять галочку или взять колоду 36 — квалификатор уходит с хай/лоу
+    expect(withHiLo(nine, false)).not.toHaveProperty('lowMax')
+    expect(withDeck(nine, 36)).not.toHaveProperty('lowMax')
+    expect(ownGameOf({ ...OMAHA6, lowMax: 9 }, 'own-a')).not.toHaveProperty('lowMax')
+    expect(ownGameError(ownGameOf(withLowMax(on, 7), 'own-a'))).toBeNull()
+    // Подпись под полем — по выбранному квалификатору
+    expect(hiLoHint(on)).toContain('пяти разным картам не старше восьмёрки')
+    expect(hiLoHint(nine)).toContain('пяти разным картам не старше девятки')
+    expect(hiLoHint(withLowMax(on, null))).toContain('любым пяти картам разных рангов, без порога')
+    expect(hiLoHint({ ...OMAHA6, deck: 36 })).toBe('Только с колодой 52: в 36 картах лоу не собрать.')
+  })
+
+  it('карта стола с руками (#331): «Нет · 1»; нет — без поля; лишняя карта стола — ошибка под кругами; ровно N и места — с ней', () => {
+    expect(preBoardChoices()).toEqual([0, 1])
+    const one = withPreBoard({ ...OMAHA6, board: [2, 1, 1] }, 1)
+    expect(one.preBoard).toBe(1)
+    expect(ownGameOf(one, 'own-a').preBoard).toBe(1)
+    expect(ownFormError(one)).toBeNull()
+    expect(withPreBoard(one, 0)).not.toHaveProperty('preBoard')
+    expect(ownGameOf(withPreBoard(one, 0), 'own-a')).not.toHaveProperty('preBoard')
+    expect(withPreBoard(one, 5).preBoard).toBe(1)
+    // 1 и 3-1-1 — шесть карт стола
+    expect(ownFormError(withPreBoard(OMAHA6, 1))).toEqual({ field: 'board', text: '„Омаха-6“: карт стола — от 3 до 5, а не 6' })
+    expect(boardCount(one)).toBe(5)
+    expect(canAddRound({ ...one, board: [2, 1] })).toBe(true)
+    expect(canAddRound({ ...one, board: [3, 1] })).toBe(false)
+    expect(fromHandAllowed({ board: [3], preBoard: 1 }, 1)).toBe(true)
+    expect(ownSeatsLine({ ...one, hole: 7 })).toBe('За столом — до 6 игроков')
+  })
+
+  it('строка игры (#331): «хай/лоу 9», «хай/лоу без квалиф.», «1 карта стола с руками»; 8 и без карты — как раньше', () => {
+    const hl = withHiLo({ ...OMAHA6, hole: 5 }, true)
+    expect(ownGameLine(hl)).toBe('5 карт, ровно 2 из руки · стол 3-1-1 · пот-лимит · хай/лоу · до 9 игроков')
+    expect(ownGameLine(withLowMax(hl, 9))).toContain(' · хай/лоу 9 · ')
+    expect(ownGameLine(withLowMax(hl, 7))).toContain(' · хай/лоу 7 · ')
+    expect(ownGameLine(withLowMax(hl, null))).toContain(' · хай/лоу без квалиф. · ')
+    expect(ownGameLine(withPreBoard(withLowMax({ ...hl, board: [2, 1, 1] }, 9), 1))).toBe(
+      '5 карт, ровно 2 из руки · стол 2-1-1 · 1 карта стола с руками · пот-лимит · хай/лоу 9 · до 9 игроков',
+    )
   })
 
   it('список: та же игра — на своём месте, новая — в конец, не больше восьми', () => {

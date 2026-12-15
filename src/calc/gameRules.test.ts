@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gameRules, RULE_DECK_36, RULE_HI_LO, RULE_LOW_STRAIGHT_36, RULE_POT, RULE_SHORT_ORDER } from './gameRules'
+import { gameRules, hiLoRule, RULE_DECK_36, RULE_HI_LO, RULE_LOW_STRAIGHT_36, RULE_POT, RULE_PRE_BOARD, RULE_SHORT_ORDER } from './gameRules'
 import { HELP_VALUES, helpSections } from '../screens/helpText'
 import { ownGameError, type OwnGame } from '../poker/ownGame'
 import { DEFAULT_SETTINGS, type Settings } from '../poker/table'
@@ -92,6 +92,31 @@ describe('правила игры за столом (#277)', () => {
     ])
     expect(RULE_HI_LO).toContain('лоу «восьмёрка или ниже»')
     expect(RULE_HI_LO).toContain('лоу нет — весь банк старшей')
+  })
+
+  it('своя хай/лоу (#331): квалификатор — в строке делёжа; «8» — как раньше', () => {
+    const hl = { hole: 4, fromHand: 2, hiLo: true } as const
+    expect(gameRules(own(hl))?.lines).toContain(RULE_HI_LO)
+    expect(gameRules(own({ ...hl, lowMax: 9 }))?.lines).toContain(hiLoRule(9))
+    expect(hiLoRule(9)).toBe('Хай/лоу: банк пополам — старшей руке и лоу «девятка или ниже»; лоу нет — весь банк старшей')
+    expect(hiLoRule(7)).toContain('лоу «семёрка или ниже»')
+    expect(gameRules(own({ ...hl, lowMax: null }))?.lines).toContain(
+      'Хай/лоу: банк пополам — старшей руке и лоу без порога — любые пять разных рангов; лоу нет — весь банк старшей',
+    )
+  })
+
+  it('своя с картой стола с руками (#331): строкой перед кругами стола', () => {
+    const rules = gameRules(own({ name: 'Куршевель', hole: 5, fromHand: 2, preBoard: 1, board: [2, 1, 1], limit: 'pot' }))
+    expect(rules?.lines).toEqual([
+      '5 карт на руках',
+      'Рука — ровно 2 из руки и 3 со стола, как в омахе',
+      RULE_PRE_BOARD,
+      'Стол: после раздачи — 2 карты, затем 1 и 1',
+      RULE_POT,
+      'За столом — до 9 игроков',
+    ])
+    expect(RULE_PRE_BOARD).toBe('1 карта стола сдаётся с руками и открыта до первых торгов')
+    expect(gameRules(own({ board: [2, 1, 1] }))?.lines).not.toContain(RULE_PRE_BOARD)
   })
 
   it('своя: стол 3-1-1 — как в холдеме, 2-2-1 и один круг — строкой', () => {
