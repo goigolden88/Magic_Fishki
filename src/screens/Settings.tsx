@@ -43,10 +43,12 @@ import {
   OWN_LIMIT_LABELS,
   OWN_LOW_LABELS,
   OWN_ORDER_LABELS,
+  OWN_PRESETS,
   ownFormError,
   ownGameFormOf,
   ownGameLine,
   ownGameOf,
+  ownPresetOf,
   ownSeatsLine,
   preBoardChoices,
   preBoardLabel,
@@ -59,6 +61,7 @@ import {
   withLowMax,
   withoutRound,
   withPreBoard,
+  withPreset,
   withRound,
   withRoundCards,
   type OwnField,
@@ -1020,6 +1023,7 @@ function OwnGamesCard({ games, onChange }: { games: OwnGame[]; onChange: (games:
         <OwnGameEditor
           key={editing}
           initial={current ? ownGameFormOf(current) : OWN_GAME_NEW}
+          presets={!current}
           onSave={save}
           onDelete={current ? remove : null}
           onCancel={() => setEditing(null)}
@@ -1055,9 +1059,11 @@ const OWN_HOLES = Array.from({ length: OWN_HOLE_MAX - OWN_HOLE_MIN + 1 }, (_, i)
 const OWN_ROUND_CARDS = Array.from({ length: OWN_ROUND_MAX }, (_, i) => i + 1)
 
 // Правка одной своей игры: поля кнопками, как в форме комнаты; ошибка — под своим полем, «Сохранить» тогда
-// неактивна. onDelete null — игра ещё не сохранена
+// неактивна. onDelete null — игра ещё не сохранена. presets — ряд «Готовые игры» (#332): только у новой игры;
+// выбранная — та, с которой поля совпадают (ownPresetOf), её описание — под рядом
 function OwnGameEditor(props: {
   initial: OwnGameForm
+  presets: boolean
   onSave: (form: OwnGameForm) => void
   onDelete: (() => void) | null
   onCancel: () => void
@@ -1072,8 +1078,24 @@ function OwnGameEditor(props: {
     if (!error) props.onSave(form)
   }
 
+  const preset = props.presets ? ownPresetOf(form) : null
+
   return (
     <form className="own-editor" onSubmit={submit}>
+      {props.presets && (
+        <fieldset className="players-pick">
+          <legend className="muted">Готовые игры</legend>
+          <div className="row own-presets">
+            {OWN_PRESETS.map((p) => (
+              <Pick key={p.form.name} on={preset === p} onClick={() => setForm(withPreset(p))}>
+                {p.form.name}
+              </Pick>
+            ))}
+          </div>
+          <p className="muted">{preset ? preset.about : 'Касание заполнит все поля и название — дальше их можно поменять.'}</p>
+        </fieldset>
+      )}
+
       <label className="field">
         Название
         <input value={form.name} maxLength={OWN_NAME_MAX} onChange={(e) => set({ name: e.target.value })} />

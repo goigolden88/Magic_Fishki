@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatBB, formatNumber, formatRub } from '../calc/format'
+import { OWN_PRESETS } from '../calc/ownGameForm'
 import { allHelpSections, HELP_VALUES, helpGroups, helpSections, OWN_SERVER_DOC, type HelpValues } from './helpText'
 
 // Вместо чисел — метка: цифра в выводе значит, что число вписано в текст руками
@@ -92,6 +93,7 @@ const PLACEHOLDERS: HelpValues = {
   ownPreBoardLineExample: '‹строка своей игры с картой с руками›',
   ownPreBoardChoices: '‹кнопки карты с руками›',
   ownLowChoices: '‹кнопки квалификатора›',
+  ownPresets: '‹готовые игры›',
   ownServerDoc: '‹свой сервер›',
   syncQuiet: '‹тишина синхронизации›',
   syncGap: '‹возврат не чаще›',
@@ -337,6 +339,8 @@ describe('справка', () => {
       ownPreBoardLineExample: '«5 карт, ровно 2 из руки · стол 2-1-1 · 1 карта стола с руками · пот-лимит · хай/лоу 9 · до 9 игроков»',
       ownPreBoardChoices: '«Нет» или «1»',
       ownLowChoices: '«Без», «7», «8» или «9»',
+      // Готовые игры (#332) — из тех же данных, что ряд в редакторе: «Омаха-5» — омаха на пять карт: …
+      ownPresets: OWN_PRESETS.map((p) => `«${p.form.name}» — ${p.about.charAt(0).toLowerCase()}${p.about.slice(1)}`).join('; '),
       ownServerDoc: OWN_SERVER_DOC,
       syncQuiet: '5 секунд',
       syncGap: 'минуту',

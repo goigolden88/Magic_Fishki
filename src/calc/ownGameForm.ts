@@ -33,6 +33,58 @@ export const OWN_GAME_NEW: OwnGameForm = {
   limit: 'nolimit',
 }
 
+// Готовые игры (#332, Р-122): ряд «Готовые игры» в редакторе новой игры — касание заполняет все поля и название.
+// about — описание в одну-две строки: под рядом, в «Справке» и первой строкой карточки «Правила игры» за столом
+// (ownPresetOf). Без «;» — в справке описания идут списком через «;»
+export type OwnPreset = { form: OwnGameForm; about: string }
+
+const OMAHA_5: OwnGameForm = { ...OWN_GAME_NEW, name: 'Омаха-5', hole: 5, fromHand: 2, limit: 'pot' }
+
+export const OWN_PRESETS: OwnPreset[] = [
+  {
+    form: OMAHA_5,
+    about: 'Омаха на пять карт: рука — ровно две свои и три со стола, больше вариантов — больше экшена',
+  },
+  {
+    form: { ...OMAHA_5, name: 'Омаха-6', hole: 6 },
+    about: 'Омаха на шесть карт: рука — ровно две свои и три со стола, сильные руки здесь — обычное дело',
+  },
+  {
+    form: { ...OMAHA_5, name: 'Омаха хай/лоу', hole: 4, hiLo: true },
+    about: 'Омаха на четыре карты, банк пополам: старшей руке и лоу — пяти разным картам не старше восьмёрки',
+  },
+  {
+    form: { ...OMAHA_5, name: 'Big O', hiLo: true },
+    about: 'Омаха хай/лоу на пять карт: банк пополам старшей руке и лоу не старше восьмёрки, делёж — чаще',
+  },
+  {
+    form: { ...OWN_GAME_NEW, name: 'Шорт-дек', deck: 36, order: 'shortdeck' },
+    about: 'Холдем колодой без двоек–пятёрок: флеш старше фулл-хауса, тройка старше стрита',
+  },
+  {
+    form: { ...OMAHA_5, name: 'Куршевель', preBoard: 1, board: [2, 1, 1] },
+    about: 'Омаха на пять карт, но одна карта флопа открыта сразу с руками — первые торги уже с ней',
+  },
+]
+
+// Готовая игра, с которой описание совпадает по всем полям, кроме id и названия; нет такой — null.
+// Переименовали — описание остаётся, поменяли поле — пропадает. Поля без значения и их «нет» (открытых 0,
+// хай/лоу нет, квалификатор 8, карты с руками 0) — одно и то же, как в ownGameOf
+export function ownPresetOf(game: OwnGameForm): OwnPreset | null {
+  const key = rulesKey(game)
+  return OWN_PRESETS.find((p) => rulesKey(p.form) === key) ?? null
+}
+
+function rulesKey(form: OwnGameForm): string {
+  const { id: _id, name: _name, ...rules } = ownGameOf(form, DRAFT_ID)
+  return JSON.stringify(rules, Object.keys(rules).sort())
+}
+
+// Выбрали готовую — все поля и название из неё, прежние правки не в счёт (игра ещё не сохранена)
+export function withPreset(preset: OwnPreset): OwnGameForm {
+  return { ...preset.form, board: [...preset.form.board] }
+}
+
 // Кнопки полей «Колода», «Старшинство», «Лимит» — подписи и для справки
 export const OWN_DECK_LABELS: [OwnGameForm['deck'], string][] = [
   [52, '52 карты'],

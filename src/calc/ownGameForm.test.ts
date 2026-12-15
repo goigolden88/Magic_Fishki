@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ownGameError, type OwnGame } from '../poker/ownGame'
+import { ownGameError, seatsFor, type OwnGame } from '../poker/ownGame'
 import {
   boardCount,
   canAddOwnGame,
@@ -11,10 +11,12 @@ import {
   lowChoiceOf,
   OWN_GAME_NEW,
   OWN_LOW_LABELS,
+  OWN_PRESETS,
   ownFormError,
   ownGameFormOf,
   ownGameLine,
   ownGameOf,
+  ownPresetOf,
   ownSeatsLine,
   preBoardChoices,
   putOwnGame,
@@ -26,12 +28,82 @@ import {
   withLowMax,
   withoutRound,
   withPreBoard,
+  withPreset,
   withRound,
   withRoundCards,
   type OwnGameForm,
 } from './ownGameForm'
 
 const OMAHA6: OwnGameForm = { name: 'Омаха-6', hole: 6, fromHand: 2, deck: 52, order: 'standard', board: [3, 1, 1], limit: 'pot' }
+
+describe('готовые игры (#332)', () => {
+  it('состав и места: каждая проходит проверку описания', () => {
+    const seats = OWN_PRESETS.map((p) => {
+      expect(ownGameError(ownGameOf(p.form, 'own-preset'))).toBeNull()
+      expect(ownFormError(p.form)).toBeNull()
+      return [p.form.name, seatsFor(ownGameOf(p.form, 'own-preset'))]
+    })
+    expect(seats).toEqual([
+      ['Омаха-5', 9],
+      ['Омаха-6', 7],
+      ['Омаха хай/лоу', 10],
+      ['Big O', 9],
+      ['Шорт-дек', 10],
+      ['Куршевель', 9],
+    ])
+  })
+
+  it('поля — как в задаче', () => {
+    const line = Object.fromEntries(OWN_PRESETS.map((p) => [p.form.name, ownGameLine(p.form)]))
+    expect(line).toEqual({
+      'Омаха-5': '5 карт, ровно 2 из руки · стол 3-1-1 · пот-лимит · до 9 игроков',
+      'Омаха-6': '6 карт, ровно 2 из руки · стол 3-1-1 · пот-лимит · до 7 игроков',
+      'Омаха хай/лоу': '4 карты, ровно 2 из руки · стол 3-1-1 · пот-лимит · хай/лоу · до 10 игроков',
+      'Big O': '5 карт, ровно 2 из руки · стол 3-1-1 · пот-лимит · хай/лоу · до 9 игроков',
+      'Шорт-дек': '2 карты, любые из руки · стол 3-1-1 · колода 36 · без лимита · до 10 игроков',
+      Куршевель: '5 карт, ровно 2 из руки · стол 2-1-1 · 1 карта стола с руками · пот-лимит · до 9 игроков',
+    })
+  })
+
+  it('описания — по одной-две строки, без «;» (в справке — списком через «;»), разные', () => {
+    for (const p of OWN_PRESETS) {
+      expect(p.about.length).toBeGreaterThan(20)
+      expect(p.about.length).toBeLessThanOrEqual(110)
+      expect(p.about).not.toContain(';')
+    }
+    expect(new Set(OWN_PRESETS.map((p) => p.about)).size).toBe(OWN_PRESETS.length)
+    expect(new Set(OWN_PRESETS.map((p) => p.form.name)).size).toBe(OWN_PRESETS.length)
+  })
+
+  it('совпадение — по всем полям, кроме id и названия; пустые поля и их «нет» — одно и то же', () => {
+    const kurs = OWN_PRESETS[5]
+    expect(ownPresetOf(kurs.form)).toBe(kurs)
+    expect(ownPresetOf({ ...kurs.form, name: 'Наш вечер' })).toBe(kurs)
+    expect(ownPresetOf(ownGameOf(kurs.form, 'own-x'))).toBe(kurs)
+    expect(ownPresetOf({ ...kurs.form, up: 0, hiLo: false })).toBe(kurs)
+    expect(ownPresetOf({ ...kurs.form, board: [1, 1, 1] })).toBeNull()
+    expect(ownPresetOf(withPreBoard(kurs.form, 0))).toBeNull()
+    expect(ownPresetOf({ ...kurs.form, up: 1 })).toBeNull()
+    expect(ownPresetOf(OWN_GAME_NEW)).toBeNull()
+    // Квалификатор «8» — без поля; другой — другая игра
+    const bigO = OWN_PRESETS[3]
+    expect(ownPresetOf(withLowMax(bigO.form, 8))).toBe(bigO)
+    expect(ownPresetOf(withLowMax(bigO.form, 9))).toBeNull()
+    expect(ownPresetOf(withHiLo(bigO.form, false))).toBe(OWN_PRESETS[0])
+  })
+
+  it('выбор готовой — все её поля и название, без прежних правок; её круги — копией', () => {
+    // Форма после правок (Омаха-6 с открытыми и хай/лоу 9) не протекает в выбранную: та строится только из готовой
+    const next = withPreset(OWN_PRESETS[4])
+    expect(next).toEqual(OWN_PRESETS[4].form)
+    expect(next.up ?? 0).toBe(0)
+    expect(next).not.toHaveProperty('hiLo')
+    expect(next).not.toHaveProperty('lowMax')
+    expect(ownPresetOf(next)).toBe(OWN_PRESETS[4])
+    next.board.push(1)
+    expect(OWN_PRESETS[4].form.board).toEqual([3, 1, 1])
+  })
+})
 
 describe('форма своей игры (#225)', () => {
   it('новая — пустое название, стол «3, 1, 1»; сохранить нельзя, пока нет названия', () => {
