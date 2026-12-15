@@ -4,7 +4,7 @@ import { bestHand, bestLow, compareLows, HOLDEM, lowWinners, OMAHA, type Card, t
 import { awardRuns, type Hand } from './hand'
 import { HI_LO_DECK_ERROR, ownGameDef, ownGameError, type OwnGame } from './ownGame'
 import type { Settings, TableState } from './table'
-import { allin, call, MODES, newTable, play, stackedDeck, start, type Step } from './testing'
+import { allin, call, check, MODES, newTable, play, stackedDeck, start, type Step } from './testing'
 
 const HILO_OMAHA: OwnGame = { id: 'own-o8', name: 'Омаха хай/лоу', hole: 4, fromHand: 2, deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit', hiLo: true }
 const HILO_HOLDEM: OwnGame = { ...HILO_OMAHA, id: 'own-h8', name: 'Холдем хай/лоу', hole: 2, fromHand: 'any' }
@@ -73,6 +73,38 @@ describe('лоу: счёт и сравнение', () => {
     expect(low(HOLDEM, ['Kc', 'Kh'], wheel).name).toBe('Лоу 5-4-3-2-A')
   })
 
+  it('квалификатор (#331): 7 — без восьмёрок, 9 — и с девяткой, «без» — любые пять разных рангов', () => {
+    const at = (lowMax: number | null | undefined) => ({ ...HOLDEM, ...(lowMax !== undefined ? { lowMax } : {}) })
+    const board: Card[] = ['3h', '4s', '5c', 'Kd', 'Qh']
+    // 8-5-4-3-2: «8» (нет поля) — да, «7» — нет
+    expect(low(at(undefined), ['8c', '2d'], board).name).toBe('Лоу 8-5-4-3-2')
+    expect(bestLow(at(7), ['8c', '2d'], board)).toBeNull()
+    expect(low(at(7), ['7c', '2d'], board).name).toBe('Лоу 7-5-4-3-2')
+    // 9-5-4-3-2: «8» — нет, «9» — да
+    expect(bestLow(at(undefined), ['9c', '2d'], board)).toBeNull()
+    expect(low(at(9), ['9c', '2d'], board).name).toBe('Лоу 9-5-4-3-2')
+    // «Без»: Q-J-9-4-3 — лоу; сравнение то же — 9-5-4-3-2 лучше J-T-5-4-3
+    expect(low(at(null), ['Jc', '9d'], ['3h', '4s', 'Kc', 'Kd', 'Qh']).name).toBe('Лоу Q-J-9-4-3')
+    expect(compareLows(low(at(null), ['9c', '2d'], board), low(at(null), ['Jc', 'Td'], board))).toBeGreaterThan(0)
+  })
+
+  it('«без» с парой — пять разных рангов всё равно нужны: пар на столе и в руке — лоу нет; одинаковый — ничья', () => {
+    const NONE = { ...HOLDEM, lowMax: null }
+    // Пять разных рангов из семи карт не собрать: K K Q Q J J и 2
+    expect(bestLow(NONE, ['Kc', 'Qc'], ['Kd', 'Qd', 'Jh', 'Js', 'Kh'])).toBeNull()
+    expect(lowWinners(NONE, ['Kd', 'Kh', 'Qd', 'Qh', 'Js'], [
+      { id: 'a', cards: ['Kc', 'Qc'] },
+      { id: 'b', cards: ['Ks', 'Qs'] },
+    ])).toEqual([])
+    // На столе пять разных рангов, руки их лишь повторяют — у обоих лоу K-Q-J-9-4: ничья
+    expect(lowWinners(NONE, ['Kd', 'Qh', 'Js', '9c', '4d'], [
+      { id: 'a', cards: ['Kc', 'Qc'] },
+      { id: 'b', cards: ['Ks', 'Qs'] },
+    ])).toEqual(['a', 'b'])
+    // Омаха «без»: ровно две из руки — пара в руке не даёт лоу из неё
+    expect(bestLow({ ...OMAHA, lowMax: null }, ['Kc', 'Kd', 'Kh', 'Ks'], ['Qd', 'Jh', 'Ts', '9c', '8d'])).toBeNull()
+  })
+
   it('лоу ни у кого — пусто; одинаковый лоу — все', () => {
     expect(lowWinners(HOLDEM, ['Kd', 'Qc', '9h', 'Ts', '3s'], [
       { id: 'a', cards: ['Ac', '2c'] },
@@ -95,6 +127,14 @@ describe('описание своей игры: hiLo', () => {
     expect(ownGameDef(HILO_OMAHA).hiLo).toBe(true)
     expect('hiLo' in ownGameDef(plain)).toBe(false)
     expect('hiLo' in ownGameDef({ ...HILO_OMAHA, hiLo: false })).toBe(false)
+  })
+
+  it('квалификатор (#331) — в вариант раздачи: 7, 9, «без»; нет поля — варианта без порога (8)', () => {
+    expect(ownGameDef({ ...HILO_OMAHA, lowMax: 9 }).variant.lowMax).toBe(9)
+    expect(ownGameDef({ ...HILO_OMAHA, lowMax: 7 }).variant.lowMax).toBe(7)
+    expect(ownGameDef({ ...HILO_OMAHA, lowMax: null }).variant.lowMax).toBeNull()
+    expect('lowMax' in ownGameDef(HILO_OMAHA).variant).toBe(false)
+    expect(ownGameDef(HILO_OMAHA).variant).toEqual(OMAHA)
   })
 
   it('с колодой 36 — отказ; не «да» и не «нет» — отказ', () => {
@@ -230,6 +270,40 @@ describe.each(MODES)('стол хай/лоу: раздача от начала �
     expect(r.runs?.[0].lows).toEqual({ p1: 'Лоу 7-4-3-2-A' })
     expect(r.split).toEqual(r.runs?.[0].split)
     expect(last.pots).toEqual([{ amount: 2000, winners: ['p0', 'p1'] }])
+  })
+
+  it('квалификатор 9 (#331): лоу с девяткой берёт половину; «Мак сам» его открывает, а при «8» — сброс без показа', () => {
+    // Чеки до вскрытия: на ривере ставок нет — первым открывает p1 (слева от кнопки) с тройкой королей.
+    // У p0 — 9-7-4-3-2: при «9» это лоу, при «8» — нет
+    const checks: Step[] = [call('p0'), check('p1'), ...Array.from({ length: 6 }, (_, k) => check(k % 2 === 0 ? 'p1' : 'p0'))]
+    const deal = (game: OwnGame) => {
+      const deck = stackedDeck([['Kh', 'Ks'], ['9c', '2c']], ['Kd', '7h', '3s', '4d', 'Qc'])
+      return play(newTable(['p0', 'p1'], own(game, { muck: 'auto' })), [start('p0', deck), ...checks], rt).lastHand!
+    }
+    const nine = deal({ ...HILO_HOLDEM, lowMax: 9 })
+    expect(nine.record!.game.variant.lowMax).toBe(9)
+    expect(nine.payouts).toEqual({ p1: 10, p0: 10 })
+    expect(nine.record!.lows).toEqual({ p0: 'Лоу 9-7-4-3-2' })
+    expect(nine.record!.split).toEqual([{ hi: ['p1'], lo: ['p0'] }])
+    expect(Object.keys(nine.record!.shown).sort()).toEqual(['p0', 'p1'])
+    expect(nine.record!.mucked).toBeUndefined()
+    const eight = deal(HILO_HOLDEM)
+    expect(eight.payouts).toEqual({ p1: 20 })
+    expect(eight.record!.split).toEqual([{ hi: ['p1'], lo: [] }])
+    expect(eight.record!.mucked).toEqual(['p0'])
+  })
+
+  it('квалификатор «без» (#331): лоу ни у кого — весь банк старшей руке; есть — пополам', () => {
+    const none: OwnGame = { ...HILO_HOLDEM, lowMax: null }
+    // На столе K K Q Q: у обоих пять разных рангов не собрать
+    const paired = headsUp(none, ['Kc', 'Jc'], ['Qc', 'Js'], ['Kd', 'Kh', 'Qd', 'Qh', 'Jd'], rt)
+    expect(paired.lastHand!.record!.split).toEqual([{ hi: ['p1'], lo: [] }])
+    expect(paired.lastHand!.payouts).toEqual({ p1: 2000 })
+    // На столе K-Q-J-9-4: у p0 с двойкой и тройкой лоу J-9-4-3-2 — лучше K-Q-J-9-4 у p1; хай — у p1 (тройка королей)
+    const split = headsUp(none, ['Kc', 'Ks'], ['2c', '3c'], ['Kd', 'Qh', 'Js', '9c', '4d'], rt)
+    expect(split.lastHand!.record!.lows).toMatchObject({ p0: 'Лоу J-9-4-3-2' })
+    expect(split.lastHand!.record!.split).toEqual([{ hi: ['p1'], lo: ['p0'] }])
+    expect(split.lastHand!.payouts).toEqual({ p1: 1000, p0: 1000 })
   })
 
   it('без хай/лоу — полей лоу в записи нет', () => {

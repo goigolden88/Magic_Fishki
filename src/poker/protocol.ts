@@ -53,7 +53,9 @@ import type { AutoStart, CardBack, Felt, MuckMode, Settings, TableState } from '
 // 32 — «Отойти» по правилам румов (#323, Р-118): кэш — отметка «Отойду перед своим BB» (sitOutBB), возврат после
 //      пропущенных раздач — выбором back в sitOut ('post' — BB вслепую, запись 'post' в журнале раздачи; 'wait' — ждать
 //      свой BB), поля игрока sitOutBB, outAt, waitBB, postBB; турнир — отошедшего сдают, ход за него сразу
-export const PROTOCOL_VERSION = 32
+// 33 — свои игры (#331, Р-121): в описании (settings.games) — квалификатор лоу (lowMax) и карта стола с руками
+//      (preBoard); в описании раздачи — порог лоу в варианте (game.variant.lowMax) и карта стола в круге preflop
+export const PROTOCOL_VERSION = 33
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 

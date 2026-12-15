@@ -5,8 +5,8 @@ import { deckFor, HOLDEM_GAME, isDeckOf, OMAHA_GAME, SHORT_DECK_GAME, shuffle, t
 import { ownGameDef, ownGameError, ownGamesError, parseOwnGames, seatsFor, type OwnGame } from './ownGame'
 import { PROTOCOL_VERSION, VERSION_ERROR, type ClientBody } from './protocol'
 import type { RandomBytes } from './tokens'
-import { createTable, gameFor, handle, limitFor, type Settings, type TableState } from './table'
-import { allin, call, fold, MODES, newTable, play, stackedDeck, start, type Step } from './testing'
+import { createTable, gameFor, handle, limitFor, viewFor, type Settings, type TableState } from './table'
+import { allin, call, check, fold, MODES, newTable, play, stackedDeck, start, type Step } from './testing'
 
 // Встроенные, записанные своими играми
 const OWN_HOLDEM: OwnGame = { id: 'own-holdem', name: 'Свой холдем', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit' }
@@ -182,6 +182,37 @@ describe('своя игра: отказы описания', () => {
     expect(ownGameError(OWN_OMAHA)).toBeNull()
   })
 
+  it('квалификатор лоу (#331): 7, 9 и «без» — только у хай/лоу; 8 — без поля; другое — отказ', () => {
+    const hiLo = (change: Record<string, unknown>) => bad({ hiLo: true, ...change })
+    expect(hiLo({ lowMax: 7 })).toBeNull()
+    expect(hiLo({ lowMax: 9 })).toBeNull()
+    expect(hiLo({ lowMax: null })).toBeNull()
+    expect(hiLo({})).toBeNull()
+    for (const lowMax of [8, 6, 10, '9', 9.5, false]) expect(hiLo({ lowMax })).toBe('„Своя омаха“: квалификатор лоу — без, 7, 8 или 9 (8 — когда не задан)')
+    expect(bad({ lowMax: 9 })).toBe('„Своя омаха“: квалификатор лоу — только у хай/лоу')
+    expect(bad({ hiLo: false, lowMax: null })).toBe('„Своя омаха“: квалификатор лоу — только у хай/лоу')
+  })
+
+  it('карта стола с руками (#331): 0 и 1 — годится, 2, −1, не целое — отказ; всего карт стола — с ней', () => {
+    expect(bad({ preBoard: 1, board: [2, 1, 1] })).toBeNull()
+    expect(bad({ preBoard: 0 })).toBeNull()
+    for (const preBoard of [2, -1, 0.5, '1', null]) expect(bad({ preBoard })).toBe('„Своя омаха“: карт стола с руками — от 0 до 1')
+    // Всего — от 3 до 5, считая карту с руками
+    expect(bad({ preBoard: 1 })).toBe('„Своя омаха“: карт стола — от 3 до 5, а не 6')
+    expect(bad({ preBoard: 1, board: [3, 1] })).toBeNull()
+    expect(bad({ preBoard: 1, board: [1] })).toBe('„Своя омаха“: карт стола — от 3 до 5, а не 2')
+    // «Ровно N» — тоже считая её: ровно 2 из руки — со стола 3 (1 с руками + 2)
+    expect(bad({ preBoard: 1, board: [1, 1], fromHand: 2 })).toBeNull()
+    expect(bad({ preBoard: 1, board: [1, 1], fromHand: 1 })).toBe('„Своя омаха“: из руки ровно 1 — нужно карт стола 4, а их 3')
+  })
+
+  it('старое описание без новых полей — годится и даёт прежний GameDef', () => {
+    expect(ownGameError(OWN_OMAHA)).toBeNull()
+    expect(parseOwnGames([OWN_OMAHA])).toEqual([OWN_OMAHA])
+    expect(ownGameDef(OWN_OMAHA).rounds).toEqual(OMAHA_GAME.rounds)
+    expect('lowMax' in ownGameDef({ ...OWN_OMAHA, hiLo: true }).variant).toBe(false)
+  })
+
   it('название пустое, из пробелов, длиннее 24 знаков', () => {
     expect(bad({ name: '' })).toBe('У своей игры нет названия')
     expect(bad({ name: '   ' })).toBe('У своей игры нет названия')
@@ -232,6 +263,11 @@ describe('своя игра: места за столом', () => {
     expect(seatsFor(OWN_HOLDEM)).toBe(10)
     expect(seatsFor(OWN_OMAHA)).toBe(10)
     expect(seatsFor(OWN_SHORT)).toBe(10)
+    // Карта стола с руками (#331) — тоже карта стола: 7 на руках, стол 1 + 2-1-1 → ⌊(52 − 5) / 7⌋ = 6
+    expect(seatsFor({ ...omahaOf(7), preBoard: 1, board: [2, 1, 1] })).toBe(6)
+    // 36 карт, 4 на руках: стол 3-1 → ⌊32 / 4⌋ = 8; с картой с руками 1 + 3-1 → ⌊31 / 4⌋ = 7
+    expect(seatsFor({ ...omahaOf(4), deck: 36, board: [3, 1] })).toBe(8)
+    expect(seatsFor({ ...omahaOf(4), deck: 36, preBoard: 1, board: [3, 1] })).toBe(7)
   })
 
   it('стол, где мест больше, чем хватит карт на любую его свою игру, — отказ', () => {
@@ -301,6 +337,37 @@ describe.each(MODES)('стол со своими играми (%s)', (_, rt) => 
     expect(done.lastHand?.record?.board).toHaveLength(5)
     expect(done.lastHand?.record?.game.rounds.map((r) => r.street)).toEqual(['preflop', 'flop', 'turn', 'river'])
     expect(Object.values(done.lastHand?.payouts ?? {}).reduce((a, b) => a + b, 0)).toBe(30)
+  })
+
+  it('карта стола с руками (#331, «Куршевель»): сдаётся после рук, видна всем до первого хода; торги и делёж — как прежде', () => {
+    const game: OwnGame = { id: 'own-k', name: 'Куршевель', hole: 5, fromHand: 2, deck: 52, order: 'standard', preBoard: 1, board: [2, 1, 1], limit: 'pot' }
+    expect(ownGameDef(game).rounds).toEqual([
+      { street: 'preflop', deal: [{ kind: 'hole', down: 5, up: 0 }, { kind: 'board', count: 1 }] },
+      { street: 'flop', deal: [{ kind: 'board', count: 2 }] },
+      { street: 'turn', deal: [{ kind: 'board', count: 1 }] },
+      { street: 'river', deal: [{ kind: 'board', count: 1 }] },
+    ])
+    // Хедз-ап: кнопка p0, сдача с p1. У p1 — короли (тройка с королём стола), у p0 — дамы
+    const P1: Card[] = ['Kc', 'Kd', 'Ah', '2h', '9s']
+    const P0: Card[] = ['Qc', 'Qd', 'Jc', 'Jd', 'Ts']
+    const BOARD: Card[] = ['Ks', '7c', '3d', '8h', '4s']
+    const t = newTable(['p0', 'p1'], own(game, { maxSeats: seatsFor(game) }))
+    let s = play(t, [start('p0', stackedDeck([P1, P0], BOARD))], rt)
+    expect(s.hand?.cards?.hole).toEqual({ p1: P1, p0: P0 })
+    expect(s.hand?.stage).toBe('preflop')
+    expect(s.hand?.log).toEqual([])
+    expect(s.hand?.cards?.board).toEqual(['Ks'])
+    // Видна всем: и игрокам, и зрителю
+    expect(viewFor(s, 'p0').hand?.cards?.board).toEqual(['Ks'])
+    expect(viewFor(s, null).hand?.cards?.board).toEqual(['Ks'])
+    s = play(s, [call('p0'), check('p1')], rt)
+    expect(s.hand?.stage).toBe('flop')
+    expect(s.hand?.cards?.board).toEqual(['Ks', '7c', '3d'])
+    const done = checkDown(s, rt)
+    const record = done.lastHand?.record
+    expect(record?.board).toEqual(BOARD)
+    expect(record?.hands).toEqual({ p1: 'Тройка, короли', p0: 'Пара, дамы' })
+    expect(done.lastHand?.payouts).toEqual({ p1: 20 })
   })
 
   it('«Прогнать несколько раз» (Р-58) — по описанию своей игры: каждый борд своей длины', () => {

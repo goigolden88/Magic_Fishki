@@ -22,6 +22,9 @@ export type Variant = {
   deck: 52 | 36 // 36 — без двоек, троек, четвёрок и пятёрок
   fromHand: 'any' | number // «любые из руки и стола» или «ровно N из руки, остальное со стола»
   order: Category[] // от младшей комбинации к старшей
+  // Порог лоу хай/лоу (#331, Р-121): лоу — только из карт не старше него (туз — 1); null — без порога, лишь пять
+  // разных рангов. Нет поля — LOW_MAX (8, «восьмёрка или лучше»)
+  lowMax?: number | null
 }
 
 const STANDARD_ORDER: Category[] = ['high', 'pair', 'twoPair', 'trips', 'straight', 'flush', 'fullHouse', 'quads', 'straightFlush']
@@ -122,15 +125,21 @@ export function winners(variant: Variant, board: Card[], contenders: Contender[]
   return results.filter((r) => top && compareHands(r.hand, top) === 0).map((r) => r.id)
 }
 
-// Лоу хай/лоу (#227, «восьмёрка или лучше»): пять карт пяти разных рангов, все не старше 8; туз — младший (1),
-// стриты и флеши не мешают. Сравнение — от старшей карты вниз, меньше — лучше: лучший лоу — 5-4-3-2-A
+// Лоу хай/лоу (#227): пять карт пяти разных рангов, все не старше порога варианта (lowMax: по умолчанию 8 —
+// «восьмёрка или лучше», #331 — 7 или 9, null — без порога); туз — младший (1), стриты и флеши не мешают.
+// Сравнение — от старшей карты вниз, меньше — лучше: лучший лоу — 5-4-3-2-A
 export type LowResult = {
   cards: Card[] // пять карт лоу — от старшей к младшей, туз последним
   value: number[] // ранги от старшего, туз — 1: меньше — лучше
   name: string // «Лоу 8-6-4-3-A»
 }
 
-const LOW_MAX = 8
+export const LOW_MAX = 8
+
+// Порог лоу варианта: нет поля — LOW_MAX; null («без») — не старше короля, то есть любой ранг
+export function lowMaxOf(variant: Pick<Variant, 'lowMax'>): number {
+  return variant.lowMax === undefined ? LOW_MAX : (variant.lowMax ?? 13)
+}
 
 // > 0 — лоу a лучше (младше), < 0 — b лучше, 0 — ничья
 export function compareLows(a: LowResult, b: LowResult): number {
@@ -147,8 +156,9 @@ export function bestLow(variant: Variant, hand: Card[], board: Card[]): LowResul
   const ranks = deckRanks(variant)
   const all = parseAll([...hand, ...board], ranks)
   checkCounts(variant, hand.length, board.length)
-  // Годятся только карты не старше 8 (туз — младший); из одинаковых рангов хватит одной на ранг
-  const low = (cards: Parsed[]) => cards.filter((c) => lowRank(c.rank) <= LOW_MAX)
+  // Годятся только карты не старше порога (туз — младший); пять разных рангов проверяет evaluateLow
+  const max = lowMaxOf(variant)
+  const low = (cards: Parsed[]) => cards.filter((c) => lowRank(c.rank) <= max)
   const own = low(all.slice(0, hand.length))
   const table = low(all.slice(hand.length))
   const fives =
