@@ -1217,14 +1217,16 @@ function OwnGameEditor(props: {
           Хай/лоу
         </label>
         {form.hiLo === true && (
-          <div className="row own-round">
-            <span>Лоу</span>
-            {OWN_LOW_LABELS.map(([low, label]) => (
-              <Pick key={label} on={lowChoiceOf(form) === low} onClick={() => setForm(withLowMax(form, low))}>
-                {label}
-              </Pick>
-            ))}
-          </div>
+          <>
+            <p className="muted">Лоу — до какой карты</p>
+            <div className="row">
+              {OWN_LOW_LABELS.map(([low, label]) => (
+                <Pick key={label} on={lowChoiceOf(form) === low} onClick={() => setForm(withLowMax(form, low))}>
+                  {label}
+                </Pick>
+              ))}
+            </div>
+          </>
         )}
         <p className="muted">{hiLoHint(form)}</p>
       </fieldset>
