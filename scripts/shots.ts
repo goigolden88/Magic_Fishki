@@ -1213,6 +1213,17 @@ async function ownGamesStep(d: Device): Promise<void> {
     if (!savedPre) throw new Error('нет редактора своей игры')
     await d.waitText('5 карт, ровно 2 из руки · стол 2-1-1 · 1 карта стола с руками · пот-лимит · хай/лоу 9 · до 9 игроков')
     await d.shot('05l-svoi-igry-kurshevel')
+    // Готовые игры (#332): «Добавить игру» → «Куршевель» — поля и название заполнены, под рядом описание; без
+    // сохранения — «Отмена»
+    await d.click('Добавить игру')
+    await d.waitFor('.own-editor input')
+    await ownFieldClick(d, 'Готовые игры', 'Куршевель')
+    await d.waitText('одна карта флопа открыта сразу с руками')
+    await d.waitText('За столом — до 9 игроков')
+    await choicesFit(d, 'Свои игры: готовые игры')
+    await d.shot('05m-svoya-igra-gotovaya')
+    await ownEditorClick(d, 'Отмена')
+    await d.waitText('Добавить игру')
   })
   await screen('Новая комната: своя игра', d.size, async () => {
     await d.goto('#/poker')
