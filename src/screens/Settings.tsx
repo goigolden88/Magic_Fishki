@@ -36,22 +36,29 @@ import {
   canRemoveRound,
   fromHandAllowed,
   fromHandChoices,
+  hiLoHint,
+  lowChoiceOf,
   OWN_DECK_LABELS,
   OWN_GAME_NEW,
   OWN_LIMIT_LABELS,
+  OWN_LOW_LABELS,
   OWN_ORDER_LABELS,
   ownFormError,
   ownGameFormOf,
   ownGameLine,
   ownGameOf,
   ownSeatsLine,
+  preBoardChoices,
+  preBoardLabel,
   putOwnGame,
   removeOwnGame,
   upChoices,
   withDeck,
   withHiLo,
   withHole,
+  withLowMax,
   withoutRound,
+  withPreBoard,
   withRound,
   withRoundCards,
   type OwnField,
@@ -66,6 +73,7 @@ import {
   OWN_NAME_MAX,
   OWN_PREFIX,
   OWN_ROUND_MAX,
+  preBoardOf,
   upOf,
   type OwnGame,
   type OwnGameId,
@@ -1143,6 +1151,18 @@ function OwnGameEditor(props: {
       </fieldset>
 
       <fieldset className="players-pick">
+        <legend className="muted">Карта стола с руками</legend>
+        <div className="row">
+          {preBoardChoices().map((n) => (
+            <Pick key={n} on={preBoardOf(form) === n} onClick={() => setForm(withPreBoard(form, n))}>
+              {preBoardLabel(n)}
+            </Pick>
+          ))}
+        </div>
+        <p className="muted">Как в «Куршевеле»: карта стола открыта до первых торгов.</p>
+      </fieldset>
+
+      <fieldset className="players-pick">
         <legend className="muted">Карты стола по кругам</legend>
         {form.board.map((cards, i) => (
           <div key={i} className="row own-round">
@@ -1168,8 +1188,8 @@ function OwnGameEditor(props: {
           </button>
         </div>
         <p className="muted">
-          Круги — после раздачи рук, в каждом свои торги; всего карт стола от {OWN_BOARD_MIN} до {OWN_BOARD_MAX}. «3, 1, 1» —
-          флоп, тёрн и ривер.
+          Круги — после раздачи рук, в каждом свои торги; всего карт стола от {OWN_BOARD_MIN} до {OWN_BOARD_MAX}
+          {preBoardOf(form) > 0 ? ', вместе с картой с руками' : ''}. «3, 1, 1» — флоп, тёрн и ривер.
         </p>
         {warn('board')}
       </fieldset>
@@ -1194,13 +1214,21 @@ function OwnGameEditor(props: {
             disabled={!canHiLo(form)}
             onChange={(e) => setForm(withHiLo(form, e.target.checked))}
           />
-          Хай/лоу (лоу — восьмёрка или ниже)
+          Хай/лоу
         </label>
-        <p className="muted">
-          {canHiLo(form)
-            ? 'Банк пополам: старшей руке и лучшему лоу — пяти разным картам не старше восьмёрки. Лоу нет — весь банк старшей.'
-            : 'Только с колодой 52: в 36 картах лоу не собрать.'}
-        </p>
+        {form.hiLo === true && (
+          <>
+            <p className="muted">Лоу — до какой карты</p>
+            <div className="row">
+              {OWN_LOW_LABELS.map(([low, label]) => (
+                <Pick key={label} on={lowChoiceOf(form) === low} onClick={() => setForm(withLowMax(form, low))}>
+                  {label}
+                </Pick>
+              ))}
+            </div>
+          </>
+        )}
+        <p className="muted">{hiLoHint(form)}</p>
       </fieldset>
 
       <p>{ownSeatsLine(form)}</p>

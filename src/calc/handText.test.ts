@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { deckFor, HOLDEM_GAME } from '../poker/game'
 import type { HistoryHand } from '../poker/history'
 import { hiddenOf } from '../poker/table'
-import { call, check, fold, newTable, play, raise, stackedDeck, start } from '../poker/testing'
+import { allin, call, check, fold, newTable, play, raise, stackedDeck, start } from '../poker/testing'
+import { allInOdds, equity, percents } from './allInOdds'
 import { botsEvening, eveningTable, roomEvening, savedHands, type EveningTable, type SavedHand } from './evenings'
 import { handsFileName, handsText, handText } from './handText'
 import type { OwnGame } from '../poker/ownGame'
@@ -57,6 +58,50 @@ describe('своя игра (#224): выгрузка и история назы�
     const view = historyHandView(one)
     expect(view.head).toBe('Омаха-5, пот-лимит · блайнды 5/10')
     expect(view.streets.map((x) => x.board.length)).toEqual([0, 2, 4, 5])
+  })
+})
+
+describe('карта стола с руками (#331, «Куршевель»): выгрузка, история и шансы на ва-банке', () => {
+  const game: OwnGame = { id: 'own-k', name: 'Куршевель', hole: 5, fromHand: 2, deck: 52, order: 'standard', preBoard: 1, board: [2, 1, 1], limit: 'pot' }
+  const t = newTable(['p0', 'p1'], { cards: 'phones', games: [game], game: game.id })
+  const hole = [
+    ['2c', '3c', '4c', '5c', '6c'],
+    ['Ah', 'Ad', 'Kh', 'Kd', 'Qh'],
+  ]
+  const deck = stackedDeck(hole, ['7s', '8s', '9d', 'Td', 'Js'])
+  const pass = [check('p1'), check('p0')]
+  const s = play(t, [start('p0', deck), call('p0'), check('p1'), ...pass, ...pass, ...pass], false)
+  const hand = s.lastHand as HistoryHand
+  const one = savedHands(roomEvening('KQ7MZP', s, 'p0'), [hand], new Map([[hand.number, hole[1]]]))[0]
+
+  it('выгрузка: карта стола — строкой после карт на руках, до ходов префлопа; флоп — с ней', () => {
+    const text = handText(one)
+    expect(text).toContain('*** HOLE CARDS ***\nDealt to P0 [Ah Ad Kh Kd Qh]\nBoard dealt with hole cards [7s]\nP0: calls 5')
+    expect(text).toContain('*** FLOP *** [7s] [8s 9d]')
+    expect(text).toContain('*** TURN *** [7s 8s 9d] [Td]')
+    expect(text).toContain('*** RIVER *** [7s 8s 9d Td] [Js]')
+    expect(text).toContain('Board [7s 8s 9d Td Js]')
+  })
+
+  it('история раздачи: карта — у «Префлопа»', () => {
+    const view = historyHandView(one)
+    expect(view.streets.map((x) => x.board)).toEqual([['7s'], ['7s', '8s', '9d'], ['7s', '8s', '9d', 'Td'], ['7s', '8s', '9d', 'Td', 'Js']])
+  })
+
+  it('ва-банк до флопа: шансы считают карту стола известной', () => {
+    // У P1 — 7s на столе ни к чему; ва-банк префлоп и колл — шансы по столу из одной известной карты
+    const nl: OwnGame = { ...game, limit: 'nolimit' }
+    const table = newTable(['p0', 'p1'], { cards: 'phones', games: [nl], game: nl.id })
+    const allIn = play(table, [start('p0', deck), allin('p0'), call('p1')], false).lastHand!.record!
+    expect(allIn.board).toHaveLength(5)
+    const odds = allInOdds(allIn)
+    expect(odds?.street).toBe('preflop')
+    const pre = equity(allIn.game.variant, [hole[1], hole[0]], ['7s'], 5)!
+    const none = equity(allIn.game.variant, [hole[1], hole[0]], [], 5)!
+    // Места по порядку: P0 (у него hole[1]), P1
+    expect(odds?.players.map((p) => p.id)).toEqual(['p0', 'p1'])
+    expect(odds?.players.map((p) => p.percent)).toEqual(percents(pre))
+    expect(pre).not.toEqual(none)
   })
 })
 

@@ -28,7 +28,16 @@ export type OwnGame = {
   // Хай/лоу (#227): банк пополам старшей руке и лоу «восьмёрка или лучше»; только с колодой 52. Нет поля — без
   // хай/лоу: так пишется и «нет», чтобы описание без хай/лоу читали телефоны и копии до #227
   hiLo?: boolean
+  // Квалификатор лоу (#331, Р-121) — только вместе с hiLo: true. 7 или 9 — лоу из карт не старше; null — «без»:
+  // порога нет, лишь пять разных рангов. Нет поля — 8: так пишется и 8, чтобы описание читали копии до #331
+  lowMax?: OwnLowMax
+  // Карт стола, сдаваемых вместе с руками (#331, «Куршевель»): открыты до первых торгов; 0…OWN_PRE_BOARD_MAX.
+  // Нет поля — 0: так пишется и 0, чтобы описание читали копии до #331
+  preBoard?: number
 }
+
+// Квалификатор лоу в описании: 7, 9 или «без» (null); 8 — без поля
+export type OwnLowMax = 7 | 9 | null
 
 // Старшинство: обычное или как в шорт-деке (флеш старше фулл-хауса, тройка старше стрита, Р-52)
 export type OwnOrder = 'standard' | 'shortdeck'
@@ -40,12 +49,14 @@ export const OWN_ROUNDS_MAX = 3
 export const OWN_ROUND_MAX = 3
 export const OWN_BOARD_MIN = 3
 export const OWN_BOARD_MAX = 5
+// Карт стола с руками (#331) — не больше
+export const OWN_PRE_BOARD_MAX = 1
 // Своих игр за столом — не больше
 export const OWN_GAMES_MAX = 8
 // Мест за столом — не больше, сколько бы карт ни хватало
 export const SEATS_MAX = 10
 
-const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo']
+const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard']
 
 export const HI_LO_DECK_ERROR = 'Хай/лоу — только с колодой 52: в 36 картах лоу не собрать'
 // Круги стола по порядку — имена кругов торгов после раздачи рук
@@ -76,11 +87,19 @@ export function ownGameError(x: unknown): string | null {
   if (g.limit !== 'nolimit' && g.limit !== 'pot') return `${name}: лимит — без лимита или пот-лимит`
   if (g.hiLo !== undefined && typeof g.hiLo !== 'boolean') return `${name}: хай/лоу — да или нет`
   if (g.hiLo === true && g.deck !== 52) return HI_LO_DECK_ERROR
+  if (g.lowMax !== undefined) {
+    if (g.hiLo !== true) return `${name}: квалификатор лоу — только у хай/лоу`
+    if (g.lowMax !== 7 && g.lowMax !== 9 && g.lowMax !== null) return `${name}: квалификатор лоу — без, 7, 8 или 9 (8 — когда не задан)`
+  }
+  if (g.preBoard !== undefined && (!isInt(g.preBoard) || g.preBoard < 0 || g.preBoard > OWN_PRE_BOARD_MAX)) {
+    return `${name}: карт стола с руками — от 0 до ${OWN_PRE_BOARD_MAX}`
+  }
   if (!Array.isArray(g.board) || g.board.length < 1 || g.board.length > OWN_ROUNDS_MAX) {
     return `${name}: кругов карт стола — от 1 до ${OWN_ROUNDS_MAX}`
   }
   if (!g.board.every((n) => isInt(n) && n >= 1 && n <= OWN_ROUND_MAX)) return `${name}: в круге стола — от 1 до ${OWN_ROUND_MAX} карт`
-  const board = (g.board as number[]).reduce((a, b) => a + b, 0)
+  // Всего карт стола — с картой, сданной с руками (#331)
+  const board = boardTotal(g as Pick<OwnGame, 'board' | 'preBoard'>)
   if (board < OWN_BOARD_MIN || board > OWN_BOARD_MAX) return `${name}: карт стола — от ${OWN_BOARD_MIN} до ${OWN_BOARD_MAX}, а не ${board}`
   if (g.fromHand !== 'any') {
     const most = Math.min(g.hole, 5)
@@ -97,17 +116,30 @@ export function upOf(game: Pick<OwnGame, 'up'>): number {
   return game.up ?? 0
 }
 
+// Сколько карт стола сдаётся с руками (#331): нет поля — 0
+export function preBoardOf(game: Pick<OwnGame, 'preBoard'>): number {
+  return game.preBoard ?? 0
+}
+
+// Всего карт стола: с руками и по кругам
+export function boardTotal(game: Pick<OwnGame, 'board' | 'preBoard'>): number {
+  return preBoardOf(game) + game.board.reduce((a, b) => a + b, 0)
+}
+
 // Описание (уже проверенное ownGameError) — в GameDef: раздача рук (сначала закрытые по кругу, затем открытые —
-// dealRound), затем круги стола
+// dealRound), с ними карты стола «с руками» (#331) — в том же круге preflop, после рук; затем круги стола.
+// Квалификатор лоу — в варианте (lowMax), только если задан: без поля — 8, как у описаний до #331
 export function ownGameDef(game: OwnGame): GameDef {
   const variant: Variant = {
     deck: game.deck,
     fromHand: game.fromHand,
     order: game.order === 'shortdeck' ? SHORT_DECK.order : HOLDEM.order,
+    ...(game.hiLo && game.lowMax !== undefined ? { lowMax: game.lowMax } : {}),
   }
   const up = upOf(game)
+  const pre = preBoardOf(game)
   const rounds: GameRound[] = [
-    { street: 'preflop', deal: [{ kind: 'hole', down: game.hole - up, up }] },
+    { street: 'preflop', deal: [{ kind: 'hole', down: game.hole - up, up }, ...(pre > 0 ? [{ kind: 'board' as const, count: pre }] : [])] },
     ...game.board.map((count, i) => ({ street: BOARD_STREETS[i], deal: [{ kind: 'board' as const, count }] })),
   ]
   return { id: game.id, name: game.name, variant, rounds, ...(game.hiLo ? { hiLo: true as const } : {}) }
@@ -115,8 +147,7 @@ export function ownGameDef(game: OwnGame): GameDef {
 
 // Сколько мест за столом своей игры: игроки × карты на руках + карты стола ≤ колода, но не больше SEATS_MAX
 export function seatsFor(game: OwnGame): number {
-  const board = game.board.reduce((a, b) => a + b, 0)
-  return Math.min(SEATS_MAX, Math.floor((game.deck - board) / game.hole))
+  return Math.min(SEATS_MAX, Math.floor((game.deck - boardTotal(game)) / game.hole))
 }
 
 // Свои игры стола: список до OWN_GAMES_MAX верных описаний без повторов id, и каждой хватает карт на maxSeats

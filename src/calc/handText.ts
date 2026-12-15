@@ -167,6 +167,9 @@ export function handText(saved: SavedHand): string {
   lines.push('*** HOLE CARDS ***')
   const mine = hero ? heroCards(saved, hero) : null
   if (hero && mine) lines.push(`Dealt to ${name(hero)} ${cardsText(mine)}`)
+  // Карта стола с руками (#331, «Куршевель») — открыта до первых торгов: строкой до ходов первого круга
+  const preBoard = boardAt[streets[0]] ?? 0
+  if (preBoard > 0 && board.length >= preBoard) lines.push(`Board dealt with hole cards ${cardsText(board.slice(0, preBoard))}`)
 
   let street = 0 // индекс в streets
   const folded = new Map<string, Street>()

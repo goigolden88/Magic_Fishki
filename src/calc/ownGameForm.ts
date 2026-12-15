@@ -3,10 +3,13 @@
 import { pluralForm } from './format'
 import type { Limit } from '../poker/game'
 import {
+  boardTotal,
   OWN_BOARD_MAX,
   OWN_GAMES_MAX,
+  OWN_PRE_BOARD_MAX,
   OWN_ROUNDS_MAX,
   ownGameError,
+  preBoardOf,
   seatsFor,
   upOf,
   type OwnGame,
@@ -57,9 +60,20 @@ export function ownGameFormOf(game: OwnGame): OwnGameForm {
 // Описание из формы: название — без пробелов по краям; открытых 0 — без поля up (как у игр до #226: такое
 // описание прочтут и старые телефоны)
 // Хай/лоу (#227) «нет» — тоже без поля: такое описание прочтут телефоны до #227
+// Квалификатор лоу «8» и «нет карты стола с руками» (#331) — тоже без полей: так их прочтут телефоны до #331;
+// квалификатор — только вместе с хай/лоу
 export function ownGameOf(form: OwnGameForm, id: OwnGameId): OwnGame {
-  const { up, hiLo, ...rest } = form
-  return { id, ...rest, ...(up ? { up } : {}), ...(hiLo ? { hiLo: true } : {}), name: form.name.trim(), board: [...form.board] }
+  const { up, hiLo, lowMax, preBoard, ...rest } = form
+  return {
+    id,
+    ...rest,
+    ...(up ? { up } : {}),
+    ...(hiLo ? { hiLo: true } : {}),
+    ...(hiLo && lowMax !== undefined ? { lowMax } : {}),
+    ...(preBoard ? { preBoard } : {}),
+    name: form.name.trim(),
+    board: [...form.board],
+  }
 }
 
 // Под каким полем строка ошибки: остальные поля — кнопками, неверными они не бывают
@@ -75,8 +89,9 @@ export function ownFormError(form: OwnGameForm): { field: OwnField; text: string
   return { field: boardOk ? 'fromHand' : 'board', text }
 }
 
-export function boardCount(form: Pick<OwnGameForm, 'board'>): number {
-  return form.board.reduce((a, b) => a + b, 0)
+// Всего карт стола — с картой, сданной с руками (#331)
+export function boardCount(form: Pick<OwnGameForm, 'board' | 'preBoard'>): number {
+  return boardTotal(form)
 }
 
 // «Ровно N»: кнопки от 1 до меньшего из карт на руках и 5
@@ -85,7 +100,7 @@ export function fromHandChoices(form: Pick<OwnGameForm, 'hole'>): number[] {
 }
 
 // «Ровно N» при этом столе: рука — пять карт, со стола ровно 5 − N
-export function fromHandAllowed(form: Pick<OwnGameForm, 'board'>, n: number): boolean {
+export function fromHandAllowed(form: Pick<OwnGameForm, 'board' | 'preBoard'>, n: number): boolean {
   return boardCount(form) >= 5 - n
 }
 
@@ -102,22 +117,71 @@ export function withHole(form: OwnGameForm, hole: number): OwnGameForm {
 }
 
 // Колода 36 — старшинство сначала как в шорт-деке, 52 — обычное; дальше его можно сменить.
-// В 36 картах лоу не собрать (#227) — колода 36 снимает «Хай/лоу»
+// В 36 картах лоу не собрать (#227) — колода 36 снимает «Хай/лоу» (и квалификатор, #331)
 export function withDeck(form: OwnGameForm, deck: OwnGameForm['deck']): OwnGameForm {
   const next: OwnGameForm = { ...form, deck, order: deck === 36 ? 'shortdeck' : 'standard' }
-  if (deck === 36) delete next.hiLo
+  if (deck === 36) {
+    delete next.hiLo
+    delete next.lowMax
+  }
   return next
 }
 
-// «Хай/лоу (лоу — восьмёрка или ниже)» (#227): галочка — только с колодой 52
+// «Хай/лоу» (#227): галочка — только с колодой 52
 export function canHiLo(form: Pick<OwnGameForm, 'deck'>): boolean {
   return form.deck === 52
 }
 
+// Галочка снята — квалификатор (#331) тоже: снова включённый хай/лоу начинается с «8»
 export function withHiLo(form: OwnGameForm, on: boolean): OwnGameForm {
   if (on && !canHiLo(form)) return form
-  const { hiLo: _h, ...rest } = form
-  return on ? { ...rest, hiLo: true } : rest
+  const { hiLo: _h, lowMax: _l, ...rest } = form
+  return on ? { ...rest, hiLo: true, ...(form.lowMax !== undefined ? { lowMax: form.lowMax } : {}) } : rest
+}
+
+// Квалификатор лоу (#331): кнопки «Без · 7 · 8 · 9»; 8 — без поля
+export type OwnLowChoice = 7 | 8 | 9 | null
+
+export const OWN_LOW_LABELS: [OwnLowChoice, string][] = [
+  [null, 'Без'],
+  [7, '7'],
+  [8, '8'],
+  [9, '9'],
+]
+
+export function lowChoiceOf(form: Pick<OwnGameForm, 'lowMax'>): OwnLowChoice {
+  return form.lowMax === undefined ? 8 : form.lowMax
+}
+
+// Подпись под «Хай/лоу» в редакторе: что берёт лоу при выбранном квалификаторе
+export function hiLoHint(form: Pick<OwnGameForm, 'deck' | 'lowMax'>): string {
+  if (!canHiLo(form)) return 'Только с колодой 52: в 36 картах лоу не собрать.'
+  const low = lowChoiceOf(form)
+  const what = low === null ? 'любым пяти картам разных рангов, без порога' : `пяти разным картам не старше ${LOW_GENITIVE[low]}`
+  return `Банк пополам: старшей руке и лучшему лоу — ${what}. Лоу нет — весь банк старшей.`
+}
+
+const LOW_GENITIVE: Record<7 | 8 | 9, string> = { 7: 'семёрки', 8: 'восьмёрки', 9: 'девятки' }
+
+export function withLowMax(form: OwnGameForm, choice: OwnLowChoice): OwnGameForm {
+  if (!form.hiLo) return form
+  const { lowMax: _l, ...rest } = form
+  return choice === 8 ? rest : { ...rest, lowMax: choice }
+}
+
+// «Карта стола с руками» (#331): кнопки «Нет · 1»; нет — без поля. Карт стола стало больше OWN_BOARD_MAX
+// (стол 3-1-1 и 1) — строка ошибки под кругами стола (ownFormError), как при лишней карте в круге
+export function preBoardChoices(): number[] {
+  return Array.from({ length: OWN_PRE_BOARD_MAX + 1 }, (_, i) => i)
+}
+
+export function preBoardLabel(count: number): string {
+  return count === 0 ? 'Нет' : String(count)
+}
+
+export function withPreBoard(form: OwnGameForm, count: number): OwnGameForm {
+  const { preBoard: _p, ...rest } = form
+  return count > 0 ? { ...rest, preBoard: Math.min(count, OWN_PRE_BOARD_MAX) } : rest
 }
 
 // «+ круг» — ещё круг в одну карту: кругов не больше OWN_ROUNDS_MAX, карт стола — не больше OWN_BOARD_MAX
@@ -160,13 +224,24 @@ export function fromHandText(fromHand: OwnGameForm['fromHand']): string {
   return fromHand === 'any' ? 'любые из руки' : `ровно ${fromHand} из руки`
 }
 
+// «1 карта стола с руками» (#331)
+export function preBoardText(count: number): string {
+  return `${count} ${pluralForm(count, 'карта', 'карты', 'карт')} стола с руками`
+}
+
+// Хай/лоу в строке игры (#331): «хай/лоу» (8), «хай/лоу 7», «хай/лоу 9», «хай/лоу без квалиф.»
+export function hiLoText(low: OwnLowChoice): string {
+  return low === 8 ? 'хай/лоу' : low === null ? 'хай/лоу без квалиф.' : `хай/лоу ${low}`
+}
+
 export function limitText(limit: Limit): string {
   return limit === 'pot' ? 'пот-лимит' : 'без лимита'
 }
 
 // Строка игры в списке и в форме комнаты: «5 карт, ровно 2 из руки · стол 3-1-1 · пот-лимит · до 9 игроков»;
 // с открытыми — «3 карты (1 открытая), любые из руки · …»; колода 36 и старшинство — только если они не обычные;
-// хай/лоу (#227) — «… · пот-лимит · хай/лоу · до 9 игроков»
+// хай/лоу (#227) — «… · пот-лимит · хай/лоу · до 9 игроков»; квалификатор не «8» (#331) — «хай/лоу 9»,
+// «хай/лоу без квалиф.»; карта стола с руками (#331) — «стол 2-1-1 · 1 карта стола с руками»
 export function ownGameLine(form: OwnGameForm): string {
   const up = upOf(form)
   const open = up > 0 ? ` (${openText(up)})` : ''
@@ -182,9 +257,10 @@ export function ownGameLine(form: OwnGameForm): string {
   return [
     hand,
     `стол ${form.board.join('-')}`,
+    ...(preBoardOf(form) > 0 ? [preBoardText(preBoardOf(form))] : []),
     ...(deck ? [deck] : []),
     limitText(form.limit),
-    ...(form.hiLo ? ['хай/лоу'] : []),
+    ...(form.hiLo ? [hiLoText(lowChoiceOf(form))] : []),
     `до ${seatsFor(ownGameOf(form, DRAFT_ID))} игроков`,
   ].join(' · ')
 }

@@ -1176,7 +1176,7 @@ async function ownGamesStep(d: Device): Promise<void> {
     await d.waitFor('.own-editor input')
     await d.type('.own-editor input', 'Омаха хай/лоу')
     for (const label of ['4', 'Ровно 2', 'Пот-лимит']) await ownEditorClick(d, label)
-    await d.click('Хай/лоу (лоу — восьмёрка или ниже)')
+    await d.click('Хай/лоу')
     await d.waitText('Банк пополам: старшей руке и лучшему лоу')
     await choicesFit(d, 'Свои игры: хай/лоу')
     await d.shot('05g-svoya-igra-hi-lo')
@@ -1189,6 +1189,30 @@ async function ownGamesStep(d: Device): Promise<void> {
     if (!savedHiLo) throw new Error('нет редактора своей игры')
     await d.waitText('4 карты, ровно 2 из руки · стол 3-1-1 · пот-лимит · хай/лоу · до 10 игроков')
     await d.shot('05h-svoi-igry-hi-lo')
+    // Квалификатор лоу и карта стола с руками (#331): «Куршевель» — 5 карт, ровно 2, пот-лимит, хай/лоу, лоу «9»,
+    // карта стола с руками, круги 2-1-1
+    await d.click('Добавить игру')
+    await d.waitFor('.own-editor input')
+    await d.type('.own-editor input', 'Куршевель')
+    for (const label of ['5', 'Ровно 2', 'Пот-лимит']) await ownEditorClick(d, label)
+    await d.click('Хай/лоу')
+    await ownFieldClick(d, 'Хай/лоу', '9')
+    await d.waitText('пяти разным картам не старше девятки')
+    await ownFieldClick(d, 'Карта стола с руками', '1')
+    await d.waitText('карт стола — от 3 до 5, а не 6')
+    await ownFieldClick(d, 'Карты стола по кругам', '2')
+    await d.waitText('Как в «Куршевеле»: карта стола открыта до первых торгов.')
+    await choicesFit(d, 'Свои игры: квалификатор и карта с руками')
+    await d.shot('05k-svoya-igra-kurshevel')
+    const savedPre = await d.eval<boolean>(`(() => {
+      const form = document.querySelector('.own-editor')
+      if (!form) return false
+      form.requestSubmit()
+      return true
+    })()`)
+    if (!savedPre) throw new Error('нет редактора своей игры')
+    await d.waitText('5 карт, ровно 2 из руки · стол 2-1-1 · 1 карта стола с руками · пот-лимит · хай/лоу 9 · до 9 игроков')
+    await d.shot('05l-svoi-igry-kurshevel')
   })
   await screen('Новая комната: своя игра', d.size, async () => {
     await d.goto('#/poker')
@@ -1214,6 +1238,19 @@ async function ownEditorClick(d: Device, label: string): Promise<void> {
     return true
   })()`)
   if (!done) throw new Error(`нет кнопки «${label}» в редакторе своей игры`)
+  await sleep(100)
+}
+
+// Кнопка в поле редактора своей игры (#331) — по подписи поля (legend) и надписи: одинаковые «1», «2» есть в разных полях
+async function ownFieldClick(d: Device, legend: string, label: string): Promise<void> {
+  const done = await d.eval<boolean>(`(() => {
+    const field = [...document.querySelectorAll('.own-editor fieldset')].find((f) => f.querySelector('legend')?.innerText.trim() === ${JSON.stringify(legend)})
+    const button = field && [...field.querySelectorAll('button')].find((b) => b.innerText.trim() === ${JSON.stringify(label)})
+    if (!button || button.disabled) return false
+    button.click()
+    return true
+  })()`)
+  if (!done) throw new Error(`нет кнопки «${label}» в поле «${legend}» редактора своей игры`)
   await sleep(100)
 }
 
