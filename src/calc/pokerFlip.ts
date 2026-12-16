@@ -82,7 +82,7 @@ export function streetMoves(
   })
   flush(Infinity)
   const forced = reveals.filter((r) => typeof r.at !== 'number')
-  if (forced.length > 0) out.push(`${capital(afterRoundText(ROUND_OF[street]))} открыли:${forced.map((r) => `${nameOf(r.playerId)} ${cardsOf(r)}`).join(', ')}`)
+  if (forced.length > 0) out.push(`${capital(afterRoundText(ROUND_OF[street]))} открыли: ${forced.map((r) => `${nameOf(r.playerId)} ${cardsOf(r)}`).join(', ')}`)
   return out
 }
 
