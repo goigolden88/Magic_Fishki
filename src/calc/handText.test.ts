@@ -161,6 +161,92 @@ describe('карта стола с руками (#331, «Куршевель»): 
   })
 })
 
+describe('круг без новых карт (#335, Р-124): выгрузка и история раздачи', () => {
+  const pause: OwnGame = { id: 'own-pause', name: 'Холдем с паузой', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 0, 2], limit: 'nolimit' }
+  // Хедз-ап: кнопка P0, сдача — сначала P1
+  const hole = [
+    ['2c', '7d'],
+    ['Ah', 'Ad'],
+  ]
+  const deck = () => stackedDeck(hole, ['7s', '8s', '9d', 'Td', 'Js'])
+  const pass = [check('p1'), check('p0')]
+  function one(game: OwnGame, steps: Parameters<typeof play>[1], settings: Parameters<typeof newTable>[1] = {}): SavedHand {
+    const t = newTable(['p0', 'p1'], { cards: 'phones', games: [game], game: game.id, ...settings })
+    const s = play(t, [start('p0', deck()), ...steps], false)
+    const hand = s.lastHand as HistoryHand
+    return savedHands(roomEvening('KQ7MZP', s, 'p0'), [hand], new Map([[hand.number, hole[1]]]))[0]
+  }
+  const labels = (h: SavedHand) => historyHandView(h).streets.map((x) => x.label)
+
+  it('до конца: тёрн — без новых карт, с ходами; в выгрузке — без пустых скобок', () => {
+    const h = one(pause, [call('p0'), check('p1'), ...pass, ...pass, ...pass])
+    const text = handText(h)
+    expect(text).toContain('*** FLOP *** [7s 8s 9d]\nP1: checks')
+    expect(text).toContain('*** TURN *** [7s 8s 9d]\nP1: checks\nP0: checks')
+    expect(text).toContain('*** RIVER *** [7s 8s 9d] [Td Js]')
+    expect(text).not.toContain('[]')
+    const view = historyHandView(h)
+    expect(view.streets.map((x) => x.label)).toEqual(['Префлоп', 'Флоп', 'Тёрн — без новых карт', 'Ривер'])
+    expect(view.streets.map((x) => x.board.length)).toEqual([0, 3, 3, 5])
+    expect(view.streets[2].moves).toEqual(['P1: чек', 'P0: чек'])
+  })
+
+  it('все спасовали на флопе — круга без карт нет ни в истории, ни в выгрузке', () => {
+    const h = one(pause, [call('p0'), check('p1'), raise('p1', 20), fold('p0')])
+    expect(labels(h)).toEqual(['Префлоп', 'Флоп'])
+    const text = handText(h)
+    expect(text).not.toContain('TURN')
+    expect(text).toContain('(small blind) folded on the Flop')
+  })
+
+  it('олл-ин на флопе — круг без карт показан без ходов: карты дальше открывались', () => {
+    const h = one(pause, [call('p0'), check('p1'), allin('p1'), call('p0')])
+    const view = historyHandView(h)
+    expect(view.streets.map((x) => x.label)).toEqual(['Префлоп', 'Флоп', 'Тёрн — без новых карт', 'Ривер'])
+    expect(view.streets[2].moves).toEqual([])
+    const text = handText(h)
+    expect(text).toContain('*** TURN *** [7s 8s 9d]\n*** RIVER *** [7s 8s 9d] [Td Js]')
+    expect(text).not.toContain('[]')
+  })
+
+  it('олл-ин на флопе и два прогона: круг без карт — общий, у бордов — только ривер', () => {
+    const choose = (from: string) => ({ from, msg: { type: 'runChoice' as const, times: 2 } })
+    const h = one(pause, [call('p0'), check('p1'), allin('p1'), call('p0'), choose('p0'), choose('p1')], { maxRuns: 2 })
+    expect(h.hand.record?.runs).toHaveLength(2)
+    const text = handText(h)
+    expect(text).toContain('*** TURN *** [7s 8s 9d]\n*** FIRST RIVER *** [7s 8s 9d] [Td Js]')
+    expect(text).toContain('*** SECOND RIVER *** [7s 8s 9d] [')
+    expect(text).not.toContain('FIRST TURN')
+    expect(text).not.toContain('[]')
+    expect(labels(h)).toEqual(['Префлоп', 'Флоп', 'Тёрн — без новых карт'])
+  })
+
+  it('первый круг без карт (0-3-2): «*** FLOP ***» без скобок; пас до него — флопа нет', () => {
+    const first: OwnGame = { ...pause, id: 'own-first', board: [0, 3, 2] }
+    const h = one(first, [call('p0'), check('p1'), ...pass, ...pass, ...pass])
+    const text = handText(h)
+    expect(text).toContain('*** FLOP ***\nP1: checks')
+    expect(text).toContain('*** TURN *** [7s 8s 9d]')
+    expect(text).toContain('*** RIVER *** [7s 8s 9d] [Td Js]')
+    expect(text).not.toContain('[]')
+    expect(labels(h)).toEqual(['Префлоп', 'Флоп — без новых карт', 'Тёрн', 'Ривер'])
+    const folded = one(first, [raise('p0', 30), fold('p1')])
+    expect(labels(folded)).toEqual(['Префлоп'])
+    expect(handText(folded)).not.toContain('FLOP')
+  })
+
+  it('круг без карт последним (3-2-0): олл-ин на тёрне — ривер есть: раздача дошла до вскрытия', () => {
+    const last: OwnGame = { ...pause, id: 'own-last', board: [3, 2, 0] }
+    const h = one(last, [call('p0'), check('p1'), ...pass, allin('p1'), call('p0')])
+    expect(labels(h)).toEqual(['Префлоп', 'Флоп', 'Тёрн', 'Ривер — без новых карт'])
+    expect(handText(h)).toContain('*** RIVER *** [7s 8s 9d Td Js]\n*** SHOW DOWN ***')
+    // Пас на тёрне — ривера нет
+    const folded = one(last, [call('p0'), check('p1'), ...pass, raise('p1', 20), fold('p0')])
+    expect(labels(folded)).toEqual(['Префлоп', 'Флоп', 'Тёрн'])
+    expect(handText(folded)).not.toContain('RIVER')
+  })
+})
+
 describe('страддл (#222): выгрузка и история раздачи', () => {
   // Вчетвером: кнопка P0, малый P1, большой P2, страддл P3 — 20. P0 повышает до 60, все пас — 40 вернулись P0
   const t = newTable(['p0', 'p1', 'p2', 'p3'], { ...PHONES, straddle: true })

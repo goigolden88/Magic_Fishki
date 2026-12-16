@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Card } from '../poker/cards'
-import { HOLDEM_GAME, OMAHA_GAME } from '../poker/game'
+import { HOLDEM_GAME, OMAHA_GAME, type GameDef } from '../poker/game'
+import type { HandLogEntry } from '../poker/hand'
 import type { HistoryHand } from '../poker/history'
+import { ownGameDef } from '../poker/ownGame'
 import type { HandRecord } from '../poker/table'
 import type { EveningTable, SavedHand } from './evenings'
 import { historyRows, isPicked, NO_PICK, pickHistory, pickOptions, type HistoryPick } from './historyFilter'
@@ -10,12 +12,23 @@ const TABLE: EveningTable = { me: 'a', game: 'holdem', limit: 'nolimit', sb: 5, 
 
 // Хедз-ап Аня (a, телефон) и Боря (b): до флопа рейз до put и колл; банк берёт winner.
 // button 0 — Аня на кнопке (BTN/SB), 1 — на большом (BB); showdown — дошли до вскрытия
-function saved(opts: { number: number; mine: Card[]; board?: Card[]; winner?: 'a' | 'b'; put?: number; button?: number; showdown?: boolean; omaha?: boolean }): SavedHand {
+function saved(opts: {
+  number: number
+  mine: Card[]
+  board?: Card[]
+  winner?: 'a' | 'b'
+  put?: number
+  button?: number
+  showdown?: boolean
+  omaha?: boolean
+  game?: GameDef
+  log?: HandLogEntry[]
+}): SavedHand {
   const put = opts.put ?? 20
   const winner = opts.winner ?? 'a'
   const showdown = opts.showdown ?? true
   const record: HandRecord = {
-    game: opts.omaha ? OMAHA_GAME : HOLDEM_GAME,
+    game: opts.game ?? (opts.omaha ? OMAHA_GAME : HOLDEM_GAME),
     sb: 5,
     bb: 10,
     seats: [
@@ -27,6 +40,7 @@ function saved(opts: { number: number; mine: Card[]; board?: Card[]; winner?: 'a
     log: [
       { street: 'preflop', playerId: opts.button === 1 ? 'b' : 'a', type: 'raise', bet: put, allIn: false },
       { street: 'preflop', playerId: opts.button === 1 ? 'a' : 'b', type: 'call', bet: put, allIn: false },
+      ...(opts.log ?? []),
     ],
     shown: showdown ? { a: opts.mine, b: ['2c', '3d'] } : {},
     hands: showdown ? { a: 'рука a', b: 'рука b' } : {},
@@ -71,6 +85,24 @@ describe('история раздач: отбор и сортировка (#294)
       [1, 100, 'river', true],
     ])
     expect(rows.map((r) => r.mine?.net ?? null)).toEqual([-100, null, 10, -30, 50])
+  })
+
+  it('круг без новых карт (#335): улица — та, до которой дошли: ходы на ней, карты дальше или вскрытие', () => {
+    const game = ownGameDef({ id: 'own-pause', name: 'Холдем с паузой', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 0, 2], limit: 'nolimit' })
+    const bet = (street: 'flop' | 'turn'): HandLogEntry[] => [
+      { street, playerId: 'b', type: 'raise', bet: 20, allIn: false },
+      { street, playerId: 'a', type: 'fold', bet: 0, allIn: false },
+    ]
+    const rows = historyRows([
+      saved({ number: 1, mine: ['Ah', 'Kd'], board: FLOP, showdown: false, game, log: bet('flop') }), // пас на флопе
+      saved({ number: 2, mine: ['Ah', 'Kd'], board: FLOP, showdown: false, game, log: bet('turn') }), // пас на тёрне без карт
+      saved({ number: 3, mine: ['Ah', 'Kd'], board: RIVER, game }), // ва-банк префлоп, вскрытие
+    ])
+    expect(rows.map((r) => [r.number, r.street])).toEqual([
+      [3, 'river'],
+      [2, 'turn'],
+      [1, 'flop'],
+    ])
   })
 
   it('без выбора — как сейчас: новые сверху, всё', () => {
