@@ -1968,6 +1968,86 @@ async function rulesTable(): Promise<string> {
   return JSON.stringify({ id: 'shots-rules', table: state, gameId: null, history: [] })
 }
 
+// npm run shots -- fiks (#333): фикс-лимит своей игры. Редактор — «Лимит» «Фикс-лимит» и пример под рядом (05n);
+// стол на этом телефоне (читает любые настройки, как у «Правил») — своя игра «Холдем фикс», ход до флопа: кнопка
+// «Рейз до 20» без ползунка и строка «ещё 3 повышения» (09k); тот же стол после 20, 30, 40 — потолок, рейза нет (09l);
+// карточка «Правила:» со строкой фикс-лимита (09m). Кнопки выбора и панель — с замером (choicesFit, tableShot)
+async function fixedOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Фикс-лимит, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Свои игры: фикс-лимит', size, async () => {
+      await openSettings(d, 'Покер онлайн и стол')
+      await d.click('Добавить игру')
+      await d.waitFor('.own-editor input')
+      await d.type('.own-editor input', 'Холдем фикс')
+      await ownFieldClick(d, 'Лимит', 'Фикс-лимит')
+      await d.waitText('Блайнды 5/10: ставки по 10 на первых кругах')
+      await choicesFit(d, 'Свои игры: фикс-лимит')
+      await d.eval(`([...document.querySelectorAll('.own-editor legend')].find((l) => l.innerText.trim() === 'Лимит').scrollIntoView({ block: 'center' }), true)`)
+      await sleep(300)
+      await d.shot('05n-svoya-igra-fiks')
+      await ownEditorClick(d, 'Отмена')
+    })
+    for (const capped of [false, true]) {
+      await screen(`Стол: фикс-лимит${capped ? ', потолок' : ''}`, size, async () => {
+        const text = await fixedTable(capped)
+        await d.goto('#/poker')
+        await d.waitText('Войти по ссылке')
+        await d.eval(`(localStorage.setItem('fishki.poker.local', ${JSON.stringify(text)}), true)`)
+        await d.goto('#/poker/local')
+        await d.reload()
+        await d.waitFor('.dock.actions')
+        await d.waitText(capped ? 'Потолок: повышать больше нельзя' : 'Фикс-лимит: ещё 3 повышения')
+        if (!capped) await d.waitText('Рейз до 20')
+        const slider = await d.eval<boolean>(`!!document.querySelector('.dock.actions input[type="range"], .dock.actions .bet-amount')`)
+        if (slider) throw new Error('фикс-лимит: на панели ползунок или поле суммы')
+        await sleep(1500) // раздача долетела
+        await d.tableShot(capped ? '09l-fiks-potolok' : '09k-fiks-limit')
+        if (capped) return
+        await d.eval(`(document.querySelector('button.rules-line').click(), true)`)
+        await d.waitText('Правила: Холдем фикс')
+        await d.waitText('Фикс-лимит: ставка и рейз — ровно 10 на первых кругах и 20 на последних')
+        await d.shot('09m-fiks-pravila', false)
+      })
+    }
+  }
+}
+
+// Стол на этом телефоне со своей игрой «Холдем фикс» (2 карты, любые, 3-1-1, фикс-лимит), блайнды 5/10, четверо,
+// раздача идёт, ход до флопа. capped — трое по очереди подняли до 20, 30 и 40: у четвёртого потолок
+async function fixedTable(capped: boolean): Promise<string> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const own = await load('ownGame.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const mine = { id: 'own-fix', name: 'Холдем фикс', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'fixed' }
+  const now = Date.now()
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off', games: [mine], game: mine.id }
+  const created = table.createTable('host', 'Аня', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  ;['Борис', 'Вера', 'Гоша'].forEach((name, i) => send(`p${i + 1}`, { type: 'sit', name }))
+  let seed = 333
+  const bytes = (b: Uint8Array) => {
+    for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+    return b
+  }
+  send('host', { type: 'start' }, rules.shuffle(rules.deckFor(own.ownGameDef(mine)), bytes))
+  if (capped) {
+    for (const to of [20, 30, 40]) send(state.hand.seats[state.hand.toAct].id, { type: 'act', action: { type: 'raise', to } })
+  }
+  return JSON.stringify({ id: 'shots-fixed', table: state, gameId: null, history: [] })
+}
+
 // npm run shots -- chto: «Что нового» (#261) — на телефоне и ноутбуке. Свежая установка окна не видит (проверка);
 // прочитанное «0» — как у телефона, обновившегося через несколько записей: окно поверх «Игр» со всеми записями (14),
 // «Понятно» — после перезагрузки окна нет (проверка); «Настройки» → «Что нового» — тот же список целиком (14b)
@@ -3373,7 +3453,9 @@ async function main(): Promise<void> {
     const onlyShuffle = process.argv.includes('peremeshat') // npm run shots -- peremeshat: «Перемешать места» (#316)
     const onlySitOut = process.argv.includes('otoiti') // npm run shots -- otoiti: «Отойти» по правилам румов (#323)
     const onlyYears = process.argv.includes('gody') // npm run shots -- gody: «Игроки» по годам (#328)
+    const onlyFixed = process.argv.includes('fiks') // npm run shots -- fiks: фикс-лимит своей игры (#333)
     const part =
+      onlyFixed ||
       onlyYears ||
       onlySitOut ||
       onlyShuffle ||
@@ -3404,6 +3486,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyFixed) await fixedOnly(cdp)
     if (onlyYears) await playersYearsOnly(cdp)
     if (onlySitOut) await sitOutOnly(cdp)
     if (onlyShuffle) await shuffleOnly(cdp)
@@ -3457,6 +3540,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !part) await whatsNewOnly(cdp)
     if (!onlyTable && !part) await syncOnly(cdp)
     if (!onlyTable && !part) await playersYearsOnly(cdp)
+    if (!onlyTable && !uchet && !part) await fixedOnly(cdp)
     if (!process.env.SHOTS_THEME && !onlyTable && !uchet && !part) {
       for (const other of ['club', 'day'] as const) for (const size of SIZES) await themeScenario(cdp, size, other)
     }
