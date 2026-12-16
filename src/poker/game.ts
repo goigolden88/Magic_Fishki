@@ -25,6 +25,14 @@ export type GameDef = {
   // Хай/лоу (#227): каждый банк пополам — лучшей старшей руке и лучшему лоу (bestLow); только у своей игры
   // с колодой 52. Нет поля — весь банк старшей руке
   hiLo?: true
+  // Борды (#336, Р-125): 2–5 — каждый круг кладёт свои карты стола на каждый борд, каждый банк делится по бордам
+  // поровну; только у своей игры. Нет поля — один борд
+  boards?: number
+}
+
+// Сколько бордов у описания: нет поля — один
+export function boardsOfGame(game: GameDef): number {
+  return game.boards ?? 1
 }
 
 export const HOLDEM_GAME: GameDef = {
@@ -72,10 +80,18 @@ export type HandCards = {
   deck: Card[] // остаток колоды по порядку сдачи
   hole: Record<string, (Card | null)[]> // карты игрока по порядку сдачи
   open: Record<string, number[]> // какие из них видны всем (открытые по описанию)
-  board: Card[]
+  board: Card[] // карты стола; бордов несколько (#336) — первого
   dealt: number // сколько кругов описания уже сдано
-  // «Прогнать несколько раз» (#167, Р-58): все борды по порядку, первый — он же board; прогон один — поля нет
+  // «Прогнать несколько раз» (#167, Р-58): все борды по порядку, первый — он же board; прогон один — поля нет.
+  // Бордов у раздачи несколько (#336, boardCount) — все борды с первой сдачи
   boards?: Card[][]
+  // Борды раздачи (#336, Р-125): 2–5 — из описания игры или переданное при старте (бомб-пот); один — поля нет
+  boardCount?: number
+}
+
+// Сколько бордов у раздачи: нет поля — один
+export function boardsOf(cards: HandCards): number {
+  return cards.boardCount ?? 1
 }
 
 // Колода варианта описания — по порядку; перемешивает shuffle
@@ -111,20 +127,21 @@ export function isDeckOf(game: GameDef, deck: unknown): deck is Card[] {
   return set.size === full.length && full.every((c) => set.has(c))
 }
 
-// Сколько карт уйдёт из колоды при n игроках, если сдать всё описание
-export function cardsNeeded(game: GameDef, n: number): number {
+// Сколько карт уйдёт из колоды при n игроках, если сдать всё описание; карты стола — на каждый из boards бордов
+// (#336; по умолчанию — сколько у описания)
+export function cardsNeeded(game: GameDef, n: number, boards = boardsOfGame(game)): number {
   let total = 0
   for (const round of game.rounds) {
     for (const step of round.deal) {
       if (step.kind === 'hole') total += (step.down + step.up) * n
-      if (step.kind === 'board') total += step.count
+      if (step.kind === 'board') total += step.count * boards
     }
   }
   return total
 }
 
-// Начало раздачи: пустые руки игроков (ids — по местам)
-export function newCards(game: GameDef, deck: Card[], ids: string[]): HandCards {
+// Начало раздачи: пустые руки игроков (ids — по местам); boards — бордов раздачи (#336), по умолчанию — у описания
+export function newCards(game: GameDef, deck: Card[], ids: string[], boards = boardsOfGame(game)): HandCards {
   return {
     game,
     deck: [...deck],
@@ -132,6 +149,7 @@ export function newCards(game: GameDef, deck: Card[], ids: string[]): HandCards 
     open: Object.fromEntries(ids.map((id) => [id, []])),
     board: [],
     dealt: 0,
+    ...(boards > 1 ? { boards: Array.from({ length: boards }, () => []), boardCount: boards } : {}),
   }
 }
 
@@ -142,8 +160,15 @@ export function dealRound(cards: HandCards, order: string[]): void {
   if (!round) return
   cards.dealt++
   for (const step of round.deal) {
-    if (step.kind === 'board') cards.board.push(...take(cards, step.count))
-    else if (step.kind === 'hole') {
+    if (step.kind === 'board') {
+      // Бордов несколько (#336) — каждому свои карты, по порядку бордов; первый — он же board
+      const n = boardsOf(cards)
+      for (let b = 0; b < n; b++) {
+        const dealt = take(cards, step.count)
+        if (b === 0) cards.board.push(...dealt)
+        if (n > 1) (cards.boards as Card[][])[b].push(...dealt)
+      }
+    } else if (step.kind === 'hole') {
       // По одной карте по кругу: сначала закрытые, затем открытые
       for (let k = 0; k < step.down + step.up; k++) {
         for (const id of order) {
@@ -165,30 +190,38 @@ function take(cards: HandCards, n: number): Card[] {
   return cards.deck.splice(0, n)
 }
 
-// Торги закрыты, а в раздаче двое и больше: досдать оставшиеся круги (олл-ин до ривера)
+// Торги закрыты, а в раздаче двое и больше: досдать оставшиеся круги (олл-ин до ривера); бордов несколько (#336) —
+// каждый круг на все борды (dealRound)
 export function runOut(cards: HandCards, order: string[]): void {
   while (cards.dealt < cards.game.rounds.length) dealRound(cards, order)
 }
 
-// Сколько карт стола ещё не сдано по описанию: 0 — стол полный (торги закрылись на ривере)
+// Сколько карт стола ещё не сдано по описанию — на всех бордах раздачи (#336): 0 — стол полный (торги закрылись
+// на ривере)
 export function boardLeft(cards: HandCards): number {
   let left = 0
   for (const round of cards.game.rounds.slice(cards.dealt)) {
     for (const step of round.deal) if (step.kind === 'board') left += step.count
   }
-  return left
+  return left * boardsOf(cards)
 }
 
-// Сколько раз можно прогнать оставшиеся карты стола: каждому прогону — свои карты из колоды
+// Сколько раз можно прогнать оставшиеся карты стола: каждому прогону — свои карты из колоды.
+// Бордов у раздачи несколько (#336, Р-125) — прогон один: «Прогнать несколько раз» выключено
 export function runsPossible(cards: HandCards): number {
+  if (boardsOf(cards) > 1) return 1
   const left = boardLeft(cards)
   return left === 0 ? 1 : Math.floor(cards.deck.length / left)
 }
 
 // «Прогнать несколько раз» (#167, Р-58): досдать описание, как runOut, — это первый борд; каждый следующий —
 // те же открытые карты стола и свои оставшиеся из колоды, по порядку. Больше одного прогона — все борды в boards.
-// Возвращает борды по порядку
+// Бордов у раздачи несколько (#336) — прогона нет: досдать все борды, runs не смотрится. Возвращает борды по порядку
 export function runOutTimes(cards: HandCards, order: string[], runs: number): Card[][] {
+  if (boardsOf(cards) > 1) {
+    runOut(cards, order)
+    return (cards.boards ?? [cards.board]).map((b) => [...b])
+  }
   const known = cards.board.length
   const left = boardLeft(cards)
   runOut(cards, order)
@@ -202,9 +235,9 @@ export function runOutTimes(cards: HandCards, order: string[], runs: number): Ca
 
 // «Докрутить борд» (#297, Р-112): раздача кончилась пасом до ривера — карты стола, что вышли бы следующими.
 // Описание досдаётся на копии, как runOut (order — оставшиеся в раздаче: карманные круги описания берут из колоды
-// свои карты, как взяли бы); стол полный — пусто. Сама раздача не меняется
+// свои карты, как взяли бы); стол полный или бордов несколько (#336) — пусто. Сама раздача не меняется
 export function boardRunout(cards: HandCards, order: string[]): Card[] {
-  if (boardLeft(cards) === 0) return []
+  if (boardLeft(cards) === 0 || boardsOf(cards) > 1) return []
   const copy: HandCards = { ...cards, deck: [...cards.deck], hole: {}, open: {}, board: [...cards.board] }
   for (const id of order) {
     copy.hole[id] = [...(cards.hole[id] ?? [])]
