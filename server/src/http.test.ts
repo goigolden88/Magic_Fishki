@@ -197,6 +197,26 @@ describe('создание комнаты', () => {
     expect(bad.calls.released).toEqual(['KQ7MZP'])
   })
 
+  it('бомб-пот (#338): настройка доходит до стола; турнир или живые карты — отказ 400, комнаты нет', async () => {
+    const room = fakeRoom()
+    const { d } = deps('p', { init: (code, name, settings, roster, regularId) => initRoom(room.env, code, name, settings, 0, roster, regularId) })
+    const bombPot = { bb: 2, every: 5, boards: 2 }
+    expect(await createRoom(body('p', { settings: { cards: 'phones', bombPot } }), d)).toMatchObject({ status: 200, body: { code: 'KQ7MZP' } })
+    expect((await room.storage.get<RoomRecord>('room'))?.table.settings.bombPot).toEqual(bombPot)
+
+    for (const [settings, error] of [
+      [{ cards: 'live', bombPot }, 'Бомб-пот — только с картами на телефонах'],
+      [{ cards: 'phones', format: 'tournament', bombPot }, 'Бомб-пот — только в кэше'],
+      [{ cards: 'phones', game: 'omaha', bombPot: { ...bombPot, boards: 4 } }, 'Бомб-пот: не больше 3 бордов — карт не хватит на 9 игроков в омахе'],
+    ] as const) {
+      const badRoom = fakeRoom()
+      const bad = deps('p', { init: (code, name, s, roster, regularId) => initRoom(badRoom.env, code, name, s, 0, roster, regularId) })
+      expect(await createRoom(body('p', { settings }), bad.d)).toEqual({ status: 400, body: { v: PROTOCOL_VERSION, error } })
+      expect(await badRoom.storage.get<RoomRecord>('room')).toBeUndefined()
+      expect(bad.calls.released).toEqual(['KQ7MZP'])
+    }
+  })
+
   it('стол не создался (нет имени) — место в реестре освобождается', async () => {
     const { d, calls } = deps('p', { init: async () => ({ ok: false, error: 'Нужно имя' }) })
     expect(await createRoom(body('p', { name: ' ' }), d)).toEqual({ status: 400, body: { v: PROTOCOL_VERSION, error: 'Нужно имя' } })

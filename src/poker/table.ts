@@ -10,6 +10,7 @@ import {
   boardRunout,
   boardsOf,
   cardsNeeded,
+  deckFor,
   GAMES,
   isDeckOf,
   publicCards,
@@ -98,7 +99,21 @@ export type Settings = {
   // «Стол закрыт» (#313): новые по ссылке не садятся (sit — отказ CLOSED_ERROR), свои возвращаются по токену.
   // Ведущий меняет в любой момент (closeTable); у столов до него поля нет — открыт
   closed?: boolean
+  // Бомб-пот (#338, Р-126): только кэш и карты на телефонах; ведущий меняет между раздачами (tableSettings, null —
+  // выключить). Нет поля (и у столов до него) — бомб-пота нет
+  bombPot?: BombPot
 }
+
+// Бомб-пот (#338, Р-126): bb — взнос с каждого в BB стола (BOMB_BB_MIN…BOMB_BB_MAX); every — само каждые N раздач
+// (номер раздачи делится на N), 0 — только по слову ведущего (bombNext); boards — бордов раздачи (1…BOMB_BOARDS_MAX),
+// вместо числа бордов игры
+export type BombPot = { bb: number; every: number; boards: number }
+
+export const BOMB_BB_MIN = 1
+export const BOMB_BB_MAX = 20
+export const BOMB_BOARDS_MAX = 5
+// Что предлагает форма, когда бомб-пот включают
+export const DEFAULT_BOMB_POT: BombPot = { bb: 2, every: 0, boards: 2 }
 
 // Отказ посадки на закрытый стол (#313)
 export const CLOSED_ERROR = 'Стол закрыт ведущим'
@@ -256,6 +271,9 @@ export type HandRecord = {
   // Карты, видные только самому игроку, пока не покажет (#278): взявший банк без вскрытия и сбросившие; показал все —
   // его здесь нет. У записей до #278 — один взявший без вскрытия (OldHidden) или null. Читать — через hiddenOf
   hidden: HiddenCards | OldHidden | null
+  // Бомб-пот (#338, Р-126): взнос с каждого, фишек (в log — записями 'ante'); блайндов в раздаче не было — по местам
+  // их не восстанавливать. Обычная раздача (и записи до него) — поля нет
+  bomb?: number
   // «Прогнать несколько раз» (#167, Р-58): каждый борд — карты, что у дошедших на нём, их пятёрки и победители
   // каждого банка (по порядку банков). Первый — тот же, что board, hands и best. Прогон один — поля нет
   runs?: RunRecord[]
@@ -332,6 +350,8 @@ export type TableState = {
   muckVote?: MuckVote | null
   // «Перемешать места» (#316): итог розыгрыша кнопки — до начала следующей раздачи; у столов до него поля нет — нет
   seatDraw?: SeatDraw | null
+  // Бомб-пот (#338): ведущий сказал «в следующей раздаче» (bombNext) — снимается, когда раздача началась. Нет — поля нет
+  bombNext?: true
 }
 
 // Срок хода: ход — номер раздачи и число ходов в ней (log), чтобы будильник не принял старый срок за новый.
@@ -720,6 +740,8 @@ function apply(state: TableState, from: string, msg: ClientBody, now: number, de
       return isHost ? changeLook(state, msg) : hostOnly
     case 'closeTable':
       return isHost ? closeTable(state, msg.closed) : hostOnly
+    case 'bombNext':
+      return isHost ? markBomb(state, msg.on) : hostOnly
     case 'remove':
       return isHost ? remove(state, from, msg.playerId, now) : hostOnly
     case 'passHost': {
@@ -780,6 +802,28 @@ function markBB(state: TableState, me: TablePlayer, on: unknown): string | null 
   if (on) me.sitOutBB = true
   else delete me.sitOutBB
   return null
+}
+
+// Бомб-пот «в следующей раздаче» (#338): ведущий между раздачами и во время раздачи (тогда — на следующую); on —
+// отметка, нет — снята. Бомб-пот за столом выключен — отказ
+function markBomb(state: TableState, on: unknown): string | null {
+  if (typeof on !== 'boolean') return 'Неизвестное сообщение — обновите приложение'
+  if (on && !state.settings.bombPot) return BOMB_OFF
+  if (on) state.bombNext = true
+  else delete state.bombNext
+  return null
+}
+
+// Отказ «бомб-пот в следующей раздаче», когда настройки нет
+export const BOMB_OFF = 'Бомб-пот за этим столом выключен'
+
+// Бомб-пот новой раздачи (#338, Р-126): настройка стола, кэш и ведущий отметил «в следующей раздаче» или номер новой
+// раздачи делится на every; иначе null — обычная раздача. Совпали — один бомб-пот
+export function bombDue(state: TableState): BombPot | null {
+  const b = state.settings.bombPot
+  if (!b || state.settings.format === 'tournament') return null
+  const number = state.handCount + 1
+  return state.bombNext === true || (b.every > 0 && number % b.every === 0) ? b : null
 }
 
 // regularId — постоянный игрок; за столом он один: второй раз под ним не сесть
@@ -870,37 +914,69 @@ function shuffleSeats(state: TableState, deck: Card[] | undefined, now: number):
 function start(state: TableState, deck: Card[] | undefined, now: number): string | null {
   if (state.hand) return 'Раздача ещё идёт'
   if (typeof state.tournament?.endedAt === 'number') return 'Турнир окончен'
-  const { playing, leaving, joining } = whoPlays(state)
+  // Бомб-пот (#338): «Отойду перед своим BB» и «Жду свой BB» в нём не срабатывают — ждут обычной раздачи
+  const bomb = bombDue(state)
+  const { playing, leaving, joining } = whoPlays(state, bomb !== null)
   if (playing.length < 2) return 'Нужно хотя бы двое с фишками'
-  // Карты на телефонах: описание игры — у раздачи (холдем или омаха), колода — от сервера
-  let deal: { game: GameDef; deck: Card[] } | undefined
+  // Карты на телефонах: описание игры — у раздачи (холдем или омаха), колода — от сервера. Бомб-пот — свои борды:
+  // карт на столько не хватает — сколько хватает
+  let deal: { game: GameDef; deck: Card[]; boards?: number } | undefined
   const game = gameFor(state.settings)
   if (game) {
     if (!isDeckOf(game, deck)) return 'Нет колоды — раздача не начата'
-    if (cardsNeeded(game, playing.length) > deck.length) return 'Карт в колоде на всех не хватит'
-    deal = { game, deck }
+    const boards = bomb ? boardsFit(game, playing.length, deck.length, bomb.boards) : undefined
+    if (cardsNeeded(game, playing.length, boards) > deck.length) return 'Карт в колоде на всех не хватит'
+    deal = { game, deck, ...(boards !== undefined ? { boards } : {}) }
   }
   const t = state.settings.tournament
   if (state.settings.format === 'tournament' && t && !state.tournament) {
     const error = beginTournament(state, t, now)
     if (error) return error
   }
-  const button = buttonOf(state, playing)
-  state.buttonSeat = playing[button].seat
+  const n = playing.length
+  let button = buttonOf(state, playing)
+  if (!bomb) state.buttonSeat = playing[button].seat
+  else {
+    // Бомб-пот (#338, человек 15.12): кнопка не двигается — раздача на кнопке прошлой (у прошлой не играющего места —
+    // на играющем перед ним), следующая обычная — с той же кнопки, что без бомб-пота. Раздач ещё не было или
+    // разыграна кнопка (#316) — кнопка этой раздачи та, что вышла бы, и она же — у следующей обычной
+    const before = (button - 1 + n) % n
+    const drawn = state.seatDraw ? playing.some((p) => p.id === state.seatDraw?.button) : false
+    if (state.buttonSeat === null || drawn) state.buttonSeat = playing[before].seat
+    else button = before
+  }
   if (state.seatDraw) state.seatDraw = null
   // Кэш (#323): отметившие «Отойду перед своим BB», кому он выпал, — встали, не сыграв эту; дождавшиеся своего BB — в игре
   for (const p of leaving) goOut(state, p)
   for (const p of joining) comeBack(p)
-  // «Поставить BB и играть» — ставит в этой раздаче; кому BB и так выпал — без лишнего
-  const posts = playing.filter((p) => p.postBB).map((p) => p.id)
-  for (const p of playing) delete p.postBB
+  // «Поставить BB и играть» — ставит в этой раздаче; кому BB и так выпал — без лишнего. Бомб-пот — долг остаётся
+  // на следующую обычную
+  const posts = bomb ? [] : playing.filter((p) => p.postBB).map((p) => p.id)
+  if (!bomb) for (const p of playing) delete p.postBB
   state.handCount++
+  if (state.bombNext) delete state.bombNext
   // Докрутка прошлой (#297) — только до начала следующей: колода та же по составу, её карт в ходе раздачи телефону не слать
   if (state.lastHand) delete state.lastHand.runout
   const { sb, bb, ante } = blindsNow(state, now)
   const straddle = state.settings.format !== 'tournament' && state.settings.straddle === true
-  state.hand = startHand(state.handCount, playing, button, sb, bb, deal, ante, limitFor(state.settings), straddle, posts)
+  const limit = limitFor(state.settings)
+  state.hand = startHand(state.handCount, playing, button, sb, bb, deal, ante, limit, straddle, posts, bomb ? bomb.bb * bb : 0)
   return null
+}
+
+// Бордов бомб-пота при n в раздаче (#338): заданное, а не хватает карт колоды — сколько хватает (не меньше одного)
+function boardsFit(game: GameDef, n: number, deckSize: number, boards: number): number {
+  let b = boards
+  while (b > 1 && cardsNeeded(game, n, b) > deckSize) b--
+  return b
+}
+
+// Сколько бордов бомб-пота влезает в колоду игры при seats за столом; 0 — и одного нет
+function boardsMax(game: GameDef, seats: number): number {
+  const size = deckFor(game).length
+  let b = 0
+  while (b < BOMB_BOARDS_MAX && cardsNeeded(game, seats, b + 1) <= size) b++
+  return b
 }
 
 // Кнопка новой раздачи — индекс в playing (по местам): у вытянувшего старшую карту розыгрыша (#316), если он играет;
@@ -920,13 +996,14 @@ function bigBlindOf(state: TableState, playing: TablePlayer[]): TablePlayer {
 
 // Кто играет новую раздачу, по местам (dealtNext). Кэш (#323): BB выпал отметившему «Отойду перед своим BB» —
 // он встаёт (leaving), BB — следующему играющему по кругу, и так, пока BB не у неотмеченного; «ждущий свой BB», кому
-// с ним за столом BB выпал бы, — в раздаче (joining), такой один. Меньше двоих — playing короче двух: раздачи нет
-function whoPlays(state: TableState): { playing: TablePlayer[]; leaving: TablePlayer[]; joining: TablePlayer[] } {
+// с ним за столом BB выпал бы, — в раздаче (joining), такой один. Меньше двоих — playing короче двух: раздачи нет.
+// Бомб-пот (bomb, #338): BB нет — играют все сдаваемые, отметки ждут обычной раздачи
+function whoPlays(state: TableState, bomb = false): { playing: TablePlayer[]; leaving: TablePlayer[]; joining: TablePlayer[] } {
   const bySeat = (list: TablePlayer[]) => [...list].sort((a, b) => a.seat - b.seat)
   let playing = bySeat(dealtNext(state))
   const leaving: TablePlayer[] = []
   const joining: TablePlayer[] = []
-  if (state.settings.format === 'tournament') return { playing, leaving, joining }
+  if (state.settings.format === 'tournament' || bomb) return { playing, leaving, joining }
   const waiters = bySeat(state.players.filter((p) => p.chips > 0 && p.sittingOut && p.waitBB))
   while (playing.length >= 2) {
     const bb = bigBlindOf(state, playing)
@@ -1171,6 +1248,7 @@ function settle(state: TableState, now: number): string | null {
     sb: hand.sb,
     bb: hand.bb,
     ...(hand.ante ? { ante: hand.ante } : {}),
+    ...(hand.bomb ? { bomb: hand.bomb } : {}),
     // В начале раздачи: стек сейчас минус выигрыш плюс вложенное
     seats: hand.seats.map((s) => ({ id: s.id, name: names.get(s.id) ?? 'Ушёл', chips: s.chips - (payouts[s.id] ?? 0) + s.committed })),
     button: hand.button,
@@ -1248,7 +1326,7 @@ export function showdownOrder(hand: Hand): string[] {
 }
 
 // Последний, кто поднял ставку круга на последнем круге торгов (ставка, повышение, олл-ин выше ставки);
-// не было — null. Анте — не ход; страддл — ставка вслепую, как блайнд
+// не было — null. Анте и взнос бомб-пота (#338) — не ход; страддл — ставка вслепую, как блайнд
 function lastAggressor(hand: Hand): string | null {
   const moves = hand.log.filter((e) => e.type !== 'ante')
   const street = moves.at(-1)?.street
@@ -1345,7 +1423,7 @@ function pause(state: TableState, paused: boolean, now: number): string | null {
 }
 
 // Время на ход, запас времени (#223), раздача «сама», кому виден HUD (#79), ход раздачи по касанию банка (#258)
-// и вскрытие (#279, #286) — ведущий, между раздачами (и во время паузы «Мак по выбору» — она идёт по старому режиму);
+// и вскрытие (#279, #286), бомб-пот (#338) — ведущий, между раздачами (и во время паузы «Мак по выбору» — она идёт по старому режиму);
 // действуют со следующей раздачи. Запас сменился — у всех новый начальный, выключен — запаса нет
 function changeSettings(state: TableState, msg: Extract<ClientBody, { type: 'tableSettings' }>, now: number): string | null {
   if (state.hand) return 'Настройки стола меняются между раздачами'
@@ -1366,6 +1444,11 @@ function changeSettings(state: TableState, msg: Extract<ClientBody, { type: 'tab
     if (tournament) return 'В турнире анте — по уровням'
     s.ante = msg.ante
   }
+  // Бомб-пот (#338) — со следующей раздачи; null — выключить (и снять «в следующей раздаче»)
+  if ('bombPot' in msg) {
+    if (msg.bombPot === null || msg.bombPot === undefined) delete s.bombPot
+    else s.bombPot = msg.bombPot
+  }
   // Призы турнира — до «Начать турнир»: тогда известно, сколько игроков
   if ('prizes' in msg) {
     if (!tournament || !s.tournament) return 'Призы — только в турнире'
@@ -1377,6 +1460,7 @@ function changeSettings(state: TableState, msg: Extract<ClientBody, { type: 'tab
   const was = state.settings.autoStart ?? 'off'
   const bankWas = state.settings.timeBank ?? null
   state.settings = s
+  if (!s.bombPot && state.bombNext) delete state.bombNext
   if ((s.autoStart ?? 'off') !== was) armNext(state, now)
   if ((s.timeBank ?? null) !== bankWas) resetBanks(state)
   return null
@@ -1644,8 +1728,46 @@ function settingsError(s: Settings): string | null {
   if ((s.maxRuns ?? 1) > 1 && s.cards !== 'phones') return '«Прогнать несколько раз» — только с картами на телефонах'
   const format = s.format ?? 'cash'
   if (format !== 'cash' && format !== 'tournament') return 'Игра — кэш или турнир'
+  if (s.bombPot !== undefined) {
+    const error = bombPotError(s, format)
+    if (error) return error
+  }
   if (format === 'tournament') return tournamentError(s.tournament)
   return null
+}
+
+const BOMB_FIELDS = ['bb', 'every', 'boards']
+
+// Бомб-пот (#338, Р-126): только кэш и карты на телефонах; взнос, «каждые N» и борды — в пределах; бордов хватает
+// карт на все места в каждой игре, что может идти за столом: текущей, а с «Миксом» — во всех встроенных и своих
+function bombPotError(s: Settings, format: TableFormat): string | null {
+  const b: unknown = s.bombPot
+  if (!isRecord(b) || Object.keys(b).some((k) => !BOMB_FIELDS.includes(k))) return 'Бомб-пот — взнос, как часто и сколько бордов'
+  if (format === 'tournament') return 'Бомб-пот — только в кэше'
+  if (s.cards !== 'phones') return 'Бомб-пот — только с картами на телефонах'
+  if (!isInt(b.bb) || b.bb < BOMB_BB_MIN || b.bb > BOMB_BB_MAX) return `Бомб-пот: взнос — от ${BOMB_BB_MIN} до ${BOMB_BB_MAX} BB`
+  if (!isInt(b.every) || b.every < 0) return 'Бомб-пот: каждые N раздач — целое число, 0 — только по слову ведущего'
+  if (!isInt(b.boards) || b.boards < 1 || b.boards > BOMB_BOARDS_MAX) return `Бомб-пот: бордов — от 1 до ${BOMB_BOARDS_MAX}`
+  const current = gameFor(s)
+  const games = s.mix ? [...Object.values(GAMES), ...(s.games ?? []).map(ownGameDef)] : current ? [current] : []
+  for (const game of games) {
+    const max = boardsMax(game, s.maxSeats)
+    if (b.boards > max) {
+      return `Бомб-пот: не больше ${max} ${max === 1 ? 'борда' : 'бордов'} — карт не хватит на ${s.maxSeats} игроков в ${gameIn(game)}`
+    }
+  }
+  return null
+}
+
+// Игра в предложном падеже — для строки отказа: «в омахе», «в „Двойном“»
+const GAMES_IN: Record<GameId, string> = { holdem: 'холдеме', omaha: 'омахе', shortdeck: 'шорт-деке' }
+
+function gameIn(game: GameDef): string {
+  return Object.hasOwn(GAMES_IN, game.id) ? GAMES_IN[game.id as GameId] : `„${game.name ?? game.id}“`
+}
+
+function isInt(x: unknown): x is number {
+  return typeof x === 'number' && Number.isInteger(x)
 }
 
 function isAction(a: unknown): a is BetAction {

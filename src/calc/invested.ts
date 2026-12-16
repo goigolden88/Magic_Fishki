@@ -27,7 +27,8 @@ export function invested(record: HandRecord): Map<string, number> {
     const id = seats[index]?.id
     if (id !== undefined) betsOf('preflop').set(id, Math.max(0, Math.min(amount, left.get(id) ?? 0)))
   }
-  if (n >= 2) {
+  // Бомб-пот (#338): блайндов не было — только взносы (записи 'ante') и ходы
+  if (n >= 2 && !record.bomb) {
     // Хедз-ап: кнопка ставит малый (startHand)
     const sb = n === 2 ? record.button : (record.button + 1) % n
     blind(sb, record.sb)

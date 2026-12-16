@@ -14,6 +14,8 @@ import {
   savedHands,
 } from './evenings'
 import { handMoney, handNet, handPosition, handPositions } from './handResult'
+import { invested } from './invested'
+import { handNet as handNetOf } from './pokerAllTime'
 import { historyHandView, historyList } from './pokerView'
 
 const PHONES: Partial<Settings> = { cards: 'phones' }
@@ -122,6 +124,30 @@ describe('итог игрока за раздачу (#239)', () => {
     expect(handNet(liveHand, 'p2')).toBeNull()
     expect(handNet(liveHand, 'p2', { sb: 5, bb: 10 })).toBe(chipsOf(after).p2 - chipsOf(live).p2)
     expect(handNet(liveHand, 'p1', { sb: 5, bb: 10 })).toBe(-10)
+  })
+
+  // Бомб-пот (#338): взнос 2 BB = 20 с каждого, блайндов нет; ход — с флопа, от первого после кнопки (p1)
+  const BOMB: Partial<Settings> = { ...PHONES, bombPot: { bb: 2, every: 1, boards: 1 } }
+
+  it('бомб-пот: вложенное — только взносы и ходы, без блайндов; банк первой улицы — сумма взносов', () => {
+    const before = newTable(['p0', 'p1', 'p2'], BOMB)
+    const { after, hand } = playHand(before, [start('p0', ANY), raise('p1', 40), fold('p2'), fold('p0')])
+    expect(hand.record?.bomb).toBe(20)
+    expectNets(before, after, hand, { p0: -20, p1: 40, p2: -20 })
+    expect(handMoney(hand)?.potAt).toMatchObject({ preflop: 60, flop: 60 })
+    expect(handMoney(hand)?.committed).toEqual({ p0: 20, p1: 20, p2: 20 })
+    // invested — общее у итога «Покера за всё время» и кулера
+    expect(invested(hand.record!)).toEqual(new Map([['p0', 20], ['p1', 20], ['p2', 20]]))
+    expect(handNetOf(hand.record!, hand.payouts)).toEqual({ p0: -20, p1: 40, p2: -20 })
+  })
+
+  it('бомб-пот: короткий в олл-ине взносом, торгов нет — непокрытая часть взноса вернулась, итог сходится', () => {
+    const before = newTable(['p0', 'p1'], BOMB, { p1: 12 })
+    // Сдача с p1: у p1 короли, у p0 тузы
+    const { after, hand } = playHand(before, [start('p0', deckOf([['Ks', 'Kh'], ['As', 'Ah']], BOARD))])
+    expectNets(before, after, hand, { p0: 12, p1: -12 })
+    expect(invested(hand.record!)).toEqual(new Map([['p0', 12], ['p1', 12]]))
+    expect(handMoney(hand)?.potAt).toMatchObject({ flop: 24, river: 24 })
   })
 })
 

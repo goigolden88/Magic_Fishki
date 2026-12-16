@@ -68,7 +68,9 @@ export function handMoney(h: HistoryHand, fallback: Blinds | null = null): HandM
   for (const e of log) if (e.type === 'ante') put(e.playerId, e.bet)
   let bets = new Map<string, number>() // ставка улицы у каждого
   const n = seats.length
-  if (n >= 2) {
+  // Бомб-пот (#338): блайндов не было — банк до ходов — только взносы (записи 'ante')
+  const bomb = h.record?.bomb ?? h.live?.bomb
+  if (n >= 2 && !bomb) {
     const sbIndex = n === 2 ? buttonOf(h) : (buttonOf(h) + 1) % n
     for (const [index, blind] of [
       [sbIndex, blinds.sb],

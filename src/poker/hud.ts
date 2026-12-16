@@ -72,14 +72,18 @@ export type HudEnd = { won: string[]; net: Record<string, number> }
 
 // Что addHand читает из раздачи: идущая раздача стола (Hand) подходит целиком; сохранённую раздачу
 // прошлого вечера собирают из её записи (покер за всё время, #164)
-export type HudHand = Pick<Hand, 'button' | 'bb'> & {
+// bomb — бомб-пот (#338): у записи — record.bomb
+export type HudHand = Pick<Hand, 'button' | 'bb' | 'bomb'> & {
   seats: { id: string }[]
   log: HandLogEntry[]
   cards?: { game: { rounds: { street: Street }[] } }
 }
 
-// Счётчики после конца раздачи: прежние плюс эта. Чистая — прежние не меняет
+// Счётчики после конца раздачи: прежние плюс эта. Чистая — прежние не меняет.
+// Бомб-пот (#338, Р-126) — только в итог в фишках (net, netHands): флоп в нём видят все без выбора, раздачей
+// и знаменателем остальных счётчиков он не считается
 export function addHand(hud: Hud, hand: HudHand, end: HudEnd): Hud {
+  if (hand.bomb) return addNet(hud, hand, end)
   const streets: Street[] = hand.cards ? hand.cards.game.rounds.map((r) => r.street) : ['preflop', 'flop']
   const [first, second] = streets
   const n = hand.seats.length
@@ -175,14 +179,28 @@ export function addHand(hud: Hud, hand: HudHand, end: HudEnd): Hud {
         if (won.has(id)) c.showdownWins++
       }
     }
-    const net = end.net[id]
-    if (net !== undefined && hand.bb > 0) {
-      c.netHands++
-      c.net += Math.round((net * 100) / hand.bb)
-    }
+    addNetOf(c, end.net[id], hand.bb)
     out[id] = c
   }
   return out
+}
+
+// Только итог раздачи в фишках — бомб-пот (#338)
+function addNet(hud: Hud, hand: HudHand, end: HudEnd): Hud {
+  const out: Hud = { ...hud }
+  for (const s of hand.seats) {
+    const c = { ...EMPTY_HUD, ...hud[s.id] }
+    addNetOf(c, end.net[s.id], hand.bb)
+    out[s.id] = c
+  }
+  return out
+}
+
+// bb/100: итог раздачи в сотых ББ своей раздачи; итог неизвестен — не в счёт
+function addNetOf(c: Required<HudCounts>, net: number | undefined, bb: number): void {
+  if (net === undefined || !(bb > 0)) return
+  c.netHands++
+  c.net += Math.round((net * 100) / bb)
 }
 
 // Место крадёт блайнды (ATS) — по месту от кнопки rel из n сданных, по подписям позиций экрана

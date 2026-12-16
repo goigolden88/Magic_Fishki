@@ -10,6 +10,7 @@ export type LiveRecord = {
   seats: { id: string; name: string; chips: number }[] // по местам; стек в начале раздачи
   button: number // индекс в seats
   log: HandLogEntry[]
+  bomb?: number // бомб-пот (#338) идущей раздачи — для хода раздачи по касанию банка; блайндов в ней нет
 }
 
 export type HistoryHand = HandResult & { live?: LiveRecord }
