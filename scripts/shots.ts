@@ -2047,6 +2047,126 @@ async function bombOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+// npm run shots -- otkryt (#340): шаг выбора карт — своя игра «Холдем с открытием», торги префлопа закрыты, флоп не
+// сдан. Комната (соединение подменено, как у «Показать»): я выбираю — свои карты кнопками, одна отмечена, «Готово»
+// (09q); я ответил — строка «Выбор отправлен» с отсчётом (09r). Замер полосы (pickFit) на 320, 360 и 390 px
+async function pickOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Выбор карт, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    for (const phase of ['mine', 'sent'] as const) {
+      await screen(phase === 'mine' ? 'Комната: откройте карту' : 'Комната: выбор отправлен', size, async () => {
+        const table = (await pickTable(phase)) as { cardPick: Record<string, unknown> }
+        const pick = JSON.stringify(table.cardPick)
+        await d.goto('#/poker')
+        await d.waitText('Войти по ссылке')
+        await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), true)`)
+        await d.eval(`(${fakeRoomSocket.toString()})({ ...${JSON.stringify(table)}, cardPick: { ...${pick}, deadline: Date.now() + 9000 } }), true`)
+        await d.goto(`#/poker/${SHOW_CODE}`)
+        if (phase === 'mine') {
+          await d.waitText('Откройте 1 карту — коснитесь своей')
+          await sleep(1500) // раздача долетела
+          await d.eval(`(document.querySelector('.pick-card:not([disabled])').click(), true)`)
+          await d.waitFor('.pick-card.on')
+          await pickFit(d, '.pick-dock')
+          await d.tableShot('09q-vybor-kart')
+        } else {
+          await d.waitText('Выбор отправлен ·')
+          await sleep(1500)
+          await pickFit(d, '.table-dock .wait-strip')
+          await d.tableShot('09r-vybor-otpravlen')
+        }
+      })
+    }
+  }
+}
+
+// Полоса выбора карт (#340) на экране: видна, целиком в окне, надписи не вылезают, кнопки — от 44 px и карты одного
+// ряда — одной высоты, прокрутки вбок нет, на места не наезжает. На телефоне — ещё на 320 и 360 px. Иначе сбой
+async function pickFit(d: Device, what: string): Promise<void> {
+  const widths = d.size.width < 600 ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const el = document.querySelector(${JSON.stringify(what)})
+      if (!el || el.offsetParent === null) return ['нет на экране ${what}']
+      const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
+      const box = el.getBoundingClientRect()
+      if (box.left < 0 || box.right > innerWidth + 0.5 || box.bottom > innerHeight + 0.5) bad.push('${what} за краем окна')
+      const parts = [el, ...el.querySelectorAll('p, button')].filter((x) => x.offsetParent !== null)
+      for (const x of parts) {
+        const text = (x.innerText || '').trim().replace(/\\s+/g, ' ')
+        if (x.scrollWidth > x.clientWidth + 0.5) bad.push('«' + text + '» вылезает: ' + x.scrollWidth + ' из ' + x.clientWidth + ' px')
+        const b = x.getBoundingClientRect()
+        if (x.tagName === 'BUTTON' && b.height < 44) bad.push('«' + text + '» ниже 44 px: ' + Math.round(b.height))
+        if (b.left < box.left - 0.5 || b.right > box.right + 0.5) bad.push('«' + text + '» вышла из полосы')
+      }
+      const heights = [...el.querySelectorAll('.pick-card')].map((x) => Math.round(x.getBoundingClientRect().height))
+      if (heights.length > 1 && Math.max(...heights) !== Math.min(...heights)) bad.push('карты разной высоты: ' + heights.join(', '))
+      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+      for (const seat of document.querySelectorAll('.seat')) {
+        if (seat.offsetParent !== null && hit(box, seat.getBoundingClientRect())) bad.push('${what} наезжает на место ' + seat.innerText.split('\\n')[0])
+      }
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  console.log(`  выбор карт (${what}): замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`полоса выбора карт не помещается:\n${bad.join('\n')}`)
+}
+
+// Комната своей игры «Холдем с открытием» (открыть 1 после префлопа), карты на телефонах, вид моего телефона: префлоп
+// уравняли все — идёт пауза выбора. mine — я ещё выбираю; sent — я ответил (вторую карту), ждём остальных
+async function pickTable(phase: 'mine' | 'sent'): Promise<unknown> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const own = await load('ownGame.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const game = {
+    id: 'own-reveal',
+    name: 'Холдем с открытием',
+    hole: 3,
+    fromHand: 'any',
+    deck: 52,
+    order: 'standard',
+    board: [3, 1, 1],
+    limit: 'pot',
+    reveal: { after: 1, count: 1 },
+  }
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off', games: [game], game: game.id }
+  const created = table.createTable('host', 'Аня', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  send('me', { type: 'sit', name: 'Борис' })
+  send('gosha', { type: 'sit', name: 'Гоша' })
+  let seed = 340
+  const bytes = (b: Uint8Array) => {
+    for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+    return b
+  }
+  send('host', { type: 'start' }, rules.shuffle(rules.deckFor(own.ownGameDef(game)), bytes))
+  for (let i = 0; i < 6 && state.hand && state.hand.toAct !== -1; i++) {
+    const seat = state.hand.seats[state.hand.toAct]
+    send(seat.id, { type: 'act', action: { type: state.hand.currentBet > seat.bet ? 'call' : 'check' } })
+  }
+  if (!state.cardPick?.players.includes('me')) throw new Error('паузы выбора карт нет')
+  if (phase === 'sent') send('me', { type: 'pickCards', cards: [1] })
+  return table.viewFor(state, 'me')
+}
+
 // Бомб-пот (#339) на экране: блок what виден, целиком в окне, надписи и поля не вылезают, поля и кнопки — от 44 px,
 // прокрутки вбок нет; за столом блок не наезжает на места и борды. На телефоне — ещё на 320 и 360 px. Иначе сбой
 async function bombFit(d: Device, what: string): Promise<void> {
@@ -3790,7 +3910,9 @@ async function main(): Promise<void> {
     const onlyYears = process.argv.includes('gody') // npm run shots -- gody: «Игроки» по годам (#328)
     const onlyFixed = process.argv.includes('fiks') // npm run shots -- fiks: фикс-лимит своей игры (#333)
     const onlyBomb = process.argv.includes('bomb') // npm run shots -- bomb: бомб-пот (#339)
+    const onlyPick = process.argv.includes('otkryt') // npm run shots -- otkryt: выбор карт для открытия (#340)
     const part =
+      onlyPick ||
       onlyBomb ||
       onlyFixed ||
       onlyYears ||
@@ -3823,6 +3945,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyPick) await pickOnly(cdp)
     if (onlyBomb) await bombOnly(cdp)
     if (onlyFixed) await fixedOnly(cdp)
     if (onlyYears) await playersYearsOnly(cdp)
@@ -3880,6 +4003,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !part) await playersYearsOnly(cdp)
     if (!onlyTable && !uchet && !part) await fixedOnly(cdp)
     if (!onlyTable && !uchet && !part) await bombOnly(cdp)
+    if (!onlyTable && !uchet && !part) await pickOnly(cdp)
     if (!process.env.SHOTS_THEME && !onlyTable && !uchet && !part) {
       for (const other of ['club', 'day'] as const) for (const size of SIZES) await themeScenario(cdp, size, other)
     }
