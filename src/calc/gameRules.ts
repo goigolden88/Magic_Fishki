@@ -1,7 +1,7 @@
 // Правила игры за столом (#277): карточка по касанию строки над столом — чем игра стола отличается от холдема,
 // простыми словами. Игра — текущая (settings.game; у «Микса» — та, на которую сменили). Холдем — null: карточки нет.
 // Слова своей игры — те же кусочки, что в её строке (ownGameLine): одно описание игры, а не два
-import { fromHandText, holeText, limitText, lowChoiceOf, openText, ownSeatsLine, type OwnLowChoice } from './ownGameForm'
+import { fromHandText, holeText, limitText, lowChoiceOf, openText, ownPresetOf, ownSeatsLine, type OwnLowChoice } from './ownGameForm'
 import { preBoardOf, upOf, type OwnGame } from '../poker/ownGame'
 import { limitFor, ownGameOf, type Settings } from '../poker/table'
 
@@ -28,7 +28,11 @@ const HOLDEM_BOARD = [3, 1, 1]
 
 export function gameRules(settings: Settings): GameRules | null {
   const own = ownGameOf(settings)
-  if (own) return { title: own.name, lines: ownRules(own) }
+  if (own) {
+    // Готовая игра (#332) — её описание первой строкой, пока все поля как у неё (название — любое)
+    const preset = ownPresetOf(own)
+    return { title: own.name, lines: [...(preset ? [preset.about] : []), ...ownRules(own)] }
+  }
   if (settings.game === 'omaha') {
     return {
       title: 'Омаха',

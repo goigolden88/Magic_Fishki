@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { gameRules, hiLoRule, RULE_DECK_36, RULE_HI_LO, RULE_LOW_STRAIGHT_36, RULE_POT, RULE_PRE_BOARD, RULE_SHORT_ORDER } from './gameRules'
 import { HELP_VALUES, helpSections } from '../screens/helpText'
 import { ownGameError, type OwnGame } from '../poker/ownGame'
+import { OWN_PRESETS, ownGameOf as ownGameOfForm, withLowMax } from './ownGameForm'
 import { DEFAULT_SETTINGS, type Settings } from '../poker/table'
 
 const phones: Settings = { ...DEFAULT_SETTINGS, cards: 'phones' }
@@ -10,6 +11,13 @@ function own(game: Partial<OwnGame>): Settings {
   const g: OwnGame = { id: 'own-t', name: 'Своя', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit', ...game }
   expect(ownGameError(g)).toBeNull()
   return { ...phones, games: [g], game: g.id }
+}
+
+// Описание готовой игры по названию (#332)
+function about(name: string): string {
+  const preset = OWN_PRESETS.find((p) => p.form.name === name)
+  if (!preset) throw new Error(`нет готовой игры «${name}»`)
+  return preset.about
 }
 
 describe('правила игры за столом (#277)', () => {
@@ -57,7 +65,9 @@ describe('правила игры за столом (#277)', () => {
 
   it('своя без открытых: две карты и «любые» — как в холдеме, только места', () => {
     expect(gameRules(own({}))?.lines).toEqual(['За столом — до 10 игроков'])
+    // Поля — как у готовой «Омахи-5» (#332): её описание первой строкой
     expect(gameRules(own({ hole: 5, fromHand: 2, limit: 'pot' }))?.lines).toEqual([
+      about('Омаха-5'),
       '5 карт на руках',
       'Рука — ровно 2 из руки и 3 со стола, как в омахе',
       RULE_POT,
@@ -72,7 +82,9 @@ describe('правила игры за столом (#277)', () => {
 
   it('своя: колода 36 с обычным старшинством и как в шорт-деке; 52 со старшинством шорт-дека', () => {
     expect(gameRules(own({ deck: 36 }))?.lines).toEqual([RULE_DECK_36, RULE_LOW_STRAIGHT_36, 'За столом — до 10 игроков'])
+    // Поля — как у готового «Шорт-дека» (#332): его описание первой строкой
     expect(gameRules(own({ deck: 36, order: 'shortdeck' }))?.lines).toEqual([
+      about('Шорт-дек'),
       RULE_DECK_36,
       RULE_LOW_STRAIGHT_36,
       RULE_SHORT_ORDER,
@@ -84,6 +96,7 @@ describe('правила игры за столом (#277)', () => {
   it('своя хай/лоу: делёж банка строкой', () => {
     const rules = gameRules(own({ name: 'Омаха хай/лоу', hole: 4, fromHand: 2, limit: 'pot', hiLo: true }))
     expect(rules?.lines).toEqual([
+      about('Омаха хай/лоу'),
       '4 карты на руках',
       'Рука — ровно 2 из руки и 3 со стола, как в омахе',
       RULE_POT,
@@ -108,6 +121,7 @@ describe('правила игры за столом (#277)', () => {
   it('своя с картой стола с руками (#331): строкой перед кругами стола', () => {
     const rules = gameRules(own({ name: 'Куршевель', hole: 5, fromHand: 2, preBoard: 1, board: [2, 1, 1], limit: 'pot' }))
     expect(rules?.lines).toEqual([
+      about('Куршевель'),
       '5 карт на руках',
       'Рука — ровно 2 из руки и 3 со стола, как в омахе',
       RULE_PRE_BOARD,
@@ -124,6 +138,23 @@ describe('правила игры за столом (#277)', () => {
     expect(gameRules(own({ board: [2, 2, 1] }))?.lines[0]).toBe('Стол: после раздачи — 2 карты, затем 2 и 1')
     expect(gameRules(own({ board: [3, 2] }))?.lines[0]).toBe('Стол: после раздачи — 3 карты, затем 2')
     expect(gameRules(own({ board: [3] }))?.lines[0]).toBe('Стол: после раздачи — 3 карты, других кругов нет')
+  })
+
+  it('сохранённая готовая игра (#332): первая строка — её описание; переименовали — остаётся, сменили поле — нет', () => {
+    for (const preset of OWN_PRESETS) {
+      const game = ownGameOfForm(preset.form, 'own-saved')
+      const settings: Settings = { ...phones, games: [game], game: game.id }
+      expect(gameRules(settings)?.lines[0]).toBe(preset.about)
+      const renamed = { ...game, name: 'Наша' }
+      expect(gameRules({ ...settings, games: [renamed] })?.lines[0]).toBe(preset.about)
+      const changed = { ...game, limit: game.limit === 'pot' ? ('nolimit' as const) : ('pot' as const) }
+      expect(gameRules({ ...settings, games: [changed] })?.lines).not.toContain(preset.about)
+    }
+    // Квалификатор не «8» у Big O — уже не она
+    const bigO = OWN_PRESETS.find((p) => p.form.name === 'Big O')
+    if (!bigO) throw new Error('нет Big O')
+    const nine = ownGameOfForm(withLowMax(bigO.form, 9), 'own-nine')
+    expect(gameRules({ ...phones, games: [nine], game: nine.id })?.lines).not.toContain(bigO.about)
   })
 
   it('«Микс» на своей игре — её правила; сменили на холдем — карточки нет', () => {

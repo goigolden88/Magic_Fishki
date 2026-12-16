@@ -2019,6 +2019,11 @@ textarea.note-input {
   margin-top: 1rem;
 }
 
+/* Готовые игры (#332): название — одной строкой, ряд переносится целыми кнопками — все одной высоты */
+.own-presets > button {
+  white-space: nowrap;
+}
+
 /* Круг стола: подпись слева, кнопки числа карт — поровну остаток строки */
 .own-round {
   align-items: center;
