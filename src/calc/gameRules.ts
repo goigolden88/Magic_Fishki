@@ -2,6 +2,7 @@
 // простыми словами. Игра — текущая (settings.game; у «Микса» — та, на которую сменили). Холдем — null: карточки нет.
 // Слова своей игры — те же кусочки, что в её строке (ownGameLine): одно описание игры, а не два
 import { fromHandText, holeText, limitText, lowChoiceOf, openText, ownPresetOf, ownSeatsLine, type OwnLowChoice } from './ownGameForm'
+import { formatNumber } from './format'
 import { preBoardOf, upOf, type OwnGame } from '../poker/ownGame'
 import { limitFor, ownGameOf, type Settings } from '../poker/table'
 
@@ -12,6 +13,11 @@ export const RULE_DECK_36 = 'Колода 36 карт — без двоек–п
 export const RULE_LOW_STRAIGHT_36 = 'Туз с шестёркой, семёркой, восьмёркой и девяткой — младший стрит'
 export const RULE_SHORT_ORDER = 'Флеш старше фулл-хауса, тройка старше стрита'
 export const RULE_POT = `${capital(limitText('pot'))}: повысить можно не больше банка`
+// Фикс-лимит (#333, Р-123): N — большой блайнд стола; в турнире блайнды растут — словами «BB» и «2 BB»
+export const RULE_FIXED = (bb: number | null): string => {
+  const [small, big] = bb === null ? ['BB', '2 BB'] : [formatNumber(bb), formatNumber(2 * bb)]
+  return `${capital(limitText('fixed'))}: ставка и рейз — ровно ${small} на первых кругах и ${big} на последних; за круг — ставка и три повышения, вдвоём — без потолка`
+}
 const LOW_NAMES: Record<7 | 8 | 9, string> = { 7: 'семёрка', 8: 'восьмёрка', 9: 'девятка' }
 export const RULE_HI_LO = hiLoRule(8)
 // Карта стола с руками (#331, «Куршевель»)
@@ -31,7 +37,8 @@ export function gameRules(settings: Settings): GameRules | null {
   if (own) {
     // Готовая игра (#332) — её описание первой строкой, пока все поля как у неё (название — любое)
     const preset = ownPresetOf(own)
-    return { title: own.name, lines: [...(preset ? [preset.about] : []), ...ownRules(own)] }
+    const bb = settings.format === 'tournament' ? null : settings.bb
+    return { title: own.name, lines: [...(preset ? [preset.about] : []), ...ownRules(own, bb)] }
   }
   if (settings.game === 'omaha') {
     return {
@@ -43,8 +50,9 @@ export function gameRules(settings: Settings): GameRules | null {
   return null
 }
 
-// Своя игра: только то, что не как в холдеме; число мест — всегда (оно от карт игры)
-function ownRules(game: OwnGame): string[] {
+// Своя игра: только то, что не как в холдеме; число мест — всегда (оно от карт игры). bb — для строки фикс-лимита
+// (в турнире — null)
+function ownRules(game: OwnGame, bb: number | null): string[] {
   const up = upOf(game)
   const lines: string[] = []
   if (game.hole !== 2 || up > 0) {
@@ -59,6 +67,7 @@ function ownRules(game: OwnGame): string[] {
   if (game.deck === 36) lines.push(RULE_DECK_36, RULE_LOW_STRAIGHT_36)
   if (game.order === 'shortdeck') lines.push(RULE_SHORT_ORDER)
   if (game.limit === 'pot') lines.push(RULE_POT)
+  if (game.limit === 'fixed') lines.push(RULE_FIXED(bb))
   if (game.hiLo) lines.push(hiLoRule(lowChoiceOf(game)))
   lines.push(ownSeatsLine(game))
   return lines

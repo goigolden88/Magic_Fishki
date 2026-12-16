@@ -83,6 +83,7 @@ import { DEFAULT_QUICK_AMOUNTS } from '../model'
 import type { Card } from '../poker/cards'
 import { FINISHED, type ClientBody } from '../poker/protocol'
 import { CLOSED_ERROR, limitFor, ownGameOf, type MuckMode, type TableState } from '../poker/table'
+import { limitText } from '../calc/ownGameForm'
 import { getSettings, saveGame } from '../store/db'
 import { ulid } from '../ulid'
 import { NO_COPY, useHandCopy, useMyCards } from './handCopy'
@@ -746,9 +747,9 @@ export function blindsLine(table: TableState, v: TableView): string {
   // Своя игра (#224) — названием и лимитом; хай/лоу (#227) — «…, хай/лоу»
   const own = ownGameOf(table.settings)
   const game = own
-    ? `${own.name}, ${own.limit === 'pot' ? 'пот-лимит' : 'без лимита'}${own.hiLo ? ', хай/лоу' : ''} · `
+    ? `${own.name}, ${limitText(own.limit)}${own.hiLo ? ', хай/лоу' : ''} · `
     : table.settings.game === 'omaha'
-      ? `Омаха, ${limitFor(table.settings) === 'pot' ? 'пот-лимит' : 'без лимита'} · `
+      ? `Омаха, ${limitText(limitFor(table.settings))} · `
       : table.settings.game === 'shortdeck'
         ? 'Шорт-дек · '
         : ''
@@ -1996,7 +1997,8 @@ function SeatSpot(props: {
 // Панель хода внизу экрана (#97) — только в свой ход: сверху быстрые суммы и ползунок, под ними своё
 // число и «Ставка» / «Рейз до» в одном ряду (открыта клавиатура — видны оба), внизу «Пас» и «Чек» / «Колл».
 // Повысить можно только олл-ином — вместо ползунка кнопка «Олл-ин N». Пот-лимит (#80) — среди быстрых сумм
-// «Пот», под ползунком «Не больше банка: N»; олл-ина больше «пота» нет.
+// «Пот», под ползунком «Не больше банка: N»; олл-ина больше «пота» нет. Фикс-лимит (#333) — без ползунка, поля
+// и быстрых сумм: кнопка «Ставка N» / «Рейз до N» (фишек меньше — «Олл-ин N»), под кнопками — строка потолка.
 // who — за кого ход на одном телефоне («Ход: имя»); null — свои: «Ваш ход».
 // left — секунд на мой ход (таймер стола); bank — мой запас (#223), секунд, null — запаса нет; onBank — запас
 // уже идёт, тогда left — его секунды; online — есть связь: без неё кнопки неактивны.
@@ -2017,7 +2019,9 @@ export function ActionsCard(props: {
   const unit = useBbUnit(bb)
   const money = (n: number) => stackText(n, unit)
   const r = a.raise
-  const slider = a.myTurn ? betSlider(r) : null
+  // Фикс-лимит (#333): рейз — одна сумма: своя кнопка в ряду с «Пас» и «Колл», ползунка и поля суммы нет
+  const fixed = a.fixed !== undefined
+  const slider = a.myTurn && !fixed ? betSlider(r) : null
   const handBb = r?.spot.bb ?? bb
   const step = betStepChips(useBetStep(), handBb)
   const [text, setText] = useState(r ? String(r.min) : '')
@@ -2081,12 +2085,23 @@ export function ActionsCard(props: {
             Колл {money(a.call)}
           </button>
         )}
+        {fixed && r && (
+          <button
+            type="button"
+            className="big cashout"
+            disabled={off}
+            onClick={() => act({ type: 'act', action: { type: 'raise', to: r.min } })}
+          >
+            {r.label === 'Ставка' ? 'Ставка' : 'Рейз до'} {money(r.min)}
+          </button>
+        )}
         {!slider && a.allIn !== null && (
           <button type="button" className="big cashout" disabled={off} onClick={() => act({ type: 'act', action: { type: 'allin' } })}>
             Олл-ин {money(a.allIn)}
           </button>
         )}
       </div>
+      {fixed && <p className="muted dock-note">{a.fixed}</p>}
     </section>
   )
 }

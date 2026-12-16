@@ -41,8 +41,10 @@ import { parseTheme, type Theme } from './theme'
 // Формат 10 (#227): в описании своей игры — хай/лоу (hiLo); копии 8 и 9 читаются так же — по той же причине
 // Формат 11 (#331, Р-121): в описании своей игры — квалификатор лоу (lowMax) и карта стола с руками (preBoard);
 // копии 8–10 читаются так же — по той же причине
+// Формат 12 (#333, Р-123): в описании своей игры — фикс-лимит (limit 'fixed'); копии 8–11 читаются так же — по той же
+// причине; лимит раздачи стола вечера (EveningTable.limit) тоже может быть 'fixed'
 export const BACKUP_APP = 'magic_fishki'
-export const BACKUP_FORMAT = 11
+export const BACKUP_FORMAT = 12
 
 export type Backup = {
   app: typeof BACKUP_APP

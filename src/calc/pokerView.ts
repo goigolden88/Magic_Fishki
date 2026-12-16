@@ -5,7 +5,7 @@ import { bestHand, bestLow, type Card } from '../poker/cards'
 import { splitFives, splitLines, splitText, withLow } from './hiLoView'
 import { publicCards, type GameDef, type GameRound } from '../poker/game'
 import { formatDate } from '../dates'
-import { potLimit, type HandLogEntry, type Stage, type Street } from '../poker/hand'
+import { FIXED_CAP, fixedCapped, fixedTarget, potLimit, type Hand, type HandLogEntry, type Stage, type Street } from '../poker/hand'
 import { HUD_FEW_HANDS, type HudCounts } from '../poker/hud'
 import { buildPots } from '../poker/pots'
 import { handFor, hiddenOwner, hiddenWinner, type HistoryHand } from '../poker/history'
@@ -24,6 +24,7 @@ import { preflopSpecial, riverSpecial, type SpecialHand } from './specialHand'
 import { handBlinds as tableBlinds, type SavedHand } from './evenings'
 import { handMoney, handNet, handPositions, positionLabels, type HandMoney } from './handResult'
 import { isOwnGameId } from '../poker/ownGame'
+import { limitText } from './ownGameForm'
 import { boardAtOf, handText } from './handText'
 import { runBoards, type RunBoardView } from './pokerRuns'
 import { MUCK_DECIDING_NOTE, muckDeciding } from './pokerMuck'
@@ -145,6 +146,9 @@ export type ActionsView = {
   call: number // сколько доставить на колл (0 — колла нет)
   raise: RaiseView | null // нельзя (не хватает на минимум или торги не открыты) — null
   allIn: number | null // олл-ин до этой ставки; null — нельзя
+  // Фикс-лимит (#333): строка под кнопками — сколько повышений ещё можно; рейз тогда — ровно одна сумма
+  // (raise.min = raise.max), без ползунка и быстрых сумм. Не фикс-лимит — поля нет
+  fixed?: string
 }
 
 export type TableView = {
@@ -503,6 +507,7 @@ export function actionsView(table: TableState, meId: string, bets: QuickBets = Q
   const stack = seat.bet + seat.chips // олл-ин — до этой ставки
   // Неполный олл-ин не открывает торги тому, кто уже ходил (hand.ts, raise)
   const reopened = !(seat.acted && seat.actedAt >= hand.fullBet)
+  if (hand.limit === 'fixed') return fixedActions(hand, index, toCall, stack, reopened)
   const min = hand.currentBet + hand.minRaise
   const canRaise = reopened && stack >= min
   // Пот-лимит (#80): выше «пота» не поставить — и олл-ином тоже
@@ -546,6 +551,45 @@ export function actionsView(table: TableState, meId: string, bets: QuickBets = Q
       : null,
     allIn: stack <= hand.currentBet || (reopened && (cap === null || stack <= cap)) ? stack : null,
   }
+}
+
+// Фикс-лимит (#333): «Ставка N» / «Рейз до N» — ровно до последней полной ставки плюс размер круга; фишек меньше —
+// «Олл-ин N»; потолок — повысить нечем, остаются пас и чек / колл (и олл-ин, если его хватает лишь на колл)
+function fixedActions(hand: Hand, index: number, toCall: number, stack: number, reopened: boolean): ActionsView {
+  const seat = hand.seats[index]
+  const target = fixedTarget(hand)
+  const open = reopened && !fixedCapped(hand) && stack > hand.currentBet
+  const pot = hand.seats.reduce((sum, s) => sum + s.committed, 0)
+  const preflop = hand.stage === 'preflop'
+  return {
+    myTurn: index === hand.toAct,
+    check: toCall === 0,
+    call: Math.min(toCall, seat.chips),
+    raise:
+      open && stack >= target
+        ? {
+            label: hand.currentBet === 0 ? 'Ставка' : 'Рейз',
+            min: target,
+            max: target,
+            allIn: stack === target,
+            potLimit: null,
+            quick: [],
+            spot: { preflop, currentBet: hand.currentBet, pot: pot + toCall, bb: hand.bb, pre: [] },
+          }
+        : null,
+    allIn: stack <= hand.currentBet || (open && stack < target) ? stack : null,
+    fixed: fixedNote(hand),
+  }
+}
+
+// Строка панели при фикс-лимите: сколько повышений ещё можно на этом круге
+export function fixedNote(hand: Hand): string {
+  if (hand.seats.filter((s) => !s.folded).length === 2) return 'Вдвоём — без потолка'
+  if (fixedCapped(hand)) return 'Потолок: повышать больше нельзя'
+  const raises = hand.raises ?? 0
+  if (raises === 0) return 'Фикс-лимит: ставка и три повышения за круг'
+  const left = FIXED_CAP - raises
+  return `Фикс-лимит: ещё ${left} ${left === 1 ? 'повышение' : 'повышения'}`
 }
 
 // Победители по умолчанию: у банка один претендент — он и отмечен
@@ -831,7 +875,7 @@ function headOf(s: SavedHand): string {
   const limit = own !== undefined && t?.game !== id ? 'nolimit' : (t?.limit ?? (id === 'omaha' ? 'pot' : 'nolimit'))
   // Хай/лоу (#227) — «…, хай/лоу»
   const hiLo = record?.game.hiLo ? ', хай/лоу' : ''
-  const game = `${own ?? GAME_LABELS[id] ?? GAME_LABELS.holdem}, ${limit === 'pot' ? 'пот-лимит' : 'без лимита'}${hiLo}`
+  const game = `${own ?? GAME_LABELS[id] ?? GAME_LABELS.holdem}, ${limitText(limit)}${hiLo}`
   const blinds = record ? { sb: record.sb, bb: record.bb, ante: record.ante ?? 0 } : t && !t.tournament ? t : null
   const log = record?.log ?? s.hand.live?.log ?? []
   const straddle = Array.isArray(log) ? log.find((e) => e.type === 'straddle') : undefined
