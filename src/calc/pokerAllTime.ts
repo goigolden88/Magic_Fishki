@@ -58,6 +58,8 @@ function hudHand(s: SavedHand): (HudHand & { seats: { id: string; name: string }
       button: record.button,
       bb: record.bb,
       log: record.log,
+      // Бомб-пот (#338) — только в итог в фишках, как за столом
+      ...(typeof record.bomb === 'number' && record.bomb > 0 ? { bomb: record.bomb } : {}),
       ...(Array.isArray(rounds) ? { cards: { game: { rounds } } } : {}),
     }
   }

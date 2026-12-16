@@ -159,13 +159,14 @@ export function handText(saved: SavedHand): string {
     lines.push(`${name(e.playerId)}: posts the ante ${e.bet}${allIn(e.allIn)}`)
   }
 
-  // Блайнды в журнал ходов не пишутся — по местам от кнопки, как в раздаче: хедз-ап — малый у кнопки
+  // Блайнды в журнал ходов не пишутся — по местам от кнопки, как в раздаче: хедз-ап — малый у кнопки.
+  // Бомб-пот (#338) — без блайндов: взносы уже выше, строками «posts the ante»
   const streetBet = new Map<string, number>()
   let max = 0
   let sbIndex = -1
   let bbIndex = -1
   const n = seats.length
-  if (blinds && n >= 2) {
+  if (blinds && n >= 2 && !record?.bomb) {
     sbIndex = n === 2 ? button : (button + 1) % n
     bbIndex = (sbIndex + 1) % n
     for (const [index, blind, label] of [

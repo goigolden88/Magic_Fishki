@@ -1032,7 +1032,8 @@ export function liveHandView(table: TableState, inBB = false): LiveHandView | nu
     const seats = hand.seats.map((s) => ({ id: s.id, name: names.get(s.id) ?? 'Ушёл', chips: s.chips + s.committed }))
     // Банков раздачи до конца торгов нет — handMoney считает банк улиц по журналу и блайндам
     const pots = hand.pots.map((p) => ({ amount: p.amount, winners: [] }))
-    const h: HistoryHand = { number: hand.number, pots, payouts: {}, live: { seats, button: hand.button, log: hand.log } }
+    const live = { seats, button: hand.button, log: hand.log, ...(hand.bomb ? { bomb: hand.bomb } : {}) }
+    const h: HistoryHand = { number: hand.number, pots, payouts: {}, live }
     const cards = hand.cards
     const boards = cards?.boards && cards.boards.length > 1 ? cards.boards : null
     const perBoard = cards !== undefined && boardsOf(cards) > 1

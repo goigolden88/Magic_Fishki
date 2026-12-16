@@ -2,7 +2,7 @@
 // клиент с другой версией получает отказ «обновите приложение»
 import type { HistoryHand } from './history'
 import type { TableGameId } from './ownGame'
-import type { AutoStart, CardBack, Felt, MuckMode, Settings, TableState } from './table'
+import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState } from './table'
 
 // 2 — список постоянных игроков комнаты (lobby), вход под постоянным (regularId), «пересадить» (reseat)
 // 3 — признак жизни (PING): без него сервер считает игрока вне сети
@@ -63,7 +63,10 @@ import type { AutoStart, CardBack, Felt, MuckMode, Settings, TableState } from '
 // 37 — борды 1–5 (#336, Р-125): у своей игры число бордов (settings.games, boards), в описании раздачи game.boards;
 //      у карт раздачи — их число (cards.boardCount) и все борды с первой сдачи (cards.boards); в записи раздачи борды —
 //      в runs с пометкой record.boards. Телефон до 37 такое описание не пропустил бы проверкой
-export const PROTOCOL_VERSION = 37
+// 38 — бомб-пот (#338, Р-126): настройка стола bombPot при создании и в tableSettings (null — выключить), сообщение
+//      ведущего «в следующей раздаче» (bombNext) и отметка в столе (bombNext); у раздачи и записи — взнос (bomb),
+//      в журнале раздачи — записями 'ante', блайндов в ней нет
+export const PROTOCOL_VERSION = 38
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 
@@ -121,7 +124,7 @@ export type ClientBody =
   | { type: 'endTournament' } // ведущий: «Закончить турнир», пока с фишками один и ждём ребая
   // ведущий, между раздачами: время на ход (null — без таймера), запас времени (#223, null — нет), раздача «сама»,
   // анте кэша, призы турнира до его начала (null — по числу игроков), кому виден HUD и ход раздачи по касанию
-  // банка (#258); нет поля — не меняется
+  // банка (#258), бомб-пот (#338, null — выключить); нет поля — не меняется
   | {
       type: 'tableSettings'
       turnSeconds?: number | null
@@ -132,7 +135,10 @@ export type ClientBody =
       publicHud?: boolean
       liveHand?: boolean
       muck?: MuckMode | null
+      bombPot?: BombPot | null
     }
+  // ведущий, между раздачами и во время раздачи (#338): бомб-пот в следующей раздаче (on) или снять отметку
+  | { type: 'bombNext'; on: boolean }
   // ведущий, в любой момент: вид стола — сукно и рубашка карт; нет поля — не меняется
   | { type: 'look'; felt?: Felt; cardBack?: CardBack }
   // ведущий, в любой момент (#313): «Стол закрыт» — новые по ссылке не садятся, свои возвращаются по токену

@@ -233,6 +233,26 @@ describe('HUD вечера: 3-бет, фолд на 3-бет, WTSD, W$SD, bb/100
     expect(counts(s, 'p0')).toMatchObject({ hands: 41, netHands: 1, net: 150, threeBetChances: 0 })
     expect(hudView(s, 'p0')?.bb100).toBe('+150,0')
   })
+
+  it('бомб-пот (#338): только итог в фишках — раздачей и в остальных счётчиках не считается', () => {
+    // Взнос 20 с каждого; флоп: p1 ставит 40, p2 повышает до 120, p0 и p1 сбрасывают — p2 берёт 60 + 40
+    const log = [
+      { street: 'preflop' as const, playerId: 'p0', type: 'ante' as const, bet: 20, allIn: false },
+      { street: 'preflop' as const, playerId: 'p1', type: 'ante' as const, bet: 20, allIn: false },
+      { street: 'preflop' as const, playerId: 'p2', type: 'ante' as const, bet: 20, allIn: false },
+      { street: 'flop' as const, playerId: 'p1', type: 'raise' as const, bet: 40, allIn: false },
+      { street: 'flop' as const, playerId: 'p2', type: 'raise' as const, bet: 120, allIn: false },
+      { street: 'flop' as const, playerId: 'p0', type: 'fold' as const, bet: 0, allIn: false },
+      { street: 'flop' as const, playerId: 'p1', type: 'fold' as const, bet: 40, allIn: false },
+    ]
+    const hand = { seats: [{ id: 'p0' }, { id: 'p1' }, { id: 'p2' }], button: 0, bb: 10, bomb: 20, log }
+    const hud = addHand({ p0: { ...ZERO, hands: 5, vpip: 2 } }, hand, { won: ['p2'], net: { p0: -20, p1: -60, p2: 80 } })
+    expect(hud.p0).toEqual({ ...ZERO, hands: 5, vpip: 2, netHands: 1, net: -200 })
+    expect(hud.p1).toEqual({ ...ZERO, netHands: 1, net: -600 })
+    expect(hud.p2).toEqual({ ...ZERO, netHands: 1, net: 800 })
+    // Та же раздача без пометки — обычная: раздача, флоп, агрессия
+    expect(addHand({}, { ...hand, bomb: undefined }, { won: ['p2'], net: {} }).p2).toMatchObject({ hands: 1, raises: 1 })
+  })
 })
 
 describe.each(MODES)('HUD вечера: стол и вид — %s', (_, roundtrip) => {

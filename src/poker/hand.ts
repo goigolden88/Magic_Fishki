@@ -25,7 +25,7 @@ export type HandSeat = {
 }
 
 // timeout — ход сделан за игрока: время на ход вышло (#75, ставит table.ts).
-// 'ante' — анте в начале раздачи (#78): bet — сколько поставил в банк, ставкой круга оно не считается.
+// 'ante' — анте в начале раздачи (#78) и взнос бомб-пота (#338): bet — сколько поставил в банк, ставкой круга оно не считается.
 // 'straddle' — страддл UTG после блайндов (#222): bet — его ставка круга, 2 ББ.
 // 'post' — BB вслепую вернувшегося в кэш (#323, «Поставить BB и играть»), после блайндов: bet — его ставка круга, ББ
 export type HandLogEntry = {
@@ -58,6 +58,9 @@ export type Hand = {
   // Фикс-лимит (#333): полных ставок на этом круге — ставка и повышения, в потолок (FIXED_CAP); до флопа BB — первая,
   // страддл — вторая; неполный олл-ин не считается. Сброс в nextStreet. Только у раздачи с фикс-лимитом
   raises?: number
+  // Бомб-пот (#338, Р-126): взнос с каждого, фишек (в журнале — записями 'ante'); блайндов и первого круга торгов нет.
+  // Обычная раздача (и раздачи до него) — поля нет
+  bomb?: number
 }
 
 // Фикс-лимит (#333, Р-123): за круг — ставка и три повышения; вдвоём — без потолка
@@ -87,7 +90,9 @@ export type StartSeat = { id: string; chips: number }
 // straddle — страддл (#222): UTG после блайндов вслепую ставит 2 ББ, если в раздаче трое и больше
 // и у него на это хватает фишек; posts — вернувшиеся в кэш с «Поставить BB и играть» (#323): после блайндов
 // доставляют свою ставку круга до ББ вслепую (не хватает — олл-ин тем, что есть), это не ход: в свой ход
-// без повышения — чек. Кому выпал BB — ничего сверх
+// без повышения — чек. Кому выпал BB — ничего сверх.
+// bomb — бомб-пот (#338, Р-126), взнос с каждого в фишках (0 — обычная раздача): см. startBomb; ante, straddle
+// и posts тогда не смотрятся
 export function startHand(
   number: number,
   seats: StartSeat[],
@@ -99,6 +104,7 @@ export function startHand(
   limit: Limit = 'nolimit',
   straddle = false,
   posts: string[] = [],
+  bomb = 0,
 ): Hand {
   const hand: Hand = {
     number,
@@ -126,6 +132,7 @@ export function startHand(
   }
   if (limit !== 'nolimit') hand.limit = limit
   if (limit === 'fixed') hand.raises = 1 // BB — ставка круга
+  if (bomb > 0) return startBomb(hand, bomb, deal)
   if (ante > 0) {
     hand.ante = ante
     // Анте — только в банк: вложено за раздачу, но не ставка круга (иначе засчитается в колл
@@ -172,6 +179,30 @@ export function startHand(
     return hand
   }
   proceed(hand, utgIndex)
+  return hand
+}
+
+// Бомб-пот (#338, Р-126): каждый ставит min(взнос, стек) в банк — вкладом раздачи, как анте (не хватает — олл-ин
+// на всё); блайндов, анте, страддла и BB вслепую нет. Сдаётся первый круг описания (руки и карта стола с ними),
+// его торги пропускаются: сразу следующий круг стола, ход — от первого после кнопки (nextStreet). Торговаться
+// некому (все или все, кроме одного, в олл-ине взносом) — торги закрыты: непокрытая часть взноса — назад, стол
+// досдаёт table.ts. hand.bb остаётся мерой ставок: минимальный рейз, размер круга фикс-лимита
+function startBomb(hand: Hand, bomb: number, deal: { game: GameDef; deck: Card[]; boards?: number } | undefined): Hand {
+  hand.bomb = bomb
+  for (const s of hand.seats) {
+    const amount = Math.min(bomb, s.chips)
+    s.chips -= amount
+    s.committed += amount
+    if (s.chips === 0) s.allIn = true
+    hand.log.push({ street: 'preflop', playerId: s.id, type: 'ante', bet: amount, allIn: s.allIn })
+  }
+  if (deal) {
+    hand.cards = newCards(deal.game, deal.deck, hand.seats.map((s) => s.id), deal.boards)
+    dealRound(hand.cards, dealOrder(hand))
+  }
+  hand.currentBet = 0
+  hand.fullBet = 0
+  nextStreet(hand)
   return hand
 }
 

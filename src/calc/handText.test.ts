@@ -332,6 +332,30 @@ describe('страддл (#222): выгрузка и история раздач
   })
 })
 
+describe('бомб-пот (#338): выгрузка и история раздачи', () => {
+  // Трое, взнос 2 BB = 20 с каждого; блайндов нет. Флоп: P1 ставит 40, P2 и P0 пас — 40 вернулись P1
+  const t = newTable(['p0', 'p1', 'p2'], { ...PHONES, bombPot: { bb: 2, every: 1, boards: 1 } })
+  const s = play(t, [start('p0', deckFor(HOLDEM_GAME)), raise('p1', 40), fold('p2'), fold('p0')], false)
+  const hand = s.lastHand as HistoryHand
+  const one = savedHands(roomEvening('KQ7MZP', s, 'p0'), [hand])[0]
+
+  it('взносы — строками «posts the ante», блайндов нет ни в ходах, ни в итоге', () => {
+    const text = handText(one)
+    expect(text).toContain('P0: posts the ante 20\nP1: posts the ante 20\nP2: posts the ante 20\n*** HOLE CARDS ***')
+    expect(text).not.toContain('small blind')
+    expect(text).not.toContain('big blind')
+    expect(text).toContain('*** FLOP *** [')
+    expect(text).toContain('P1: bets 40\nP2: folds\nP0: folds\nUncalled bet (40) returned to P1\nP1 collected 60 from pot')
+    expect(text).toContain('Seat 1: P0 (button) folded on the Flop')
+  })
+
+  it('история: банк флопа — сумма взносов, у раздачи итог без блайндов', () => {
+    const view = historyHandView(one)
+    const flop = view.streets.find((x) => x.moves.includes('P1: рейз до 40'))
+    expect(flop?.pot).toBe(60)
+  })
+})
+
 describe('выгрузка раздачи текстом покер-румов', () => {
   const { first, second } = evening()
 
