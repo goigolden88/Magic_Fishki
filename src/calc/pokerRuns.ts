@@ -35,7 +35,18 @@ export function runView(table: TableState, me: string, now: number): RunView | n
 // банков несколько — по банкам: «Основной: Аня; побочный: Боря»
 export type RunBoardView = { label: string; cards: Card[]; win: Card[]; winners: string }
 
-// Прогнали несколько раз — борды по порядку; прогон один — null
+// Борды игры (#336, Р-125): раздача своей игры с несколькими бордами — в записи runs её борды, а не прогоны
+// (пометка record.boards): слов «прогон» у неё нет, кулера и особой руки — тоже
+export function gameBoards(record: HandRecord | undefined | null): boolean {
+  return typeof record?.boards === 'number' && record.boards > 1
+}
+
+// Короткая подпись борда за столом и в ходе раздачи (#337): «Б1»…«Б5»
+export function boardTag(k: number): string {
+  return `Б${k + 1}`
+}
+
+// Прогнали несколько раз или борды игры (#336) — борды по порядку; борд один — null
 export function runBoards(record: HandRecord | undefined, potLabels: string[]): RunBoardView[] | null {
   const runs = record?.runs
   if (!record || !runs || runs.length < 2) return null

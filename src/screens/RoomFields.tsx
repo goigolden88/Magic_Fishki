@@ -5,6 +5,8 @@ import { ownGameLine } from '../calc/ownGameForm'
 import {
   choiceLimit,
   GAME_CHOICES,
+  gameHasBoards,
+  RUNS_BOARDS_NOTE,
   gameNote,
   limitChoices,
   MAX_RUNS_CHOICES,
@@ -150,7 +152,13 @@ export function RoomFields(props: { form: RoomForm; players: number; own: OwnGam
       {cards === 'phones' && <MixFields mix={form.mix} onChange={(mix) => set({ mix })} />}
       {seatsNote && <p className="muted">{seatsNote}</p>}
       {/* #167: «Прогнать несколько раз» — только карты на телефонах, кэш и турнир */}
-      {cards === 'phones' && <RunsFields max={form.maxRuns} onChange={(maxRuns) => set({ maxRuns })} />}
+      {cards === 'phones' && (
+        <RunsFields
+          max={form.maxRuns}
+          boards={gameHasBoards(variant.game, own)}
+          onChange={(maxRuns) => set({ maxRuns })}
+        />
+      )}
       {/* #279: «Вскрытие» — только карты на телефонах */}
       {cards === 'phones' && <MuckFields muck={form.muck} onChange={(muck) => set({ muck })} />}
 
@@ -323,8 +331,9 @@ function MixFields({ mix, onChange }: { mix: MixShare | null; onChange: (m: MixS
   )
 }
 
-// «Прогнать несколько раз» (#167, Р-58): нет / до двух / до трёх; в кэше и в турнире
-function RunsFields({ max, onChange }: { max: MaxRuns; onChange: (m: MaxRuns) => void }) {
+// «Прогнать несколько раз» (#167, Р-58): нет / до двух / до трёх; в кэше и в турнире. boards — выбрана своя игра
+// с несколькими бордами (#337): подпись, что в ней прогона нет (в «Миксе» другие игры прогоняются)
+function RunsFields({ max, boards, onChange }: { max: MaxRuns; boards: boolean; onChange: (m: MaxRuns) => void }) {
   return (
     <fieldset className="players-pick">
       <legend className="muted">Прогнать несколько раз</legend>
@@ -347,6 +356,7 @@ function RunsFields({ max, onChange }: { max: MaxRuns; onChange: (m: MaxRuns) =>
           ответил — один раз. Раздают наименьшее из выбранного, каждый банк делится по бордам.
         </p>
       )}
+      {boards && <p className="muted">{RUNS_BOARDS_NOTE}</p>}
     </fieldset>
   )
 }

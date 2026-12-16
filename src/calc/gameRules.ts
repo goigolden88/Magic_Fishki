@@ -2,9 +2,19 @@
 // простыми словами. Игра — текущая (settings.game; у «Микса» — та, на которую сменили). Холдем — null: карточки нет;
 // холдем с фикс-лимитом (#334) — карточка «Холдем» со строкой лимита.
 // Слова своей игры — те же кусочки, что в её строке (ownGameLine): одно описание игры, а не два
-import { fromHandText, holeText, limitText, lowChoiceOf, openText, ownPresetOf, ownSeatsLine, type OwnLowChoice } from './ownGameForm'
+import {
+  boardsText,
+  fromHandText,
+  holeText,
+  limitText,
+  lowChoiceOf,
+  openText,
+  ownPresetOf,
+  ownSeatsLine,
+  type OwnLowChoice,
+} from './ownGameForm'
 import { formatNumber } from './format'
-import { preBoardOf, upOf, type OwnGame } from '../poker/ownGame'
+import { boardsOfOwn, preBoardOf, upOf, type OwnGame } from '../poker/ownGame'
 import { limitFor, ownGameOf, type Settings } from '../poker/table'
 
 export type GameRules = { title: string; lines: string[] }
@@ -23,6 +33,11 @@ const LOW_NAMES: Record<7 | 8 | 9, string> = { 7: 'семёрка', 8: 'вось
 export const RULE_HI_LO = hiLoRule(8)
 // Карта стола с руками (#331, «Куршевель»)
 export const RULE_PRE_BOARD = '1 карта стола сдаётся с руками и открыта до первых торгов'
+
+// Борды (#337, Р-125): «2 борда: каждый банк делится поровну, у каждого борда свой победитель»
+export function boardsRule(boards: number): string {
+  return `${boardsText(boards)}: каждый банк делится поровну, у каждого борда свой победитель`
+}
 
 // Хай/лоу с квалификатором (#331): «лоу „девятка или ниже“»; «без» — «лоу без порога — любые пять разных рангов»
 export function hiLoRule(low: OwnLowChoice): string {
@@ -71,6 +86,7 @@ function ownRules(game: OwnGame, bb: number | null): string[] {
   // Карта стола с руками — не больше одной (OWN_PRE_BOARD_MAX)
   if (preBoardOf(game) > 0) lines.push(RULE_PRE_BOARD)
   if (game.board.join('-') !== HOLDEM_BOARD.join('-')) lines.push(boardLine(game.board))
+  if (boardsOfOwn(game) > 1) lines.push(boardsRule(boardsOfOwn(game)))
   if (game.deck === 36) lines.push(RULE_DECK_36, RULE_LOW_STRAIGHT_36)
   if (game.order === 'shortdeck') lines.push(RULE_SHORT_ORDER)
   if (game.limit === 'pot') lines.push(RULE_POT)

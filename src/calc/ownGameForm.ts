@@ -3,8 +3,10 @@
 import { pluralForm } from './format'
 import type { Limit } from '../poker/game'
 import {
+  boardsOfOwn,
   boardTotal,
   OWN_BOARD_MAX,
+  OWN_BOARDS_MAX,
   OWN_GAMES_MAX,
   OWN_PRE_BOARD_MAX,
   OWN_ROUND_MAX,
@@ -120,8 +122,9 @@ export function ownGameFormOf(game: OwnGame): OwnGameForm {
 // Хай/лоу (#227) «нет» — тоже без поля: такое описание прочтут телефоны до #227
 // Квалификатор лоу «8» и «нет карты стола с руками» (#331) — тоже без полей: так их прочтут телефоны до #331;
 // квалификатор — только вместе с хай/лоу
+// Один борд (#337) — тоже без поля: так его прочтут телефоны до #336
 export function ownGameOf(form: OwnGameForm, id: OwnGameId): OwnGame {
-  const { up, hiLo, lowMax, preBoard, ...rest } = form
+  const { up, hiLo, lowMax, preBoard, boards, ...rest } = form
   return {
     id,
     ...rest,
@@ -129,19 +132,24 @@ export function ownGameOf(form: OwnGameForm, id: OwnGameId): OwnGame {
     ...(hiLo ? { hiLo: true } : {}),
     ...(hiLo && lowMax !== undefined ? { lowMax } : {}),
     ...(preBoard ? { preBoard } : {}),
+    ...(boards !== undefined && boards > 1 ? { boards } : {}),
     name: form.name.trim(),
     board: [...form.board],
   }
 }
 
 // Под каким полем строка ошибки: остальные поля — кнопками, неверными они не бывают
-export type OwnField = 'name' | 'fromHand' | 'board'
+export type OwnField = 'name' | 'fromHand' | 'board' | 'boards'
 
-// Почему «Сохранить» неактивна: строка ownGameError и поле, под которым её показать; всё верно — null
+// Почему «Сохранить» неактивна: строка ownGameError и поле, под которым её показать; всё верно — null.
+// С одним бордом ошибки нет — дело в бордах (#337: карт на всех не хватает)
 export function ownFormError(form: OwnGameForm): { field: OwnField; text: string } | null {
   const text = ownGameError(ownGameOf(form, DRAFT_ID))
   if (text === null) return null
   if (ownGameError(ownGameOf({ ...OWN_GAME_NEW, name: form.name }, DRAFT_ID)) !== null) return { field: 'name', text }
+  if (boardsOfOwn(form) > 1 && ownGameError(ownGameOf(withBoards(form, 1), DRAFT_ID)) === null) {
+    return { field: 'boards', text }
+  }
   // С «любыми» из руки ошибки нет — дело в «ровно N»; иначе — в картах стола
   const boardOk = ownGameError(ownGameOf({ ...form, fromHand: 'any' }, DRAFT_ID)) === null
   return { field: boardOk ? 'fromHand' : 'board', text }
@@ -274,7 +282,30 @@ export function withRoundCards(form: OwnGameForm, round: number, cards: number):
   return { ...form, board: form.board.map((n, i) => (i === round ? cards : n)) }
 }
 
-// «За столом — до 6 игроков» (seatsFor): игроки × карты на руках + карты стола — не больше колоды
+// «Бордов» (#337, Р-125): кнопки «1 · 2 · 3 · 4 · 5»; 1 — без поля
+export function boardsChoices(): number[] {
+  return Array.from({ length: OWN_BOARDS_MAX }, (_, i) => i + 1)
+}
+
+// Подпись под «Бордов»
+export const OWN_BOARDS_HINT = 'Каждый банк делится поровну между бордами, у каждого свой победитель'
+
+export function withBoards(form: OwnGameForm, boards: number): OwnGameForm {
+  const { boards: _b, ...rest } = form
+  return boards > 1 ? { ...rest, boards: Math.min(boards, OWN_BOARDS_MAX) } : rest
+}
+
+// Кнопка числа бордов: при нём за стол садятся хотя бы двое (карты стола — на каждый борд)
+export function boardsAllowed(form: OwnGameForm, boards: number): boolean {
+  return seatsFor(ownGameOf(withBoards(form, boards), DRAFT_ID)) >= 2
+}
+
+// «2 борда» — в строке игры и в правилах за столом
+export function boardsText(boards: number): string {
+  return `${boards} ${pluralForm(boards, 'борд', 'борда', 'бордов')}`
+}
+
+// «За столом — до 6 игроков» (seatsFor): игроки × карты на руках + карты стола × борды — не больше колоды
 export function ownSeatsLine(form: OwnGameForm): string {
   return `За столом — до ${seatsFor(ownGameOf(form, DRAFT_ID))} игроков`
 }
@@ -313,7 +344,8 @@ const LIMIT_WORDS: Record<Limit, string> = { nolimit: 'без лимита', pot
 // Строка игры в списке и в форме комнаты: «5 карт, ровно 2 из руки · стол 3-1-1 · пот-лимит · до 9 игроков»;
 // с открытыми — «3 карты (1 открытая), любые из руки · …»; колода 36 и старшинство — только если они не обычные;
 // хай/лоу (#227) — «… · пот-лимит · хай/лоу · до 9 игроков»; квалификатор не «8» (#331) — «хай/лоу 9»,
-// «хай/лоу без квалиф.»; карта стола с руками (#331) — «стол 2-1-1 · 1 карта стола с руками»
+// «хай/лоу без квалиф.»; карта стола с руками (#331) — «стол 2-1-1 · 1 карта стола с руками»; бордов больше
+// одного (#337) — «стол 3-1-1 · 2 борда»
 export function ownGameLine(form: OwnGameForm): string {
   const up = upOf(form)
   const open = up > 0 ? ` (${openText(up)})` : ''
@@ -330,6 +362,7 @@ export function ownGameLine(form: OwnGameForm): string {
     hand,
     `стол ${form.board.join('-')}`,
     ...(preBoardOf(form) > 0 ? [preBoardText(preBoardOf(form))] : []),
+    ...(boardsOfOwn(form) > 1 ? [boardsText(boardsOfOwn(form))] : []),
     ...(deck ? [deck] : []),
     limitText(form.limit),
     ...(form.hiLo ? [hiLoText(lowChoiceOf(form))] : []),

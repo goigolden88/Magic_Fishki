@@ -49,6 +49,7 @@ import {
   winnersReady,
   type ActionsView,
   type HistoryHandView,
+  type HistoryStreet,
   type LastHandView,
   type MyHandView,
   type SeatView,
@@ -71,7 +72,7 @@ import {
 import { RANGE_EXAMPLE } from '../calc/rangeText'
 import type { Street } from '../poker/hand'
 import { mixView, type MixView } from '../calc/pokerMix'
-import { runView, type RunView } from '../calc/pokerRuns'
+import { boardTag, runView, type RunView } from '../calc/pokerRuns'
 import { muckView, type MuckView } from '../calc/pokerMuck'
 import { runsText } from '../calc/quickRoom'
 import { gameFromTable, gameFromTournament } from '../calc/pokerGame'
@@ -965,7 +966,7 @@ function HistoryBody({ view: v, trainer }: { view: HistoryHandView; trainer: str
         <div key={s.label} className="history-street">
           <div className="run-row">
             <strong>{s.label}</strong>
-            {s.board.length > 0 && <CardRow cards={s.board} size="small" />}
+            <StreetCards street={s} />
             {s.pot !== null && <span className="muted">банк {formatNumber(s.pot)}</span>}
           </div>
           {s.moves.length > 0 && <p className="history-moves">{s.moves.join('; ')}</p>}
@@ -1288,6 +1289,28 @@ function CardRow(props: { cards: (Card | null)[]; size?: CardSize; best?: boolea
   )
 }
 
+// Карты улицы в «Ходе раздачи» и «Истории»: общие — рядом; борды игры (#337) — каждый своей группой с подписью «Б1»
+function StreetCards({ street }: { street: HistoryStreet }) {
+  if (street.boards) {
+    return (
+      <>
+        {street.boards.map(
+          (b, k) =>
+            b.length > 0 && (
+              <span key={k} className="street-board">
+                <span className="muted" aria-label={`Борд ${k + 1}`}>
+                  {boardTag(k)}
+                </span>
+                <CardRow cards={b} size="small" />
+              </span>
+            ),
+        )}
+      </>
+    )
+  }
+  return street.board.length > 0 ? <CardRow cards={street.board} size="small" /> : null
+}
+
 // «Подглядеть»: свои карты рубашкой; держишь палец — лицом, отпустил — снова рубашкой.
 // «Всегда открыты» (#86) — лицом без пальца; только на своём экране, сервер не знает.
 // На моём месте у стола (#97) — без подписи (hint) и без переключателя: он под столом.
@@ -1497,8 +1520,23 @@ export function PokerTable(props: {
                 {p.label} {stackText(p.amount, unit)}
               </div>
             ))}
-          {v.runs ? (
-            // Прогнали несколько раз (#167) — борды друг под другом, у каждого свой победитель
+          {v.boards ? (
+            // Борды игры во время раздачи (#337, Р-125) — друг под другом, сжато: подпись «Б1» и карты в ряд
+            v.boards[0].length > 0 && (
+              <div className="game-boards">
+                {v.boards.map((b, k) => (
+                  <div key={k} className="board game-board">
+                    <span className="board-tag" aria-label={`Борд ${k + 1}`}>
+                      {boardTag(k)}
+                    </span>
+                    <CardRow cards={b} fly={boardGroup(k)} />
+                  </div>
+                ))}
+              </div>
+            )
+          ) : v.runs ? (
+            // Прогнали несколько раз (#167) или борды игры после раздачи (#336) — друг под другом, у каждого свой
+            // победитель
             v.runs.map((run, k) => (
               <div key={run.label} className="board run-board">
                 <CardRow cards={run.cards} win={run.win} fly={boardGroup(k)} />
@@ -1656,7 +1694,7 @@ function HandLogPop({ table, onClose }: { table: TableState; onClose: () => void
                 <div key={s.label} className="history-street">
                   <div className="run-row">
                     <strong>{s.label}</strong>
-                    {s.board.length > 0 && <CardRow cards={s.board} size="small" />}
+                    <StreetCards street={s} />
                     {s.pot !== null && <span className="muted">банк {stackText(s.pot, unit)}</span>}
                   </div>
                   {s.moves.length > 0 && (
@@ -1668,7 +1706,7 @@ function HandLogPop({ table, onClose }: { table: TableState; onClose: () => void
                   )}
                 </div>
               ))}
-              {view.boards?.map((b, k) => (
+              {view.boards?.map((b, k) => b.length > 0 && (
                 <div key={k} className="run-row">
                   <CardRow cards={b} size="small" />
                   <span className="muted">{k + 1}-й борд</span>

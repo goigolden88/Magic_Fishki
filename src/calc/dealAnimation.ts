@@ -64,7 +64,7 @@ export type DealSnapshot = {
   hand: number
   playing: boolean // идёт раздача (не между раздачами)
   board: string[]
-  more?: string[][] // прогнали несколько раз (#167) — второй и третий борд; один борд — поля нет
+  more?: string[][] // прогнали несколько раз (#167) или борды игры (#337) — второй и дальше; один борд — поля нет
   seats: number[] // номера сданных мест по возрастанию — это и есть «по часовой»
   button: number | null // номер места с кнопкой
   cards: number // карт в руке у каждого; карт на экране нет (живые карты) — 0
@@ -76,7 +76,8 @@ export function tableSnapshot(v: TableView): DealSnapshot {
     hand: v.handNumber,
     playing: v.stage !== null,
     board: v.board,
-    ...(v.runs ? { more: v.runs.slice(1).map((r) => r.cards) } : {}),
+    // Борды игры (#337): в раздаче — её борды (v.boards), между раздачами — как у прогонов (v.runs)
+    ...(v.boards ? { more: v.boards.slice(1) } : v.runs ? { more: v.runs.slice(1).map((r) => r.cards) } : {}),
     seats: v.seats.filter((s) => s.inHand).map((s) => s.seat),
     button: v.seats.find((s) => s.button)?.seat ?? null,
     cards: v.myCards?.length ?? v.seats.find((s) => s.cards)?.cards?.length ?? 0,

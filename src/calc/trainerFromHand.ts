@@ -6,6 +6,7 @@ import type { Street } from '../poker/hand'
 import { handFor } from '../poker/history'
 import { hiddenOf } from '../poker/table'
 import type { SavedHand } from './evenings'
+import { gameBoards } from './pokerRuns'
 import { BOARD_MAX, HAND_CARDS, STREET_CARDS, TRAINER_SIDES_MAX, TRAINER_SIDES_MIN } from './trainerView'
 
 export const TRAINER_PATH = '/poker/trainer'
@@ -41,7 +42,8 @@ function commonLength(boards: Card[][]): number {
 export function trainerStart(saved: SavedHand): TrainerStart | null {
   const me = saved.table?.me ?? null
   const record = handFor(saved.hand, me).record
-  if (!record || record.game.id !== 'holdem') return null
+  // Борды игры (#337) — только у своих игр; калькулятор считает один борд — null
+  if (!record || record.game.id !== 'holdem' || gameBoards(record)) return null
 
   const n = record.seats.length
   // Места по порядку от кнопки: сначала следующий за ней, кнопка — последней

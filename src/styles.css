@@ -2991,6 +2991,44 @@ input.own-back-file {
   font-size: 0.75rem;
 }
 
+/* Борды игры во время раздачи (#337, Р-125): друг под другом, сжато — подпись «Б1» и карты в ряд, без переносов;
+   карты мельче одного борда, чтобы пять бордов вошли в центр стола вместе с банком */
+.felt-center .game-boards {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.12rem;
+  margin: 0.2rem 0;
+  overflow: visible;
+}
+
+.felt-center .game-board {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0;
+}
+
+.felt-center .game-board .playing-card {
+  width: 1.15rem;
+  height: 1.6rem;
+  font-size: 0.7rem;
+}
+
+.board-tag {
+  min-width: 1.4rem;
+  font-size: 0.75rem;
+  color: #9bb0a3;
+  text-align: right;
+}
+
+/* Карты борда игры у улицы в ходе раздачи и в истории (#337): подпись и карты вместе, ряд переносится между бордами */
+.street-board {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
 /* Борды в прошлой раздаче и в истории — карты, под ними победитель */
 .run-row {
   display: flex;
@@ -4153,6 +4191,13 @@ input.bet-amount {
     width: 1.7rem;
     height: 2.4rem;
     font-size: 0.95rem;
+  }
+
+  /* Борды игры во время раздачи (#337) — как прогоны, но в ряд с подписью: пять друг под другом */
+  .felt-center .game-board .playing-card {
+    width: 1.6rem;
+    height: 2.25rem;
+    font-size: 0.9rem;
   }
 
   .seat {

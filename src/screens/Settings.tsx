@@ -30,6 +30,8 @@ import {
 import { QUICK_ROOM_DEFAULT, quickRoomError, quickRoomLine, quickRoomSettings, type QuickRoom } from '../calc/quickRoom'
 import { RoomFields, roomChoiceOf, roomFormOf, type RoomForm } from './RoomFields'
 import {
+  boardsAllowed,
+  boardsChoices,
   canAddOwnGame,
   canAddRound,
   canHiLo,
@@ -42,6 +44,7 @@ import {
   OWN_GAME_NEW,
   OWN_FIXED_HINT,
   OWN_LIMIT_LABELS,
+  OWN_BOARDS_HINT,
   OWN_LOW_LABELS,
   OWN_NO_CARDS_LABEL,
   OWN_ORDER_LABELS,
@@ -59,6 +62,7 @@ import {
   removeOwnGame,
   roundCardChoices,
   upChoices,
+  withBoards,
   withDeck,
   withHiLo,
   withHole,
@@ -72,6 +76,7 @@ import {
   type OwnGameForm,
 } from '../calc/ownGameForm'
 import {
+  boardsOfOwn,
   OWN_BOARD_MAX,
   OWN_BOARD_MIN,
   OWN_GAMES_MAX,
@@ -1223,6 +1228,24 @@ function OwnGameEditor(props: {
         </p>
         <p className="muted">{OWN_ROUNDS_HINT}</p>
         {warn('board')}
+      </fieldset>
+
+      <fieldset className="players-pick">
+        <legend className="muted">Бордов</legend>
+        <div className="row">
+          {boardsChoices().map((n) => (
+            <Pick
+              key={n}
+              on={boardsOfOwn(form) === n}
+              disabled={!boardsAllowed(form, n)}
+              onClick={() => setForm(withBoards(form, n))}
+            >
+              {String(n)}
+            </Pick>
+          ))}
+        </div>
+        <p className="muted">{OWN_BOARDS_HINT}</p>
+        {warn('boards')}
       </fieldset>
 
       <fieldset className="players-pick">
