@@ -15,9 +15,11 @@ import {
   TURN_MAX_S,
   TURN_MIN_S,
   type AutoStart,
+  type BombPot,
   type MuckMode,
   type Settings,
 } from '../poker/table'
+import { bombPotOf, bombPotShown } from './bombPot'
 import { tournamentError, type TournamentSettings } from '../poker/tournament'
 import { formatNumber } from './format'
 import { lookOf, type Look } from './pokerLook'
@@ -108,6 +110,8 @@ export type RoomChoice = {
   // Вскрытие (#279): 'auto' — «Мак сам», 'manual' — «Мак по выбору» (#286); нет поля — все открывают.
   // Только с картами на телефонах
   muck?: MuckMode
+  // Бомб-пот (#339, Р-126): нет поля — нет. Только кэш с картами на телефонах: иначе не уходит
+  bombPot?: BombPot
 }
 
 // «Вскрытие: Все открывают · Мак сам · Мак по выбору» (#279, #286) — выбор ведущего; сначала — все открывают
@@ -218,6 +222,7 @@ export function roomSettings(c: RoomChoice, own: OwnGame[] = []): Partial<Settin
     ...(c.mix && c.cards === 'phones' ? { mix: true, mixAgainst: c.mix } : {}),
     ...(c.maxRuns && c.maxRuns > 1 && c.cards === 'phones' ? { maxRuns: c.maxRuns } : {}),
     ...(c.muck && c.cards === 'phones' ? { muck: c.muck } : {}),
+    ...(c.bombPot && bombPotShown(c.cards, c.format.format ?? 'cash') ? { bombPot: c.bombPot } : {}),
   }
 }
 
@@ -255,7 +260,7 @@ function isPositive(x: unknown): x is number {
 // приложение, или своя (#224): есть ли она ещё на телефоне — решает roomSettings; знает ли её сервер — скажет он сам
 export function parseQuickRoom(raw: unknown): QuickRoom | null {
   if (!isRecord(raw)) return null
-  const { sb, bb, startingStack, cards, variant, turnSeconds, timeBank, autoStart, look, format, publicHud, liveHand, mix, maxRuns, muck } = raw
+  const { sb, bb, startingStack, cards, variant, turnSeconds, timeBank, autoStart, look, format, publicHud, liveHand, mix, maxRuns, muck, bombPot } = raw
   if (!isPositive(sb) || !isPositive(bb) || sb > bb) return null
   if (startingStack !== null && (!isPositive(startingStack) || startingStack < bb)) return null
   if (cards !== 'live' && cards !== 'phones') return null
@@ -288,6 +293,9 @@ export function parseQuickRoom(raw: unknown): QuickRoom | null {
   if (maxRuns !== undefined && !isMaxRuns(maxRuns)) return null
   // Вскрытие (#279): у выбора до него поля нет — все открывают
   if (muck !== undefined && !(MUCK_MODES as readonly unknown[]).includes(muck)) return null
+  // Бомб-пот (#339): у выбора до него поля нет — без бомб-пота; поле — те же пределы, что у формы
+  const bomb = bombPot === undefined ? null : isRecord(bombPot) ? parseBombPot(bombPot) : undefined
+  if (bomb === undefined) return null
   return {
     sb,
     bb,
@@ -304,7 +312,17 @@ export function parseQuickRoom(raw: unknown): QuickRoom | null {
     mix: mix ?? null,
     maxRuns: maxRuns ?? 1,
     ...(muck !== undefined ? { muck: muck as MuckMode } : {}),
+    ...(bomb ? { bombPot: bomb } : {}),
   }
+}
+
+// Бомб-пот из памяти: ровно три поля в пределах формы; иначе undefined — выбор негоден
+function parseBombPot(raw: Record<string, unknown>): BombPot | undefined {
+  const { bb, every, boards } = raw
+  if (Object.keys(raw).some((k) => k !== 'bb' && k !== 'every' && k !== 'boards')) return undefined
+  if (typeof bb !== 'number' || typeof every !== 'number' || typeof boards !== 'number') return undefined
+  const parsed = bombPotOf({ on: true, bb: String(bb), every: String(every), boards })
+  return parsed.ok && parsed.bombPot ? parsed.bombPot : undefined
 }
 
 function isRecord(x: unknown): x is Record<string, unknown> {

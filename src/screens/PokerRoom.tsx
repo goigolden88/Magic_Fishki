@@ -12,6 +12,7 @@ import {
   type DealSnapshot,
 } from '../calc/dealAnimation'
 import type { Cooler } from '../calc/cooler'
+import { bombPotForm, bombPotOf, bombPotShown, bombSettingsError } from '../calc/bombPot'
 import type { SpecialHand } from '../calc/specialHand'
 import { HandBurst } from './HandBurst'
 import { formatChips, formatNumber, formatRub, parseChips, signedStackText, stackText } from '../calc/format'
@@ -94,7 +95,7 @@ import { TableInfo } from './GameRules'
 import { noteOf, type NoteLabels, type PlayerNote } from '../calc/playerNotes'
 import { NoteDot, NotePop, useNotes } from './PlayerNote'
 import { LookFields } from './LookFields'
-import { LiveHandField, MuckFields } from './RoomFields'
+import { BombPotFields, LiveHandField, MuckFields } from './RoomFields'
 import { LookGear } from './TableGear'
 import { playFlights, useLandOnHide } from './cardFly'
 import { SHUFFLE_TOURNAMENT } from '../poker/seatDraw'
@@ -432,6 +433,14 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
             {v.stageLabel} · ведущий — {v.hostName}
           </TableInfo>
           {host && <p className="muted server-line">Сервер: {host}</p>}
+          {/* Бомб-пот (#339): плашка всю раздачу; следующая — бомб-пот — строка у всех */}
+          {v.bomb ? (
+            <p className="bomb-badge" role="status">
+              {v.bomb}
+            </p>
+          ) : (
+            v.bombNext && <p className="bomb-next">Следующая раздача — бомб-пот</p>
+          )}
           <PokerTable
             view={v}
             table={table}
@@ -532,6 +541,7 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
             onStart={() => room.send({ type: 'start' })}
             onPause={() => room.send({ type: 'pause', paused: !v.paused })}
             onShuffle={() => room.send({ type: 'shuffleSeats' })}
+            onBomb={() => room.send({ type: 'bombNext', on: !v.bombMark })}
           />
         )}
       </div>
@@ -558,7 +568,8 @@ function OpenCards({ open, onOpen }: { open: boolean; onOpen: (on: boolean) => v
 // Между раздачами у ведущего — внизу экрана: «Начать раздачу» и «Перерыв» / «Продолжить».
 // pause — «Перерыв» есть на этом столе (на одном телефоне — только в идущем турнире);
 // voting — идёт голосование «Микса» (#166): раздача ждёт его итога.
-// onShuffle — «Перемешать места» (#316): до первой раздачи — здесь, рядом с «Начать раздачу»; потом — в «Настройках стола»
+// onShuffle — «Перемешать места» (#316): до первой раздачи — здесь, рядом с «Начать раздачу»; потом — в «Настройках стола».
+// onBomb — «Бомб-пот в следующей раздаче» (#339): когда бомб-пот у стола включён; во время раздачи — у ведущего под столом
 export function HostDock(props: {
   view: TableView
   pause: boolean
@@ -566,8 +577,9 @@ export function HostDock(props: {
   onStart: () => void
   onPause: () => void
   onShuffle?: () => void
+  onBomb?: () => void
 }) {
-  const { view: v, pause, voting = false, onStart, onPause, onShuffle } = props
+  const { view: v, pause, voting = false, onStart, onPause, onShuffle, onBomb } = props
   const t = v.tournament
   return (
     <section className="dock">
@@ -576,6 +588,11 @@ export function HostDock(props: {
           <button type="button" className="big grow" disabled={!v.canShuffle || voting} onClick={onShuffle}>
             Перемешать места
           </button>
+        </div>
+      )}
+      {onBomb && v.bombMark !== null && (
+        <div className="dock-row">
+          <BombNextButton marked={v.bombMark} className="grow" onToggle={onBomb} />
         </div>
       )}
       <div className="dock-row">
@@ -592,6 +609,16 @@ export function HostDock(props: {
       </div>
       {!v.paused && !v.canStart && <p className="muted dock-note">Нужно хотя бы двое с фишками, которые не пропускают раздачи</p>}
     </section>
+  )
+}
+
+// «Бомб-пот в следующей раздаче» (#339) — ведущему: касание отмечает следующую раздачу, повторное — снимает
+function BombNextButton(props: { marked: boolean; className: string; onToggle: () => void }) {
+  const { marked, className, onToggle } = props
+  return (
+    <button type="button" className={`big ${marked ? 'primary ' : ''}${className}`} aria-pressed={marked} onClick={onToggle}>
+      {marked ? 'Бомб-пот в следующей раздаче ✓' : 'Бомб-пот в следующей раздаче'}
+    </button>
   )
 }
 
@@ -739,7 +766,8 @@ export function RunDock(props: { run: RunView; online: boolean; onChoose: (times
 
 // Строка над столом: блайнды и анте раздачи (между раздачами — следующей); в турнире — с уровнем;
 // омаха (#80) — с лимитом, шорт-дек (#81) — названием, своя игра (#224) — названием и лимитом, холдем — без подписи,
-// а с фикс-лимитом (#334) — «Холдем, фикс-лимит»; «прогон до двух раз» (#167) — в конце
+// а с фикс-лимитом (#334) — «Холдем, фикс-лимит»; «прогон до двух раз» (#167) — в конце; в раздаче бомб-пота (#339) —
+// взнос вместо блайндов
 export function blindsLine(table: TableState, v: TableView): string {
   const runs = runsText(table.settings)
   const hand = table.hand
@@ -759,7 +787,9 @@ export function blindsLine(table: TableState, v: TableView): string {
           : ''
   // Страддл (#222): «Блайнды 5/10 · страддл 20»
   const straddle = v.straddle > 0 ? ` · страддл ${formatNumber(v.straddle)}` : ''
-  return `${game}${t ? 'Турнир · ' : ''}Блайнды ${levelText(blinds)}${straddle}${runs ? ` · ${runs}` : ''}`
+  // Бомб-пот (#339): блайндов в раздаче нет — «Бомб-пот, взнос 20»
+  const stakes = hand?.bomb ? `Бомб-пот, взнос ${formatNumber(hand.bomb)}` : `Блайнды ${levelText(blinds)}${straddle}`
+  return `${game}${t ? 'Турнир · ' : ''}${stakes}${runs ? ` · ${runs}` : ''}`
 }
 
 // Суммы за столом (Р-62): «Стеки и ставки в больших блайндах» на этом телефоне — в ББ раздачи, иначе фишками.
@@ -1208,6 +1238,7 @@ export function HandHistory(props: {
                         <span className="history-line">
                           <span className="history-number">№ {item.number}</span>
                           {item.cooler && <span className="history-cooler">кулер</span>}
+                          {item.bomb && <span className="history-bomb">бомб-пот</span>}
                           {item.mine?.cards && <CardRow cards={item.mine.cards} size="small" />}
                           {item.mine && <span className="history-pos">{item.mine.position}</span>}
                           {item.mine && <NetText mine={item.mine} />}
@@ -2450,6 +2481,10 @@ function HostCard(props: {
           {v.paused ? 'Продолжить' : 'Перерыв'}
         </button>
       )}
+      {/* Бомб-пот (#339): во время раздачи — на следующую; между раздачами кнопка внизу экрана (HostDock) */}
+      {hand && v.bombMark !== null && (
+        <BombNextButton marked={v.bombMark} className="wide" onToggle={() => room.send({ type: 'bombNext', on: !v.bombMark })} />
+      )}
 
       {/* «Стол закрыт» (#313) — в любой момент, остальные настройки — между раздачами */}
       <TableSettingsCard
@@ -2458,6 +2493,7 @@ function HostCard(props: {
           table.settings.ante,
           table.settings.tournament?.prizes,
           table.settings.publicHud,
+          table.settings.bombPot,
         ])}
         room={room}
         table={table}
@@ -2658,7 +2694,8 @@ export function MoveSeat(props: { view: TableView; seat: number; online: boolean
 // «Настройки стола» ведущего между раздачами (#75): время на ход, запас времени (#223) и раздача «сама» — со следующей раздачи.
 // Сохранили — форма заново из стола (key)
 // Кэш (#78) — ещё и анте; турнир до «Начать турнир» — призы по местам: тогда видно, сколько пришло.
-// Кому виден HUD (#79), ход раздачи по касанию банка (#258) и вскрытие (#279, только карты на телефонах) — здесь же.
+// Кому виден HUD (#79), ход раздачи по касанию банка (#258) и вскрытие (#279, только карты на телефонах) — здесь же;
+// бомб-пот (#339) — только кэш с картами на телефонах: взнос, «каждые N», борды или выключить; карт не хватит — строкой.
 // «Стол закрыт» (#313) — первым и в раздаче тоже: действует сразу, без «Сохранить»; остальное — только между раздачами
 function TableSettingsCard(props: { room: Room; table: TableState; view: TableView; between: boolean }) {
   const { room, table, view: v, between } = props
@@ -2673,6 +2710,13 @@ function TableSettingsCard(props: { room: Room; table: TableState; view: TableVi
   const phones = table.settings.cards === 'phones'
   const savedMuck = table.settings.muck ?? null // вскрытие (#279); нет поля — все открывают
   const [muck, setMuck] = useState<MuckMode | null>(savedMuck)
+  // Бомб-пот (#339): только кэш с картами на телефонах; нет поля — выключен
+  const bombShown = bombPotShown(table.settings.cards, table.settings.format ?? 'cash')
+  const savedBomb = table.settings.bombPot ?? null
+  const [bombForm, setBombForm] = useState(() => bombPotForm(savedBomb))
+  const bomb = bombShown ? bombPotOf(bombForm) : { ok: true as const, bombPot: savedBomb }
+  const bombError = !bomb.ok ? bomb.error : bombSettingsError({ ...table.settings, bombPot: bomb.bombPot ?? undefined })
+  const bombChanged = bomb.ok && JSON.stringify(bomb.bombPot) !== JSON.stringify(savedBomb)
   const savedPrizes = table.settings.tournament?.prizes ?? null
   const [prizesOwn, setPrizesOwn] = useState(savedPrizes !== null)
   const [prizes, setPrizes] = useState<string[]>(() => (savedPrizes ?? []).map(String))
@@ -2684,7 +2728,7 @@ function TableSettingsCard(props: { room: Room; table: TableState; view: TableVi
   const ownPrizes = prizesOf(prizes)
   const newPrizes = prizesOwn ? (ownPrizes.ok ? ownPrizes.prizes : undefined) : null
   const prizesChanged = editPrizes && newPrizes !== undefined && JSON.stringify(newPrizes) !== JSON.stringify(savedPrizes)
-  const ok = turn.ok && ante !== null && newPrizes !== undefined
+  const ok = turn.ok && ante !== null && newPrizes !== undefined && bombError === null
   const changed =
     turn.ok &&
     (turn.seconds !== saved.turnSeconds ||
@@ -2694,7 +2738,8 @@ function TableSettingsCard(props: { room: Room; table: TableState; view: TableVi
       prizesChanged ||
       publicHud !== savedHud ||
       liveHand !== savedLog ||
-      muck !== savedMuck)
+      muck !== savedMuck ||
+      bombChanged)
 
   function save() {
     if (!turn.ok || ante === null) return
@@ -2706,6 +2751,8 @@ function TableSettingsCard(props: { room: Room; table: TableState; view: TableVi
       publicHud,
       liveHand,
       ...(phones && muck !== savedMuck ? { muck } : {}),
+      // Бомб-пот (#339): null — выключить
+      ...(bombShown && bombChanged && bomb.ok ? { bombPot: bomb.bombPot } : {}),
       ...(t ? {} : { ante }),
       ...(prizesChanged && newPrizes !== undefined ? { prizes: newPrizes } : {}),
     })
@@ -2748,6 +2795,7 @@ function TableSettingsCard(props: { room: Room; table: TableState; view: TableVi
           <HudFields all={publicHud} onChange={setPublicHud} />
           <LiveHandField on={liveHand} onChange={setLiveHand} />
           {phones && <MuckFields muck={muck} onChange={setMuck} />}
+          {!t && bombShown && <BombPotFields form={bombForm} error={bombError} onChange={setBombForm} />}
           <button type="button" className="big primary wide" disabled={!changed || !ok || !room.online} onClick={save}>
             Сохранить
           </button>

@@ -1739,8 +1739,9 @@ function settingsError(s: Settings): string | null {
 const BOMB_FIELDS = ['bb', 'every', 'boards']
 
 // Бомб-пот (#338, Р-126): только кэш и карты на телефонах; взнос, «каждые N» и борды — в пределах; бордов хватает
-// карт на все места в каждой игре, что может идти за столом: текущей, а с «Миксом» — во всех встроенных и своих
-function bombPotError(s: Settings, format: TableFormat): string | null {
+// карт на все места в каждой игре, что может идти за столом: текущей, а с «Миксом» — во всех встроенных и своих.
+// Экспорт — строка стола под полями формы комнаты и «⚙ Стол» (#339)
+export function bombPotError(s: Settings, format: TableFormat): string | null {
   const b: unknown = s.bombPot
   if (!isRecord(b) || Object.keys(b).some((k) => !BOMB_FIELDS.includes(k))) return 'Бомб-пот — взнос, как часто и сколько бордов'
   if (format === 'tournament') return 'Бомб-пот — только в кэше'

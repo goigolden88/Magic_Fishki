@@ -1,6 +1,6 @@
 // Правила игры за столом (#277): карточка по касанию строки над столом — чем игра стола отличается от холдема,
 // простыми словами. Игра — текущая (settings.game; у «Микса» — та, на которую сменили). Холдем — null: карточки нет;
-// холдем с фикс-лимитом (#334) — карточка «Холдем» со строкой лимита.
+// холдем с фикс-лимитом (#334) или с бомб-потом (#339) — карточка «Холдем» со своей строкой.
 // Слова своей игры — те же кусочки, что в её строке (ownGameLine): одно описание игры, а не два
 import {
   boardsText,
@@ -13,6 +13,7 @@ import {
   ownSeatsLine,
   type OwnLowChoice,
 } from './ownGameForm'
+import { bombPotRule } from './bombPot'
 import { formatNumber } from './format'
 import { boardsOfOwn, preBoardOf, upOf, type OwnGame } from '../poker/ownGame'
 import { limitFor, ownGameOf, type Settings } from '../poker/table'
@@ -48,7 +49,15 @@ export function hiLoRule(low: OwnLowChoice): string {
 // Стол холдема: флоп, тёрн, ривер
 const HOLDEM_BOARD = [3, 1, 1]
 
+// Бомб-пот (#339, Р-126) — последней строкой у любой игры стола; у холдема без лимита карточка есть, когда он включён
 export function gameRules(settings: Settings): GameRules | null {
+  const rules = gameOnly(settings)
+  const bomb = settings.bombPot && settings.format !== 'tournament' ? [bombPotRule(settings.bombPot)] : []
+  if (bomb.length === 0) return rules
+  return rules ? { ...rules, lines: [...rules.lines, ...bomb] } : { title: 'Холдем', lines: bomb }
+}
+
+function gameOnly(settings: Settings): GameRules | null {
   // bb — для строки фикс-лимита; в турнире блайнды растут — null, словами «BB» и «2 BB»
   const bb = settings.format === 'tournament' ? null : settings.bb
   const own = ownGameOf(settings)
