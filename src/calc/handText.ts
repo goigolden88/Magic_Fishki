@@ -9,6 +9,7 @@ import { hiddenOf } from '../poker/table'
 import { isOwnGameId } from '../poker/ownGame'
 import { eveningName, type SavedHand } from './evenings'
 import { withLow } from './hiLoView'
+import { gameBoards } from './pokerRuns'
 
 const GAME_NAMES: Record<GameId, string> = { holdem: "Hold'em", omaha: 'Omaha', shortdeck: "6+ Hold'em" }
 // Фикс-лимит (#333) — как у PokerStars: «Hold'em Limit»
@@ -81,8 +82,8 @@ function dateText(ms: number): string {
 
 const cardsText = (cards: Card[]) => `[${cards.join(' ')}]`
 
-// Несколько бордов (#167) — подписи покер-румов
-const RUN_ORDINALS = ['FIRST', 'SECOND', 'THIRD']
+// Несколько бордов (#167) — подписи покер-румов; борды игры (#337) — до пяти
+const RUN_ORDINALS = ['FIRST', 'SECOND', 'THIRD', 'FOURTH', 'FIFTH']
 const RUN_TIMES: Record<number, string> = { 2: 'twice', 3: 'three times' }
 
 // Сколько первых карт у всех бордов общие
@@ -109,7 +110,10 @@ export function handText(saved: SavedHand): string {
   const log: HandLogEntry[] = record?.log ?? h.live?.log ?? []
   // Прогнали несколько раз (#167): общая часть бордов сдана до олл-ина, остальное — у каждого борда своё
   const runs = record?.runs && record.runs.length > 1 ? record.runs : null
-  const board = runs ? runs[0].board.slice(0, commonLength(runs.map((r) => r.board))) : (record?.board ?? [])
+  // Борды игры (#337): сдаются поровну с первой карты — улица открывается у каждого борда своей строкой
+  // («*** FIRST FLOP ***», «*** SECOND FLOP ***»), board — первый борд (для счёта открытых карт); это не прогон
+  const multi = runs && gameBoards(record) ? runs : null
+  const board = multi ? multi[0].board : runs ? runs[0].board.slice(0, commonLength(runs.map((r) => r.board))) : (record?.board ?? [])
   const names = new Map(seats.map((s) => [s.id, s.name]))
   const name = (id: string) => names.get(id) ?? 'Ушёл'
 
@@ -193,7 +197,10 @@ export function handText(saved: SavedHand): string {
   if (hero && mine) lines.push(`Dealt to ${name(hero)} ${cardsText(mine)}`)
   // Карта стола с руками (#331, «Куршевель») — открыта до первых торгов: строкой до ходов первого круга
   const preBoard = boardAt[streets[0]] ?? 0
-  if (preBoard > 0 && board.length >= preBoard) lines.push(`Board dealt with hole cards ${cardsText(board.slice(0, preBoard))}`)
+  if (preBoard > 0 && board.length >= preBoard) {
+    if (multi) multi.forEach((run, b) => lines.push(`${RUN_ORDINALS[b]} board dealt with hole cards ${cardsText(run.board.slice(0, preBoard))}`))
+    else lines.push(`Board dealt with hole cards ${cardsText(board.slice(0, preBoard))}`)
+  }
 
   let street = 0 // индекс в streets
   const folded = new Map<string, Street>()
@@ -211,7 +218,8 @@ export function handText(saved: SavedHand): string {
     streetBet.clear()
     max = 0
     const s = streets[street]
-    lines.push(streetLine(s.toUpperCase(), s, board))
+    if (multi) multi.forEach((run, b) => lines.push(streetLine(`${RUN_ORDINALS[b]} ${s.toUpperCase()}`, s, run.board)))
+    else lines.push(streetLine(s.toUpperCase(), s, board))
   }
 
   for (const e of log) {
@@ -241,8 +249,9 @@ export function handText(saved: SavedHand): string {
     nextStreet()
   }
   // Прогнали несколько раз — оставшиеся улицы каждого борда, как у покер-румов: «*** FIRST FLOP ***», «*** SECOND TURN ***»;
-  // круг без новых карт — общий для бордов, отдельной строкой у каждого не пишется
-  runs?.forEach((run, b) => {
+  // круг без новых карт — общий для бордов, отдельной строкой у каждого не пишется. Борды игры (#337) уже открыты
+  // каждый своей строкой (nextStreet)
+  if (!multi) runs?.forEach((run, b) => {
     for (let k = street + 1; k < streets.length; k++) {
       const s = streets[k]
       if (run.board.length < boardAt[s]) break
@@ -267,7 +276,8 @@ export function handText(saved: SavedHand): string {
   const mucked = new Set((record?.mucked ?? []).filter((id) => !open(id)))
   const atShowdown = seats.filter((s) => hands[s.id] !== undefined && !mucked.has(s.id))
   // Хай/лоу (#227) — рука с лоу: «(Тройка, короли · лоу 7-4-3-2-A)»
-  if (runs) {
+  // Борды игры (#337) без вскрытия (взял пасом) — без строк вскрытия
+  if (runs && (!multi || atShowdown.length > 0 || mucked.size > 0)) {
     runs.forEach((run, b) => {
       lines.push(`*** ${RUN_ORDINALS[b]} SHOW DOWN ***`)
       for (const s of atShowdown) {
@@ -292,7 +302,8 @@ export function handText(saved: SavedHand): string {
   lines.push('*** SUMMARY ***')
   lines.push(`Total pot ${total} | Rake 0`)
   if (runs) {
-    lines.push(`Hand was run ${RUN_TIMES[runs.length] ?? `${runs.length} times`}`)
+    // Борды игры (#337) — не прогон: без «Hand was run twice»
+    if (!multi) lines.push(`Hand was run ${RUN_TIMES[runs.length] ?? `${runs.length} times`}`)
     runs.forEach((run, b) => lines.push(`${RUN_ORDINALS[b]} Board ${cardsText(run.board)}`))
   } else if (board.length > 0) lines.push(`Board ${cardsText(board)}`)
   seats.forEach((s, i) => {

@@ -1,9 +1,9 @@
 // Экран стола: что показать каждому по состоянию стола. Правил не держит — только читает
 // стол (src/poker/) и решает, какие кнопки показать и с какими суммами; отказ всё равно
 // скажет сервер. Время — параметром now, как у стола
-import { bestHand, bestLow, type Card } from '../poker/cards'
+import { bestHand, bestLow, type Card, type HandResult as Strength, type LowResult } from '../poker/cards'
 import { splitFives, splitLines, splitText, withLow } from './hiLoView'
-import { publicCards, type GameDef, type GameRound } from '../poker/game'
+import { boardsOf, publicCards, type GameDef, type GameRound } from '../poker/game'
 import { formatDate } from '../dates'
 import { FIXED_CAP, fixedCapped, fixedTarget, potLimit, type Hand, type HandLogEntry, type Stage, type Street } from '../poker/hand'
 import { HUD_FEW_HANDS, type HudCounts } from '../poker/hud'
@@ -26,7 +26,7 @@ import { handMoney, handNet, handPositions, positionLabels, type HandMoney } fro
 import { isOwnGameId } from '../poker/ownGame'
 import { limitText } from './ownGameForm'
 import { boardAtOf, handText, noNewCards, streetOpen } from './handText'
-import { runBoards, type RunBoardView } from './pokerRuns'
+import { boardTag, gameBoards, runBoards, type RunBoardView } from './pokerRuns'
 import { MUCK_DECIDING_NOTE, muckDeciding } from './pokerMuck'
 import {
   buildLevels,
@@ -178,12 +178,17 @@ export type TableView = {
   // Между раздачами, когда прошлую прогнали несколько раз (#167), — все борды друг под другом, у каждого свой
   // победитель (board — первый из них); иначе null
   runs: RunBoardView[] | null
+  // Во время раздачи игры с несколькими бордами (#337, Р-125) — карты каждого борда по порядку (board — первый);
+  // один борд и между раздачами — null (после раздачи борды — в runs)
+  boards: Card[][] | null
   // Между раздачами, когда прошлая кончилась пасом до ривера (#297, Р-112), — карты стола, что вышли бы: «Докрутить»
   // показывает их после board с пометкой «докрутка», каждый у себя; иначе (и в раздаче, и после вскрытия) — null
   runout: Card[] | null
   myCards: Card[] | null // мои закрытые и открытые карты в раздаче — для «Подглядеть»
   // Моя лучшая комбинация сейчас (#105) — с флопа, пока я в раздаче и не спасовал: «Пара, дамы».
   // Видна только вместе с открытыми картами — это решает экран. Префлоп, пас, живые карты — null
+  // Борды игры (#337) — по каждому борду коротко (shortHand): «Б1: пара A · Б2: флеш»; полные названия пяти бордов
+  // под картами места не помещаются
   myHand: string | null
   // После раздачи — взял банк без вскрытия (won) или сбросил (#278): что можно показать
   canShow: { cards: Card[]; shown: boolean[]; won: boolean } | null
@@ -303,12 +308,25 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
   const fromHand = cards?.game.variant.fromHand
   const boardNeed = Math.max(3, typeof fromHand === 'number' ? 5 - fromHand : 0)
   // Хай/лоу (#227) — и мой лоу: «Флеш, старший туз · лоу 7-5-3-2-A»
+  const handOn = (board: Card[]) =>
+    cards && myCards
+      ? withLow(
+          bestHand(cards.game.variant, myCards, board).name,
+          cards.game.hiLo ? bestLow(cards.game.variant, myCards, board)?.name : null,
+        )
+      : null
+  // Бордов несколько (#337) — по каждому, коротко: «Б1: пара A · Б2: флеш»; хай/лоу — «Б1: пара A, лоу 7»
+  const liveBoards = cards && boardsOf(cards) > 1 && cards.boards ? cards.boards : null
+  const onBoard = (board: Card[]) => {
+    if (!cards || !myCards) return ''
+    const low = cards.game.hiLo ? bestLow(cards.game.variant, myCards, board) : null
+    return `${shortHand(bestHand(cards.game.variant, myCards, board))}${low ? `, ${shortLow(low)}` : ''}`
+  }
   const myHand =
     cards && myCards && mySeat && !mySeat.folded && cards.board.length >= boardNeed
-      ? withLow(
-          bestHand(cards.game.variant, myCards, cards.board).name,
-          cards.game.hiLo ? bestLow(cards.game.variant, myCards, cards.board)?.name : null,
-        )
+      ? liveBoards
+        ? liveBoards.map((b, k) => `${boardTag(k)}: ${onBoard(b)}`).join(' · ')
+        : handOn(cards.board)
       : null
   // «Мак по выбору» (#286): пока решаю — не «Показать» после раздачи, а кнопки паузы (muckView)
   const hidden = muckDeciding(table).includes(meId) ? null : (hiddenOf(record)[meId] ?? null)
@@ -339,6 +357,7 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
     board: cards?.board ?? record?.board ?? [],
     boardWin: record && fives.size > 0 ? record.board.filter((c) => [...fives.values()].some((five) => five.includes(c))) : null,
     runs: runBoards(record, potLabels(table.lastHand?.pots.length ?? 0)),
+    boards: liveBoards,
     runout: runoutOf(table),
     myCards,
     myHand,
@@ -359,11 +378,46 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
     straddle: hand ? (hand.straddle ?? 0) : table.settings.straddle && table.settings.format !== 'tournament' ? 2 * table.settings.bb : 0,
     bb: hand ? hand.bb : (tournament?.blinds.bb ?? table.settings.bb),
     tournament,
+    // Борды игры (#337) — кулер и особая рука считают один борд: у таких раздач их нет (coolerOf, riverSpecial)
     cooler: !hand && table.lastHand ? coolerOf(table.lastHand) : null,
     special: hand ? preflopOf(cards?.game, hand.stage === 'preflop' && mySeat && !mySeat.folded ? myCards : null, meId) : riverSpecial(table.lastHand, meId),
     draw: draw ? { at: draw.at, button: draw.button } : null,
     canShuffle: isHost && !hand && !table.muckVote && !table.tournament && playing >= 2,
   }
+}
+
+// Рука коротко (#337) — у своих карт по каждому борду игры, где места на полные названия нет: «пара 8», «две пары», «тройка Q»,
+// «стрит», «флеш», «фулл-хаус», «каре 9», «стрит-флеш», «роял-флеш», «старшая A»
+const RANK_SHORT: Record<number, string> = { 14: 'A', 13: 'K', 12: 'Q', 11: 'J', 1: 'A' }
+const rankShort = (r: number) => RANK_SHORT[r] ?? String(r)
+
+export function shortHand(hand: Strength): string {
+  const top = hand.value[1]
+  switch (hand.category) {
+    case 'straightFlush':
+      return top === 14 ? 'роял-флеш' : 'стрит-флеш'
+    case 'quads':
+      return `каре ${rankShort(top)}`
+    case 'fullHouse':
+      return 'фулл-хаус'
+    case 'flush':
+      return 'флеш'
+    case 'straight':
+      return 'стрит'
+    case 'trips':
+      return `тройка ${rankShort(top)}`
+    case 'twoPair':
+      return 'две пары'
+    case 'pair':
+      return `пара ${rankShort(top)}`
+    case 'high':
+      return `старшая ${rankShort(top)}`
+  }
+}
+
+// Лоу коротко (#337): старшая карта лоу — «лоу 7» (туз — «лоу A» не бывает: туз в лоу младший)
+export function shortLow(low: LowResult): string {
+  return `лоу ${rankShort(low.value[0])}`
 }
 
 // Докрутка прошлой раздачи (#297): только между раздачами, у записи с одним бордом
@@ -760,7 +814,9 @@ export type HistoryItem = {
 }
 
 // Улица раздачи из истории: её карты (общие к ней, с прошлых улиц), банк на начало (блайнды неизвестны — null), ходы
-export type HistoryStreet = { label: string; board: Card[]; pot: number | null; moves: string[] }
+// Борды игры (#337) — общих карт нет (board пуст), у улицы карты каждого борда к ней (boards, по порядку бордов);
+// у прогонов и одного борда поля нет
+export type HistoryStreet = { label: string; board: Card[]; boards?: Card[][]; pot: number | null; moves: string[] }
 
 // Раздача из истории целиком (#239, как в покер-румах) — как прошлая, и ещё: шапка (игра, лимит, блайнды),
 // время — начало стола (своего времени у раздачи нет), стеки в начале и позиции (по местам, как players),
@@ -908,21 +964,25 @@ function timeOf(ms: number): string {
 }
 
 // Улицы по порядку: префлоп — всегда, дальше — с ходами или открытые (ва-банк, карты без ходов).
-// Прогнали несколько раз (#167) — у улиц только общая часть бордов, остальное — в runs
+// Прогнали несколько раз (#167) — у улиц только общая часть бордов, остальное — в runs; борды игры (#337) — у улиц
+// карты каждого борда
 function streetsOf(h: HistoryHand, blinds: { sb: number; bb: number } | null, bb: number | null = null): HistoryStreet[] {
   const record = h.record
   const runs = record?.runs && record.runs.length > 1 ? record.runs.map((r) => r.board) : null
   const showdown = Object.keys(record?.hands ?? {}).length > 0
-  return streetsFrom(h, record?.board ?? [], runs, record?.game.rounds, handMoney(h, blinds), bb, showdown ? 'showdown' : null)
+  const money = handMoney(h, blinds)
+  return streetsFrom(h, record?.board ?? [], runs, gameBoards(record), record?.game.rounds, money, bb, showdown ? 'showdown' : null)
 }
 
-// Улицы раздачи по её ходам, общим картам (boards — все борды, когда прогнали несколько раз) и описанию игры;
-// bb — суммы ходов в ББ (Р-62), null — в фишках; reached — до какого круга раздача дошла наверняка: идёт — её
-// круг, вскрытие — 'showdown' (все), неизвестно — null
+// Улицы раздачи по её ходам, общим картам (boards — все борды, когда прогнали несколько раз или у игры несколько
+// бордов — тогда perBoard) и описанию игры; bb — суммы ходов в ББ (Р-62), null — в фишках; reached — до какого круга
+// раздача дошла наверняка: идёт — её круг, вскрытие — 'showdown' (все), неизвестно — null.
+// perBoard (#337) — борды игры: у них общих карт нет, у улицы — карты каждого борда к ней
 function streetsFrom(
   h: HistoryHand,
   first: Card[],
   boards: Card[][] | null,
+  perBoard: boolean,
   gameRounds: GameRound[] | undefined,
   money: HandMoney | null,
   bb: number | null,
@@ -931,7 +991,9 @@ function streetsFrom(
   const seats = h.record?.seats ?? h.live?.seats ?? []
   const log = h.record?.log ?? h.live?.log ?? []
   const names = new Map(seats.map((x) => [x.id, x.name]))
-  const board = boards ? boards[0].slice(0, commonLength(boards)) : first
+  // Борды игры сдаются поровну — к улице открыто столько же карт, сколько у первого борда
+  const multi = perBoard && boards ? boards : null
+  const board = multi ? multi[0] : boards ? boards[0].slice(0, commonLength(boards)) : first
   // Улицы и карт стола к каждой — по описанию игры раздачи (своя игра, #224); у живых карт — как в холдеме
   const rounds = Array.isArray(gameRounds) && gameRounds.length > 0 ? gameRounds : null
   const boardAt = rounds ? boardAtOf(rounds) : BOARD_AT
@@ -946,7 +1008,9 @@ function streetsFrom(
     const at = boardAt[street]
     if (street !== 'preflop' && moves.length === 0 && (board.length < at || !streetOpen(streets, boardAt, i, opened, at0))) return
     const label = noNewCards(streets, boardAt, i) ? `${STAGE_LABELS[street]} — ${NO_CARDS_STREET}` : STAGE_LABELS[street]
-    out.push({ label, board: board.slice(0, at), pot: money?.potAt[street] ?? null, moves })
+    const pot = money?.potAt[street] ?? null
+    if (multi) out.push({ label, board: [], boards: multi.map((b) => b.slice(0, at)), pot, moves })
+    else out.push({ label, board: board.slice(0, at), pot, moves })
   })
   return out
 }
@@ -956,7 +1020,8 @@ function streetsFrom(
 // идут лишь журнал ходов и открытые карты стола. Раздачи нет — прошлая с записью (карты на телефонах), ended;
 // у живых карт журнал прошлой в столе не хранится — null. Настройка стола выкл (liveHand: false) — null.
 // inBB — суммы ходов в ББ раздачи (Р-62); bb — её большой блайнд, для банка улиц в ББ.
-// Прогнали несколько раз (#167) — у улиц общая часть, все борды — в boards; прогон один — null
+// Прогнали несколько раз (#167) — у улиц общая часть, все борды — в boards; прогон один — null.
+// Борды игры (#337) — у улиц карты каждого борда (HistoryStreet.boards), все борды — тоже в boards
 export type LiveHandView = { number: number; ended: boolean; bb: number; streets: HistoryStreet[]; boards: Card[][] | null }
 
 export function liveHandView(table: TableState, inBB = false): LiveHandView | null {
@@ -970,8 +1035,9 @@ export function liveHandView(table: TableState, inBB = false): LiveHandView | nu
     const h: HistoryHand = { number: hand.number, pots, payouts: {}, live: { seats, button: hand.button, log: hand.log } }
     const cards = hand.cards
     const boards = cards?.boards && cards.boards.length > 1 ? cards.boards : null
+    const perBoard = cards !== undefined && boardsOf(cards) > 1
     const money = handMoney(h, { sb: hand.sb, bb: hand.bb })
-    const streets = streetsFrom(h, cards?.board ?? [], boards, cards?.game.rounds, money, inBB ? hand.bb : null, hand.stage)
+    const streets = streetsFrom(h, cards?.board ?? [], boards, perBoard, cards?.game.rounds, money, inBB ? hand.bb : null, hand.stage)
     return { number: hand.number, ended: false, bb: hand.bb, streets, boards }
   }
   const last = table.lastHand

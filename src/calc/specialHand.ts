@@ -11,6 +11,7 @@ import { bestHand, type Card } from '../poker/cards'
 import type { GameDef } from '../poker/game'
 import { hiddenOf, type HandResult } from '../poker/table'
 import { boardResult, DEAL_KINDS, type Deal } from './casinoDeal'
+import { gameBoards } from './pokerRuns'
 
 export type SpecialHand = {
   kind: 'preflop' | 'river'
@@ -43,7 +44,9 @@ function pocketLabel(cards: (Card | null)[] | null | undefined): string | null {
 // вскрытия; иначе null. meId — я на этом телефоне ('' — меня нет)
 export function riverSpecial(result: HandResult | null | undefined, meId: string): SpecialHand | null {
   const record = result?.record
-  if (!record || !RIVER_GAMES.has(record.game?.id) || !Array.isArray(record.board) || record.board.length !== 5) return null
+  // Борды игры (#337) — праздник считает один борд: у такой раздачи его нет
+  if (!record || !RIVER_GAMES.has(record.game?.id) || gameBoards(record)) return null
+  if (!Array.isArray(record.board) || record.board.length !== 5) return null
   try {
     const variant = record.game.variant
     const flush = (cards: unknown) => {

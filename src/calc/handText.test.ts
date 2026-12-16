@@ -247,6 +247,70 @@ describe('круг без новых карт (#335, Р-124): выгрузка �
   })
 })
 
+describe('борды игры (#337, Р-125): выгрузка и история раздачи', () => {
+  const five: OwnGame = { id: 'own-five', name: 'Пять бордов', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit', boards: 5 }
+  // Хедз-ап: кнопка P0, сдача — сначала P1
+  const hole = [
+    ['2c', '7d'],
+    ['Ah', 'Ad'],
+  ]
+  const boards = [
+    ['7s', '8s', '9d', 'Td', 'Js'],
+    ['2s', '3s', '4d', '5d', '6h'],
+    ['Kc', 'Qc', 'Jc', 'Tc', '9c'],
+    ['2h', '3h', '4h', '5h', '7h'],
+    ['Ks', 'Qs', '8d', '8c', '3d'],
+  ]
+  // Каждый круг стола — на каждый борд по порядку бордов
+  const deck = () => stackedDeck(hole, [0, 3, 4].flatMap((at, k) => boards.flatMap((b) => b.slice(at, [3, 4, 5][k]))))
+  const pass = [check('p1'), check('p0')]
+  function one(steps: Parameters<typeof play>[1]): SavedHand {
+    const t = newTable(['p0', 'p1'], { cards: 'phones', games: [five], game: five.id, maxRuns: 3 })
+    const s = play(t, [start('p0', deck()), ...steps], false)
+    const hand = s.lastHand as HistoryHand
+    return savedHands(roomEvening('KQ7MZP', s, 'p0'), [hand], new Map([[hand.number, hole[1]]]))[0]
+  }
+
+  it('до вскрытия: каждая улица — у каждого из пяти бордов своей строкой, без «Hand was run»', () => {
+    const h = one([call('p0'), check('p1'), ...pass, ...pass, ...pass])
+    expect(h.hand.record?.boards).toBe(5)
+    const text = handText(h)
+    const ord = ['FIRST', 'SECOND', 'THIRD', 'FOURTH', 'FIFTH']
+    const flops = ord.map((o, b) => `*** ${o} FLOP *** [${boards[b].slice(0, 3).join(' ')}]`)
+    expect(text).toContain(`${flops.join('\n')}\nP1: checks`)
+    expect(text).toContain(`*** FIFTH TURN *** [Ks Qs 8d] [8c]\nP1: checks`)
+    expect(text).toContain(`*** FIFTH RIVER *** [Ks Qs 8d 8c] [3d]\nP1: checks`)
+    for (const [b, o] of ord.entries()) {
+      expect(text).toContain(`*** ${o} SHOW DOWN ***`)
+      expect(text).toContain(`${o} Board [${boards[b].join(' ')}]`)
+    }
+    expect(text).not.toContain('Hand was run')
+    expect(text).not.toMatch(/\*\*\* (FLOP|TURN|RIVER) \*\*\*/)
+    expect(text).not.toContain('[]')
+  })
+
+  it('пас на флопе: флоп всех бордов, без вскрытия и без тёрна', () => {
+    const h = one([call('p0'), check('p1'), raise('p1', 20), fold('p0')])
+    const text = handText(h)
+    expect(text).toContain('*** FIFTH FLOP *** [Ks Qs 8d]')
+    expect(text).not.toContain('TURN')
+    expect(text).not.toContain('SHOW DOWN')
+    expect(text).not.toContain('Hand was run')
+  })
+
+  it('история: у улицы — карты каждого борда, общих нет; слов «прогон» нет', () => {
+    const h = one([call('p0'), check('p1'), ...pass, ...pass, ...pass])
+    const view = historyHandView(h)
+    expect(view.streets.map((x) => x.label)).toEqual(['Префлоп', 'Флоп', 'Тёрн', 'Ривер'])
+    expect(view.streets.map((x) => x.board)).toEqual([[], [], [], []])
+    expect(view.streets[0].boards).toEqual([[], [], [], [], []])
+    expect(view.streets[1].boards).toEqual(boards.map((b) => b.slice(0, 3)))
+    expect(view.streets[3].boards).toEqual(boards)
+    expect(view.runs?.map((r) => r.label)).toEqual(['Борд 1', 'Борд 2', 'Борд 3', 'Борд 4', 'Борд 5'])
+    expect(JSON.stringify(view)).not.toMatch(/[Пп]рог[он]/)
+  })
+})
+
 describe('страддл (#222): выгрузка и история раздачи', () => {
   // Вчетвером: кнопка P0, малый P1, большой P2, страддл P3 — 20. P0 повышает до 60, все пас — 40 вернулись P0
   const t = newTable(['p0', 'p1', 'p2', 'p3'], { ...PHONES, straddle: true })

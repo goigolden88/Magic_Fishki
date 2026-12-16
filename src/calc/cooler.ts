@@ -10,6 +10,7 @@
 import { bestHand, compareHands, type Card, type Category, type HandResult as Strength } from '../poker/cards'
 import type { HandResult } from '../poker/table'
 import { invested } from './invested'
+import { gameBoards } from './pokerRuns'
 
 export type Cooler = { winner: string; loser: string }
 
@@ -20,7 +21,8 @@ export const COOLER_MIN_BB = 20
 export function coolerOf(result: HandResult): Cooler | null {
   const record = result.record
   const floor = record?.game ? FLOOR[record.game.id] : undefined
-  if (!record || !floor || !(record.bb > 0)) return null
+  // Борды игры (#337) — кулер считает один борд: у такой раздачи его нет
+  if (!record || !floor || !(record.bb > 0) || gameBoards(record)) return null
   try {
     const variant = record.game.variant
     const min = variant.order.indexOf(floor)

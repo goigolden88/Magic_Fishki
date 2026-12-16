@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SHORT_DECK } from '../poker/cards'
+import { bestHand, bestLow, HOLDEM, SHORT_DECK } from '../poker/cards'
 import { finishedHand, handFor, keepHand, type HistoryHand } from '../poker/history'
 import { allin, award, call, check, fold, newTable, play, raise, stackedDeck, start, type Step } from '../poker/testing'
 import { hiddenOf, HOST_TAKEOVER_MS, onTime, viewFor, type TableState } from '../poker/table'
@@ -18,6 +18,8 @@ import {
   liveHandView,
   myTurnMark,
   positionLabels,
+  shortHand,
+  shortLow,
   tableView,
   toggleWinner,
   winnersReady,
@@ -27,6 +29,88 @@ const three = (stacks: Record<string, number> = {}) => newTable(['p0', 'p1', 'p2
 
 // Запись раздачи, как в копии на телефоне; без стола вечера — как записи до Р-54
 const savedOf = (hand: HistoryHand): SavedHand => ({ evening: 'e', code: null, startedAt: 0, number: hand.number, hand })
+
+describe('борды игры за столом (#337, Р-125)', () => {
+  const two: OwnGame = { id: 'own-two', name: 'Двойной холдем', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit', boards: 2 }
+  const t = newTable(['p0', 'p1'], { cards: 'phones', games: [two], game: two.id })
+  // Хедз-ап: кнопка p0, сдача с p1. Первый борд — тройка королей у p1, второй — тройка дам у p0
+  const B1 = ['Ks', '7c', '3d', '8h', '4s']
+  const B2 = ['Qs', '7d', '2c', '9h', '5s']
+  const deck = stackedDeck([['Kc', 'Kd'], ['Qc', 'Qd']], [...B1.slice(0, 3), ...B2.slice(0, 3), B1[3], B2[3], B1[4], B2[4]])
+  const pre = play(t, [start('p0', deck)], false)
+  const flop = play(pre, [call('p0'), check('p1')], false)
+  const noRuns = /[Пп]рог[он]/
+
+  it('во время раздачи — все борды по порядку; рука — по каждому борду', () => {
+    const v = tableView(viewFor(flop, 'p1'), 'p1', 0)
+    expect(v.boards).toEqual([B1.slice(0, 3), B2.slice(0, 3)])
+    expect(v.board).toEqual(B1.slice(0, 3))
+    expect(v.runs).toBeNull()
+    expect(v.myHand).toBe('Б1: тройка K · Б2: пара K')
+    expect(tableView(viewFor(flop, 'p0'), 'p0', 0).myHand).toBe('Б1: пара Q · Б2: тройка Q')
+  })
+
+  it('рука коротко: у каждой комбинации — своё слово, ранг — значком; хай/лоу — с лоу', () => {
+    const name = (hole: string, board: string) => shortHand(bestHand(HOLDEM, hole.split(' '), board.split(' ')))
+    expect(name('Ah Jd', '8s 7c 4d 2c 9d')).toBe('старшая A')
+    expect(name('Th Td', '8s 7c 4d 2c Kd')).toBe('пара 10')
+    expect(name('Kh 7d', 'Ks 7c 2h 9d 3s')).toBe('две пары')
+    expect(name('Qh Qd', 'Qs 7c 4d 2c 9d')).toBe('тройка Q')
+    expect(name('Ah Kd', 'Qc Js Th 2d 3c')).toBe('стрит')
+    expect(name('Ah 2h', '5h 8h Jh 3c 4d')).toBe('флеш')
+    expect(name('Kh Kd', 'Ks 7c 7d 2h 3s')).toBe('фулл-хаус')
+    expect(name('9h 9d', '9s 9c 2d 4h 5s')).toBe('каре 9')
+    expect(name('9h 8h', '7h 6h 5h 2c 3d')).toBe('стрит-флеш')
+    expect(name('Ah Kh', 'Qh Jh Th 2c 3d')).toBe('роял-флеш')
+    expect(shortLow(bestLow(HOLDEM, ['Ac', '2d'], ['3h', '4s', '7c', 'Ks', '9d'])!)).toBe('лоу 7')
+  })
+
+  it('префлоп: борды пустые, руки ещё нет', () => {
+    const v = tableView(viewFor(pre, 'p1'), 'p1', 0)
+    expect(v.boards).toEqual([[], []])
+    expect(v.myHand).toBeNull()
+  })
+
+  it('ход раздачи: у флопа — карты каждого борда, общих нет', () => {
+    const live = liveHandView(viewFor(flop, 'p1'))
+    expect(live?.streets.map((s) => s.label)).toEqual(['Префлоп', 'Флоп'])
+    expect(live?.streets[1].board).toEqual([])
+    expect(live?.streets[1].boards).toEqual([B1.slice(0, 3), B2.slice(0, 3)])
+    expect(live?.boards).toEqual([B1.slice(0, 3), B2.slice(0, 3)])
+    expect(JSON.stringify(live)).not.toMatch(noRuns)
+  })
+
+  it('после вскрытия — борды с победителями, как у прогонов; кулера и особой руки нет, слов «прогон» нет', () => {
+    const s = play(flop, [allin('p1'), call('p0')], false)
+    const v = tableView(viewFor(s, 'p1'), 'p1', 0)
+    expect(v.boards).toBeNull()
+    expect(v.runs?.map((r) => `${r.label}: ${r.winners}`)).toEqual(['Борд 1: P1 — Тройка, короли', 'Борд 2: P0 — Тройка, дамы'])
+    expect(v.cooler).toBeNull()
+    expect(v.special).toBeNull()
+    const live = liveHandView(viewFor(s, 'p1'))
+    expect(live?.ended).toBe(true)
+    expect(live?.streets.map((x) => x.boards)).toEqual([
+      [[], []],
+      [B1.slice(0, 3), B2.slice(0, 3)],
+      [B1.slice(0, 4), B2.slice(0, 4)],
+      [B1, B2],
+    ])
+    expect(JSON.stringify([v, live, lastHandRecord(viewFor(s, 'p1'))])).not.toMatch(noRuns)
+    const history = keepHand([], finishedHand(flop, s))
+    const view = historyHandView(savedOf(handFor(history[0], 'p1')))
+    expect(view.streets[1].boards).toEqual([B1.slice(0, 3), B2.slice(0, 3)])
+    expect(view.runs).toHaveLength(2)
+    expect(JSON.stringify(view)).not.toMatch(noRuns)
+  })
+
+  it('один борд — как прежде: бордов игры нет, у улиц — общие карты', () => {
+    const one = play(newTable(['p0', 'p1', 'p2'], { cards: 'phones' }), [start('p0', stackedDeck([['2c', '7d'], ['Ah', 'Ad'], ['Kh', 'Qh']], ['2s', '7h', '9d'])), call('p0'), call('p1'), check('p2')], false)
+    expect(tableView(one, 'p0', 0).boards).toBeNull()
+    const live = liveHandView(one)
+    expect(live?.streets[1].board).toEqual(['2s', '7h', '9d'])
+    expect(Object.keys(live?.streets[1] ?? {})).not.toContain('boards')
+  })
+})
 
 describe('панель ставок при фикс-лимите (#333)', () => {
   const game: OwnGame = { id: 'own-fix', name: 'Холдем фикс', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'fixed' }

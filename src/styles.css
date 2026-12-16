@@ -2096,6 +2096,23 @@ textarea.note-input {
   font-weight: 600;
 }
 
+/* Рука по каждому борду игры (#337) — целиком, по словам, в сколько нужно строк; рубашкой — невидима, место то же */
+.seat-now.whole {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
+  overflow: visible;
+  overflow-wrap: normal;
+}
+
+.seat-now.unseen {
+  visibility: hidden;
+}
+
+.seat-now-line {
+  display: block;
+}
+
 /* HUD вечера (#79): одна короткая строка у места — кнопкой во всю ширину места; мало раздач — приглушена */
 .seat-hud {
   display: block;
@@ -2989,6 +3006,52 @@ input.own-back-file {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.75rem;
+}
+
+/* Борды игры во время раздачи (#337, Р-125): друг под другом, сжато — подпись «Б1» и карты в ряд, без переносов;
+   карты мельче одного борда, чтобы пять бордов вошли в центр стола вместе с банком */
+/* Центр с бордами — выше середины: снизу моё место с рукой по каждому борду, сверху места кончаются раньше */
+.felt-center.with-boards {
+  top: 40%;
+}
+
+.felt-center .game-boards {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  row-gap: 0.1rem;
+  column-gap: 0.3rem;
+  margin: 0.15rem 0;
+  overflow: visible;
+}
+
+/* Строка борда — по колонкам общей сетки: подписи и карты всех бордов — друг под другом */
+.felt-center .game-board {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  margin: 0;
+}
+
+.felt-center .game-board .playing-card {
+  width: 1rem;
+  height: 1.25rem;
+  font-size: 0.65rem;
+}
+
+.board-tag {
+  font-size: 0.75rem;
+  color: #9bb0a3;
+  text-align: right;
+}
+
+
+/* Карты борда игры у улицы в ходе раздачи и в истории (#337): подпись и карты вместе, ряд переносится между бордами */
+.street-board {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
 }
 
 /* Борды в прошлой раздаче и в истории — карты, под ними победитель */
@@ -4153,6 +4216,13 @@ input.bet-amount {
     width: 1.7rem;
     height: 2.4rem;
     font-size: 0.95rem;
+  }
+
+  /* Борды игры во время раздачи (#337) — как прогоны, но в ряд с подписью: пять друг под другом */
+  .felt-center .game-board .playing-card {
+    width: 1.6rem;
+    height: 2.25rem;
+    font-size: 0.9rem;
   }
 
   .seat {

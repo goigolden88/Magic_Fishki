@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gameRules, hiLoRule, RULE_DECK_36, RULE_FIXED, RULE_HI_LO, RULE_LOW_STRAIGHT_36, RULE_POT, RULE_PRE_BOARD, RULE_SHORT_ORDER } from './gameRules'
+import { boardsRule, gameRules, hiLoRule, RULE_DECK_36, RULE_FIXED, RULE_HI_LO, RULE_LOW_STRAIGHT_36, RULE_POT, RULE_PRE_BOARD, RULE_SHORT_ORDER } from './gameRules'
 import { HELP_VALUES, helpSections } from '../screens/helpText'
 import { ownGameError, type OwnGame } from '../poker/ownGame'
 import { OWN_PRESETS, ownGameOf as ownGameOfForm, withLowMax } from './ownGameForm'
@@ -144,6 +144,24 @@ describe('правила игры за столом (#277)', () => {
     ])
     expect(RULE_PRE_BOARD).toBe('1 карта стола сдаётся с руками и открыта до первых торгов')
     expect(gameRules(own({ board: [2, 1, 1] }))?.lines).not.toContain(RULE_PRE_BOARD)
+  })
+
+  it('своя с бордами (#337, Р-125): строка о делёже после кругов стола; места — с картами на каждый борд', () => {
+    expect(gameRules(own({ name: 'Двойной холдем', boards: 2 }))?.lines).toEqual([
+      '2 борда: каждый банк делится поровну, у каждого борда свой победитель',
+      'За столом — до 10 игроков',
+    ])
+    expect(boardsRule(5)).toBe('5 бордов: каждый банк делится поровну, у каждого борда свой победитель')
+    // Омаха-5 с тремя бордами — уже не готовая игра: её описания первой строкой нет
+    const rules = gameRules(own({ name: 'Омаха-5', hole: 5, fromHand: 2, limit: 'pot', boards: 3 }))
+    expect(rules?.lines).toEqual([
+      '5 карт на руках',
+      'Рука — ровно 2 из руки и 3 со стола, как в омахе',
+      boardsRule(3),
+      RULE_POT,
+      'За столом — до 7 игроков',
+    ])
+    expect(gameRules(own({ name: 'Один борд' }))?.lines).toEqual(['За столом — до 10 игроков'])
   })
 
   it('своя с фикс-лимитом (#333): строка о ставках по BB стола; в турнире — словами «BB» и «2 BB»', () => {

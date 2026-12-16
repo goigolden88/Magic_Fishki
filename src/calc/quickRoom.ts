@@ -3,7 +3,7 @@
 import type { Regular } from '../model'
 import type { CardsMode, GameId, Limit } from '../poker/game'
 import { isMixShare, type MixShare } from '../poker/mix'
-import { isOwnGameId, OWN_GAMES_MAX, seatsFor, type OwnGame, type TableGameId } from '../poker/ownGame'
+import { boardsOfOwn, isOwnGameId, OWN_GAMES_MAX, seatsFor, type OwnGame, type TableGameId } from '../poker/ownGame'
 import { isMaxRuns, type MaxRuns } from '../poker/runs'
 import { limitText } from './ownGameForm'
 import {
@@ -124,11 +124,22 @@ export const MAX_RUNS_CHOICES: [MaxRuns, string][] = [
   [3, 'До трёх'],
 ]
 
-// В описании стола: «прогон до двух раз»; нет — null
+// В описании стола: «прогон до двух раз»; нет — null. Текущая игра — своя с несколькими бордами (#337, Р-125) —
+// тоже null: прогона в ней нет
 export function runsText(s: Partial<Settings>): string | null {
+  if (gameHasBoards(s.game, s.games)) return null
   const max = s.cards === 'phones' ? (s.maxRuns ?? 1) : 1
   return max === 2 ? 'прогон до двух раз' : max === 3 ? 'прогон до трёх раз' : null
 }
+
+// Игра стола game — своя с бордами больше одного (#337): у неё прогона нет. Встроенная или не найдена — false
+export function gameHasBoards(game: TableGameId | undefined, games: OwnGame[] | undefined): boolean {
+  if (game === undefined || !isOwnGameId(game)) return false
+  return boardsOfOwn(games?.find((g) => g.id === game) ?? {}) > 1
+}
+
+// Подпись у «Прогнать несколько раз» в форме комнаты, когда выбрана игра с несколькими бордами (#337)
+export const RUNS_BOARDS_NOTE = 'В игре с несколькими бордами прогона нет.'
 
 // «Сменить игру, если против не больше …» — выбор ведущего; сначала — половины
 export const MIX_SHARE_CHOICES: [MixShare, string][] = [
