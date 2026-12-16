@@ -10,7 +10,8 @@ import { roomEvening, savedHands } from './evenings'
 import { handText } from './handText'
 import { historyHandView, historyList, lastHandRecord, tableView } from './pokerView'
 import { runView } from './pokerRuns'
-import { roomSettings, ROOM_DEFAULTS, runsText } from './quickRoom'
+import { gameHasBoards, roomSettings, ROOM_DEFAULTS, RUNS_BOARDS_NOTE, runsText } from './quickRoom'
+import type { OwnGame } from '../poker/ownGame'
 
 const RUNS: Partial<Settings> = { cards: 'phones', maxRuns: 2 }
 const choose = (from: string, times: number): Step => ({ from, msg: { type: 'runChoice', times } as ClientBody })
@@ -48,6 +49,14 @@ describe('выбор на экране', () => {
     expect(runsText({ cards: 'phones', maxRuns: 3 })).toBe('прогон до трёх раз')
     expect(runsText({ cards: 'phones' })).toBeNull()
     expect(runsText({ cards: 'live', maxRuns: 3 })).toBeNull()
+    // Текущая игра — своя с бордами (#337): прогона в ней нет; в «Миксе» на другой игре — снова есть
+    const two: OwnGame = { id: 'own-two', name: 'Двойной', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit', boards: 2 }
+    expect(runsText({ cards: 'phones', maxRuns: 2, games: [two], game: two.id })).toBeNull()
+    expect(runsText({ cards: 'phones', maxRuns: 2, games: [two], game: 'omaha' })).toBe('прогон до двух раз')
+    expect(runsText({ cards: 'phones', maxRuns: 2, games: [{ ...two, boards: undefined }], game: two.id })).toBe('прогон до двух раз')
+    expect(gameHasBoards(two.id, [two])).toBe(true)
+    expect(gameHasBoards('holdem', [two])).toBe(false)
+    expect(RUNS_BOARDS_NOTE).toBe('В игре с несколькими бордами прогона нет.')
     const base = { ...ROOM_DEFAULTS, startingStack: 1000 }
     expect(roomSettings({ ...base, maxRuns: 3 }).maxRuns).toBe(3)
     expect('maxRuns' in roomSettings({ ...base, maxRuns: 1 })).toBe(false)

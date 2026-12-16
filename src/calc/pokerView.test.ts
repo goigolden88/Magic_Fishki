@@ -28,6 +28,73 @@ const three = (stacks: Record<string, number> = {}) => newTable(['p0', 'p1', 'p2
 // Запись раздачи, как в копии на телефоне; без стола вечера — как записи до Р-54
 const savedOf = (hand: HistoryHand): SavedHand => ({ evening: 'e', code: null, startedAt: 0, number: hand.number, hand })
 
+describe('борды игры за столом (#337, Р-125)', () => {
+  const two: OwnGame = { id: 'own-two', name: 'Двойной холдем', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit', boards: 2 }
+  const t = newTable(['p0', 'p1'], { cards: 'phones', games: [two], game: two.id })
+  // Хедз-ап: кнопка p0, сдача с p1. Первый борд — тройка королей у p1, второй — тройка дам у p0
+  const B1 = ['Ks', '7c', '3d', '8h', '4s']
+  const B2 = ['Qs', '7d', '2c', '9h', '5s']
+  const deck = stackedDeck([['Kc', 'Kd'], ['Qc', 'Qd']], [...B1.slice(0, 3), ...B2.slice(0, 3), B1[3], B2[3], B1[4], B2[4]])
+  const pre = play(t, [start('p0', deck)], false)
+  const flop = play(pre, [call('p0'), check('p1')], false)
+  const noRuns = /[Пп]рог[он]/
+
+  it('во время раздачи — все борды по порядку; рука — по каждому борду', () => {
+    const v = tableView(viewFor(flop, 'p1'), 'p1', 0)
+    expect(v.boards).toEqual([B1.slice(0, 3), B2.slice(0, 3)])
+    expect(v.board).toEqual(B1.slice(0, 3))
+    expect(v.runs).toBeNull()
+    expect(v.myHand).toBe('Б1: Тройка, короли · Б2: Пара, короли')
+    expect(tableView(viewFor(flop, 'p0'), 'p0', 0).myHand).toBe('Б1: Пара, дамы · Б2: Тройка, дамы')
+  })
+
+  it('префлоп: борды пустые, руки ещё нет', () => {
+    const v = tableView(viewFor(pre, 'p1'), 'p1', 0)
+    expect(v.boards).toEqual([[], []])
+    expect(v.myHand).toBeNull()
+  })
+
+  it('ход раздачи: у флопа — карты каждого борда, общих нет', () => {
+    const live = liveHandView(viewFor(flop, 'p1'))
+    expect(live?.streets.map((s) => s.label)).toEqual(['Префлоп', 'Флоп'])
+    expect(live?.streets[1].board).toEqual([])
+    expect(live?.streets[1].boards).toEqual([B1.slice(0, 3), B2.slice(0, 3)])
+    expect(live?.boards).toEqual([B1.slice(0, 3), B2.slice(0, 3)])
+    expect(JSON.stringify(live)).not.toMatch(noRuns)
+  })
+
+  it('после вскрытия — борды с победителями, как у прогонов; кулера и особой руки нет, слов «прогон» нет', () => {
+    const s = play(flop, [allin('p1'), call('p0')], false)
+    const v = tableView(viewFor(s, 'p1'), 'p1', 0)
+    expect(v.boards).toBeNull()
+    expect(v.runs?.map((r) => `${r.label}: ${r.winners}`)).toEqual(['Борд 1: P1 — Тройка, короли', 'Борд 2: P0 — Тройка, дамы'])
+    expect(v.cooler).toBeNull()
+    expect(v.special).toBeNull()
+    const live = liveHandView(viewFor(s, 'p1'))
+    expect(live?.ended).toBe(true)
+    expect(live?.streets.map((x) => x.boards)).toEqual([
+      [[], []],
+      [B1.slice(0, 3), B2.slice(0, 3)],
+      [B1.slice(0, 4), B2.slice(0, 4)],
+      [B1, B2],
+    ])
+    expect(JSON.stringify([v, live, lastHandRecord(viewFor(s, 'p1'))])).not.toMatch(noRuns)
+    const history = keepHand([], finishedHand(flop, s))
+    const view = historyHandView(savedOf(handFor(history[0], 'p1')))
+    expect(view.streets[1].boards).toEqual([B1.slice(0, 3), B2.slice(0, 3)])
+    expect(view.runs).toHaveLength(2)
+    expect(JSON.stringify(view)).not.toMatch(noRuns)
+  })
+
+  it('один борд — как прежде: бордов игры нет, у улиц — общие карты', () => {
+    const one = play(newTable(['p0', 'p1', 'p2'], { cards: 'phones' }), [start('p0', stackedDeck([['2c', '7d'], ['Ah', 'Ad'], ['Kh', 'Qh']], ['2s', '7h', '9d'])), call('p0'), call('p1'), check('p2')], false)
+    expect(tableView(one, 'p0', 0).boards).toBeNull()
+    const live = liveHandView(one)
+    expect(live?.streets[1].board).toEqual(['2s', '7h', '9d'])
+    expect(Object.keys(live?.streets[1] ?? {})).not.toContain('boards')
+  })
+})
+
 describe('панель ставок при фикс-лимите (#333)', () => {
   const game: OwnGame = { id: 'own-fix', name: 'Холдем фикс', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'fixed' }
   const t = newTable(['p0', 'p1', 'p2'], { cards: 'phones', games: [game], game: game.id })

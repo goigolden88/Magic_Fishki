@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { ownGameError, seatsFor, type OwnGame } from '../poker/ownGame'
 import {
   boardCount,
+  boardsAllowed,
+  boardsChoices,
   canAddOwnGame,
   canAddRound,
   canRemoveRound,
@@ -10,6 +12,7 @@ import {
   hiLoHint,
   limitText,
   lowChoiceOf,
+  OWN_BOARDS_HINT,
   OWN_FIXED_HINT,
   OWN_GAME_NEW,
   OWN_LIMIT_LABELS,
@@ -28,6 +31,7 @@ import {
   removeOwnGame,
   roundCardChoices,
   upChoices,
+  withBoards,
   withDeck,
   withHiLo,
   withHole,
@@ -270,6 +274,34 @@ describe('форма своей игры (#225)', () => {
     expect(withRound({ ...one, board: [3, 1] }).board).toEqual([3, 1, 0])
     expect(fromHandAllowed({ board: [3], preBoard: 1 }, 1)).toBe(true)
     expect(ownSeatsLine({ ...one, hole: 7 })).toBe('За столом — до 6 игроков')
+  })
+
+  it('бордов (#337, Р-125): «1 · 2 · 3 · 4 · 5»; один — без поля; места пересчитываются; при меньше двух мест кнопка неактивна', () => {
+    expect(boardsChoices()).toEqual([1, 2, 3, 4, 5])
+    expect(OWN_BOARDS_HINT).toBe('Каждый банк делится поровну между бордами, у каждого свой победитель')
+    const two = withBoards(OWN_GAME_NEW, 2)
+    expect(two.boards).toBe(2)
+    expect(ownGameOf(two, 'own-a').boards).toBe(2)
+    expect(withBoards(two, 1)).not.toHaveProperty('boards')
+    expect(ownGameOf({ ...OWN_GAME_NEW, boards: 1 }, 'own-a')).not.toHaveProperty('boards')
+    expect(withBoards(two, 9).boards).toBe(5)
+    // Омаха на пять карт: 52 − 5 × 3 = 37 карт на руки — семеро
+    const omaha5: OwnGameForm = { ...OMAHA6, name: 'Омаха-5', hole: 5 }
+    expect(ownSeatsLine(withBoards(omaha5, 3))).toBe('За столом — до 7 игроков')
+    expect(ownSeatsLine(omaha5)).toBe('За столом — до 9 игроков')
+    // Колода 36, шесть карт: с пятью бордами остаётся 11 карт — одному
+    const short: OwnGameForm = { ...OMAHA6, deck: 36 }
+    expect(boardsChoices().map((n) => boardsAllowed(short, n))).toEqual([true, true, true, true, false])
+    expect(boardsChoices().every((n) => boardsAllowed(OMAHA6, n))).toBe(true)
+    // Бордов уже пять, а колоду сменили — ошибка под полем «Бордов»
+    expect(ownFormError(withBoards(short, 5))).toEqual({ field: 'boards', text: '„Омаха-6“: на 2 игроков с 5 бордами карт не хватит' })
+    expect(ownFormError(withBoards(short, 4))).toBeNull()
+    // Строка игры
+    expect(ownGameLine(two)).toBe('2 карты, любые из руки · стол 3-1-1 · 2 борда · без лимита · до 10 игроков')
+    expect(ownGameLine(withBoards(omaha5, 5))).toBe('5 карт, ровно 2 из руки · стол 3-1-1 · 5 бордов · пот-лимит · до 5 игроков')
+    expect(ownGameLine(OWN_GAME_NEW)).not.toContain('борд')
+    // С бордами — уже не готовая игра
+    expect(ownPresetOf(withBoards(withPreset(OWN_PRESETS[0]), 2))).toBeNull()
   })
 
   it('строка игры (#331): «хай/лоу 9», «хай/лоу без квалиф.», «1 карта стола с руками»; 8 и без карты — как раньше', () => {
