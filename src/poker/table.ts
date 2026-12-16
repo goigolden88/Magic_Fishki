@@ -19,10 +19,11 @@ import {
   type CardsMode,
   type GameDef,
   type GameId,
+  type HandCards,
   type Limit,
   type Reveal,
 } from './game'
-import { PICK_MS, PICK_WAIT, pickError, type CardPick } from './cardPick'
+import { closedOf, PICK_MS, PICK_WAIT, pickError, type CardPick } from './cardPick'
 import { act, awardPots, awardRuns, dealOrder, dealStreet, pickAhead, picking, startHand, type Hand, type HandLogEntry } from './hand'
 import { addHand, type Hud } from './hud'
 import { isOwnGameId, ownGameDef, ownGamesError, type OwnGame, type TableGameId } from './ownGame'
@@ -1648,9 +1649,10 @@ function resetTimeouts(state: TableState, playerId: string): null {
 }
 
 // «Показать»: после конца раздачи и до новой взявший банк без вскрытия или сбросивший (#278) открывает всем
-// свои карты — все или часть (по номерам). Во время раздачи — нет: это подсказка оставшимся
+// свои карты — все или часть (по номерам). Во время раздачи — нет: это подсказка оставшимся; кроме своей игры
+// с «открыть по желанию» (#341, flipAny) — там в свой ход открыть свои закрытые (flipNow)
 function show(state: TableState, from: string, which: unknown): string | null {
-  if (state.hand) return 'Показать карты можно, когда раздача кончится, — до новой'
+  if (state.hand) return state.hand.cards?.game.flipAny ? flipNow(state.hand, from, which) : 'Показать карты можно, когда раздача кончится, — до новой'
   // «Мак по выбору» (#286): пока решает — ответ кнопками паузы
   const vote = state.muckVote
   if (vote?.players.includes(from) && !Object.hasOwn(vote.answers, from)) return 'Сначала ответьте: показать или сбросить'
@@ -1674,6 +1676,34 @@ function show(state: TableState, from: string, which: unknown): string | null {
   const rest: HiddenCards = { ...hidden }
   if (shown.every((c) => c !== null)) delete rest[from]
   record.hidden = rest
+  return null
+}
+
+// Отказ открыть карту не в свой ход (#341)
+export const FLIP_NOT_TURN = 'Открыть карту можно только в свой ход'
+
+// Открыть по желанию (#341, Р-127): в свой ход, до действия — любые свои закрытые (хотя бы одну, без повторов),
+// всем и навсегда (cards.open). Ход остаётся за игроком: открытие — в список открытий раздачи (cards.reveals, с at —
+// длиной журнала), а не в журнал ходов hand.log, поэтому срок хода и запас не трогаются (sameTurn). В паузу выбора
+// карт — отказ: хода нет
+function flipNow(hand: Hand, from: string, which: unknown): string | null {
+  const cards = hand.cards as HandCards
+  if (picking(hand)) return PICK_WAIT
+  const seat = hand.seats[hand.toAct]
+  if (hand.stage === 'showdown' || !seat || seat.id !== from || seat.folded) return FLIP_NOT_TURN
+  const closed = closedOf(cards, from)
+  if (
+    !Array.isArray(which) ||
+    which.length === 0 ||
+    !which.every((i) => Number.isInteger(i)) ||
+    new Set(which).size !== which.length
+  ) {
+    return 'Выберите, какие карты открыть'
+  }
+  if (!which.every((i) => closed.includes(i))) return 'Открыть можно только свои закрытые карты'
+  const opened = [...(which as number[])]
+  cards.open[from].push(...opened)
+  ;(cards.reveals ??= []).push({ street: hand.stage, playerId: from, cards: opened, at: hand.log.length })
   return null
 }
 

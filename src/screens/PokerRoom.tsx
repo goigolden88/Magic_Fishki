@@ -76,6 +76,7 @@ import { mixView, type MixView } from '../calc/pokerMix'
 import { boardTag, runView, type RunView } from '../calc/pokerRuns'
 import { muckView, type MuckView } from '../calc/pokerMuck'
 import { pickView, togglePick, type PickView } from '../calc/pokerPick'
+import { flipConfirm, flipView, type FlipView } from '../calc/pokerFlip'
 import { runsText } from '../calc/quickRoom'
 import { gameFromTable, gameFromTournament } from '../calc/pokerGame'
 import { deckOf, faceOf, lookClass, lookOf, suitClass } from '../calc/pokerLook'
@@ -411,6 +412,11 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
   const runs = runView(table, me, room.serverNow()) // «Сколько раз прогнать» (#167) — вместо полосы «Ждём хода»
   const muck = muckView(table, me, room.serverNow()) // «Мак по выбору» (#286) — пауза после раздачи, над кнопками ведущего
   const pick = pickView(table, me, room.serverNow()) // шаг выбора карт (#340) — пауза между кругами, вместо «Ждём хода»
+  const flip = flipView(table, me) // открыть по желанию (#341) — в свой ход над панелью хода
+  // Выбор карты открыт — для этого хода и этих закрытых карт; открыл, сходил или раздача сменилась — снова кнопка
+  const flipKey = flip ? `${v.handNumber}-${v.stage}-${table.hand?.log.length ?? 0}-${flip.closed.join()}` : null
+  const [flipOpen, setFlipOpen] = useState<string | null>(null)
+  const flipChoosing = flipKey !== null && flipOpen === flipKey
   // Копия раздач (#114) — со своими картами каждой раздачи (Р-54): к ответу истории они уже запомнены,
   // до записи раздачи — и на устройстве (#239): перезагрузка посреди раздачи их не теряет
   const evening = roomEvening(code, table, me)
@@ -511,7 +517,17 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
           </p>
         )}
 
-        {dock === 'turn' && v.actions && autoMove === null && (
+        {dock === 'turn' && v.actions && autoMove === null && flip && v.myCards && (
+          <FlipDock
+            flip={flip}
+            cards={v.myCards}
+            online={room.online}
+            choosing={flipChoosing}
+            setChoosing={(on) => setFlipOpen(on ? flipKey : null)}
+            onFlip={(cards) => room.send({ type: 'show', cards })}
+          />
+        )}
+        {dock === 'turn' && v.actions && autoMove === null && !flipChoosing && (
           // Свой ход и новый минимум — сумма снова с минимума
           <ActionsCard
             key={`${v.handNumber}-${v.stage}-${v.actions.raise?.min ?? ''}`}
@@ -732,6 +748,62 @@ export function MuckDock(props: { muck: MuckView; online: boolean; onAnswer: (sh
         </button>
       </div>
       <p className="muted dock-note">Соперники ваших карт не видели · не ответите — карты откроются</p>
+    </section>
+  )
+}
+
+// Открыть по желанию (#341, Р-127) — в свой ход над панелью хода: «Открыть карту»; касание — мои карты (закрытые —
+// кнопками), касание карты — подтверждение «Открыть K♠ всем? Обратно не закрыть» → карта открыта всем, ход — мой.
+// Открытые у меня помечены, как открытые по описанию (seen)
+// Пока выбираю карту (choosing) — панели хода нет: выбор и «Не открывать» вместо неё, стол не ужимается
+export function FlipDock(props: {
+  flip: FlipView
+  cards: Card[]
+  online: boolean
+  choosing: boolean
+  setChoosing: (on: boolean) => void
+  onFlip: (cards: number[]) => void
+}) {
+  const { flip, cards, online, choosing, setChoosing, onFlip } = props
+  if (!choosing) {
+    return (
+      <section className="dock flip-dock">
+        <div className="dock-row">
+          <button type="button" className="big grow" disabled={!online} onClick={() => setChoosing(true)}>
+            Открыть карту
+          </button>
+        </div>
+      </section>
+    )
+  }
+  return (
+    <section className="dock pick-dock flip-dock">
+      <p className="dock-title">Какую карту открыть всем?</p>
+      <div className="pick-cards">
+        {cards.map((c, i) => {
+          const closed = flip.closed.includes(i)
+          return (
+            <button
+              key={c}
+              type="button"
+              className="pick-card"
+              disabled={!online || !closed}
+              onClick={() => {
+                if (!confirm(flipConfirm(c))) return
+                onFlip([i])
+                setChoosing(false)
+              }}
+            >
+              <PlayingCard card={c} size="mid" seen={!closed} />
+            </button>
+          )
+        })}
+      </div>
+      <div className="dock-row">
+        <button type="button" className="big grow" onClick={() => setChoosing(false)}>
+          Не открывать
+        </button>
+      </div>
     </section>
   )
 }

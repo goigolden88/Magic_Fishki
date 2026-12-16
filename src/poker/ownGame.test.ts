@@ -269,6 +269,15 @@ describe('своя игра: отказы описания', () => {
     expect(parseOwnGames([{ ...OWN_OMAHA, reveal: { after: 1, count: 1 } }])).toEqual([{ ...OWN_OMAHA, reveal: { after: 1, count: 1 } }])
   })
 
+  it('открыть по желанию (#341, Р-127): true — годится, вместе с обязательным тоже; «нельзя» — без поля; в описании раздачи — flipAny', () => {
+    expect(bad({ flipAny: true })).toBeNull()
+    expect(bad({ flipAny: true, reveal: { after: 1, count: 1 } })).toBeNull()
+    for (const flipAny of [false, 1, 'да', null]) expect(bad({ flipAny })).toBe('„Своя омаха“: открыть по желанию — да или без поля')
+    expect(ownGameDef({ ...OWN_OMAHA, flipAny: true }).flipAny).toBe(true)
+    expect('flipAny' in ownGameDef(OWN_OMAHA)).toBe(false)
+    expect(parseOwnGames([{ ...OWN_OMAHA, flipAny: true }])).toEqual([{ ...OWN_OMAHA, flipAny: true }])
+  })
+
   it('старое описание без новых полей — годится и даёт прежний GameDef', () => {
     expect(ownGameError(OWN_OMAHA)).toBeNull()
     expect(parseOwnGames([OWN_OMAHA])).toEqual([OWN_OMAHA])

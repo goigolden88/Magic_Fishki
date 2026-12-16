@@ -72,6 +72,14 @@ import {
   withPreset,
   withRound,
   withRoundCards,
+  OWN_FLIP_ANY_HINT,
+  revealAfterChoices,
+  revealAfterSub,
+  revealCountChoices,
+  revealHint,
+  withFlipAny,
+  withRevealAfter,
+  withRevealCount,
   type OwnField,
   type OwnGameForm,
 } from '../calc/ownGameForm'
@@ -1284,6 +1292,41 @@ function OwnGameEditor(props: {
           </>
         )}
         <p className="muted">{hiLoHint(form)}</p>
+      </fieldset>
+
+      {/* #341, Р-127: обязательно — после круга по N карт; по желанию — в свой ход. Поля независимы */}
+      <fieldset className="players-pick">
+        <legend className="muted">Открыть свои карты</legend>
+        <p className="muted">Обязательно — после круга</p>
+        <div className="row">
+          <Pick on={!form.reveal} onClick={() => setForm(withRevealAfter(form, null))}>
+            Нет
+          </Pick>
+          {revealAfterChoices(form).map((n) => (
+            <Pick key={n} on={form.reveal?.after === n} sub={revealAfterSub(n)} onClick={() => setForm(withRevealAfter(form, n))}>
+              {String(n)}
+            </Pick>
+          ))}
+        </div>
+        {form.reveal && (
+          <>
+            <p className="muted">По сколько карт</p>
+            <div className="row">
+              {revealCountChoices(form).map((n) => (
+                <Pick key={n} on={form.reveal?.count === n} onClick={() => setForm(withRevealCount(form, n))}>
+                  {String(n)}
+                </Pick>
+              ))}
+            </div>
+            <p className="muted">{revealHint(form.reveal)}</p>
+          </>
+        )}
+        {warn('reveal')}
+        <label className="check">
+          <input type="checkbox" checked={form.flipAny === true} onChange={(e) => setForm(withFlipAny(form, e.target.checked))} />
+          По желанию — в свой ход
+        </label>
+        <p className="muted">{OWN_FLIP_ANY_HINT}</p>
       </fieldset>
 
       <p>{ownSeatsLine(form)}</p>

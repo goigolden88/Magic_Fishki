@@ -41,6 +41,14 @@ import {
   withPreset,
   withRound,
   withRoundCards,
+  OWN_FLIP_ANY_HINT,
+  revealAfterChoices,
+  revealAfterSub,
+  revealCountChoices,
+  revealHint,
+  withFlipAny,
+  withRevealAfter,
+  withRevealCount,
   type OwnGameForm,
 } from './ownGameForm'
 
@@ -302,6 +310,39 @@ describe('форма своей игры (#225)', () => {
     expect(ownGameLine(OWN_GAME_NEW)).not.toContain('борд')
     // С бордами — уже не готовая игра
     expect(ownPresetOf(withBoards(withPreset(OWN_PRESETS[0]), 2))).toBeNull()
+  })
+
+  it('открыть свои карты (#341, Р-127): обязательно — «Нет» или после круга 1…R−1, по 1…закрытых; по желанию — галочка; поля независимы', () => {
+    const base: OwnGameForm = { ...OWN_GAME_NEW, name: 'Холдем с открытием' }
+    // Кругов торгов 4 (префлоп и три круга стола) — открыть после 1, 2 или 3; закрытых две — по 1 или 2
+    expect(revealAfterChoices(base)).toEqual([1, 2, 3])
+    expect([1, 2, 3].map(revealAfterSub)).toEqual(['префлоп', 'флоп', 'тёрн'])
+    expect(revealCountChoices(base)).toEqual([1, 2])
+    expect(revealCountChoices({ ...base, hole: 4, up: 1 })).toEqual([1, 2, 3])
+    const forced = withRevealAfter(base, 2)
+    expect(forced.reveal).toEqual({ after: 2, count: 1 })
+    expect(withRevealAfter(withRevealCount(forced, 2), 1).reveal).toEqual({ after: 1, count: 2 })
+    expect('reveal' in withRevealAfter(forced, null)).toBe(false)
+    const both = withFlipAny(forced, true)
+    expect(both.flipAny).toBe(true)
+    expect('flipAny' in withFlipAny(both, false)).toBe(false)
+    // В описание — как есть; проверка — та же, что у сервера
+    const game = ownGameOf(both, 'own-x')
+    expect(game).toMatchObject({ reveal: { after: 2, count: 1 }, flipAny: true })
+    expect(ownGameError(game)).toBeNull()
+    expect(ownGameOf(base, 'own-x')).not.toHaveProperty('flipAny')
+    expect(ownGameOf(base, 'own-x')).not.toHaveProperty('reveal')
+    // Подписи — словами задачи
+    expect(revealHint({ after: 2, count: 1 })).toBe('После флопа каждый открывает 1 карту — выбирает сам за 10 секунд, не выбрал — первая по порядку')
+    expect(revealHint({ after: 1, count: 2 })).toBe('После префлопа каждый открывает 2 карты — выбирает сам за 10 секунд, не выбрал — первые по порядку')
+    expect(OWN_FLIP_ANY_HINT).toBe('В свой ход до действия можно открыть любые свои закрытые — всем и навсегда')
+    // Строка игры — в конце
+    expect(ownGameLine(both)).toBe('2 карты, любые из руки · стол 3-1-1 · без лимита · до 10 игроков · открыть 1 после флопа · открыть по желанию')
+    expect(ownGameLine(withFlipAny(base, true))).toBe('2 карты, любые из руки · стол 3-1-1 · без лимита · до 10 игроков · открыть по желанию')
+    expect(ownGameLine(base)).not.toContain('открыть')
+    // Кругов стало меньше — ошибка под полем открытия
+    const short = withoutRound(withoutRound(withRevealAfter(base, 3)))
+    expect(ownFormError(short)?.field).toBe('reveal')
   })
 
   it('строка игры (#331): «хай/лоу 9», «хай/лоу без квалиф.», «1 карта стола с руками»; 8 и без карты — как раньше', () => {

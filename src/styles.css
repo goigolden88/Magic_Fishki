@@ -3900,12 +3900,13 @@ input.bet-range::-moz-range-thumb {
   margin: 0 0 0.4rem;
 }
 
+/* Отступ сбоку — под точку «видна всем» у открытой карты (#341): она выходит за край карты справа */
 button.pick-card {
   display: grid;
   place-items: center;
   min-width: 2.75rem;
   min-height: 2.75rem;
-  padding: 0.2rem;
+  padding: 0.3rem 0.5rem;
   border: 2px solid transparent;
   background: none;
 }

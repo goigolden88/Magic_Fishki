@@ -43,6 +43,9 @@ export type OwnGame = {
   // открывает count своих закрытых (1…закрытых на руках) — какие, выбирает сам за паузу выбора. Нет поля — открытия
   // нет; приложение до него описание с полем выбросило бы из копии — отсюда новые протокол и копия
   reveal?: OwnReveal
+  // Открыть по желанию (#341, Р-127): в свой ход до действия — любые свои закрытые, всем и необратимо; в чужой ход
+  // нельзя. Нет поля — нельзя; приложение до него описание с полем выбросило бы из копии — отсюда новые протокол и копия
+  flipAny?: true
 }
 
 export type OwnReveal = { after: number; count: number }
@@ -71,7 +74,7 @@ export const OWN_GAMES_MAX = 8
 // Мест за столом — не больше, сколько бы карт ни хватало
 export const SEATS_MAX = 10
 
-const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal']
+const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny']
 const REVEAL_FIELDS = ['after', 'count']
 
 export const HI_LO_DECK_ERROR = 'Хай/лоу — только с колодой 52: в 36 картах лоу не собрать'
@@ -135,6 +138,8 @@ export function ownGameError(x: unknown): string | null {
     const error = revealError(g.reveal, g.board.length + 1, g.hole - (isInt(g.up) ? g.up : 0))
     if (error) return `${name}: ${error}`
   }
+  // Открыть по желанию (#341): только true — «нельзя» пишется без поля
+  if (g.flipAny !== undefined && g.flipAny !== true) return `${name}: открыть по желанию — да или без поля`
   // Карты стола — на каждый борд (#336): за стол должны сесть хотя бы двое
   const own = g as OwnGame
   if (seatsFor(own) < 2) return `${name}: на 2 игроков с ${boardsOfOwn(own)} бордами карт не хватит`
@@ -201,6 +206,7 @@ export function ownGameDef(game: OwnGame): GameDef {
     rounds,
     ...(game.hiLo ? { hiLo: true as const } : {}),
     ...(boards > 1 ? { boards } : {}),
+    ...(game.flipAny ? { flipAny: true as const } : {}),
   }
 }
 

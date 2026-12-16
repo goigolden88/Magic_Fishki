@@ -30,6 +30,7 @@ import { limitText } from './ownGameForm'
 import { boardAtOf, handText, noNewCards, streetOpen } from './handText'
 import { boardTag, gameBoards, runBoards, type RunBoardView } from './pokerRuns'
 import { MUCK_DECIDING_NOTE, muckDeciding } from './pokerMuck'
+import { handReveals, recordReveals, streetMoves, type RevealSource } from './pokerFlip'
 import {
   buildLevels,
   clockAt,
@@ -764,7 +765,7 @@ export function lastHandRecord(table: TableState): LastHandView | null {
         note,
       }
     }),
-    rounds: roundsOf(record.log, record.seats, record.bomb),
+    rounds: roundsOf(record.log, record.seats, record.bomb, recordReveals(record)),
     odds: oddsLine(record),
     ...(runs ? { runs } : {}),
     ...(split ? { split } : {}),
@@ -798,17 +799,26 @@ function oddsLine(record: HandRecord): string | null {
   return `Шансы на ва-банке (${STAGE_LABELS[odds.street].toLowerCase()}): ${players}`
 }
 
-// Бомб-пот (#339, bomb — взнос): вместо круга «Префлоп» — взнос «До флопа», как в «Истории»
-function roundsOf(log: HandLogEntry[], seats: { id: string; name: string }[], bomb?: number): LastHandView['rounds'] {
+// Бомб-пот (#339, bomb — взнос): вместо круга «Префлоп» — взнос «До флопа», как в «Истории».
+// Открытия своих карт (#341, reveals) — строками среди ходов круга (streetMoves)
+function roundsOf(
+  log: HandLogEntry[],
+  seats: { id: string; name: string }[],
+  bomb?: number,
+  reveals: RevealSource | null = null,
+): LastHandView['rounds'] {
   const names = new Map(seats.map((s) => [s.id, s.name]))
+  const nameOf = (id: string) => names.get(id) ?? 'Ушёл'
   const rounds: LastHandView['rounds'] = []
   const bombed = typeof bomb === 'number' && bomb > 0
-  if (bombed) rounds.push({ label: BOMB_STREET, moves: bombMoves(log, bomb, (id) => names.get(id) ?? 'Ушёл', (chips) => stackText(chips, null)) })
-  for (const e of log) {
-    if (bombed && e.street === 'preflop') continue
-    const label = STAGE_LABELS[e.street]
-    if (rounds.at(-1)?.label !== label) rounds.push({ label, moves: [] })
-    rounds[rounds.length - 1].moves.push(`${names.get(e.playerId) ?? 'Ушёл'}: ${moveText(e)}`)
+  for (const street of STREETS) {
+    if (bombed && street === 'preflop') {
+      const after = streetMoves([], street, reveals, nameOf, () => '')
+      rounds.push({ label: BOMB_STREET, moves: [...bombMoves(log, bomb, nameOf, (chips) => stackText(chips, null)), ...after] })
+      continue
+    }
+    const moves = streetMoves(log, street, reveals, nameOf, (e) => `${nameOf(e.playerId)}: ${moveText(e)}`)
+    if (moves.length > 0) rounds.push({ label: STAGE_LABELS[street], moves })
   }
   return rounds
 }
@@ -938,7 +948,7 @@ export function historyHandView(s: SavedHand): HistoryHandView {
       won: h.payouts[x.id] ?? 0,
       note: muckNote(record, x.id),
     })),
-    rounds: roundsOf(log, seats, record?.bomb ?? h.live?.bomb),
+    rounds: roundsOf(log, seats, record?.bomb ?? h.live?.bomb, recordReveals(record)),
     odds: record ? oddsLine(record) : null,
     ...(runs ? { runs } : {}),
     head: headOf(s),
@@ -992,13 +1002,14 @@ function streetsOf(h: HistoryHand, blinds: { sb: number; bb: number } | null, bb
   const runs = record?.runs && record.runs.length > 1 ? record.runs.map((r) => r.board) : null
   const showdown = Object.keys(record?.hands ?? {}).length > 0
   const money = handMoney(h, blinds)
-  return streetsFrom(h, record?.board ?? [], runs, gameBoards(record), record?.game.rounds, money, bb, showdown ? 'showdown' : null)
+  return streetsFrom(h, record?.board ?? [], runs, gameBoards(record), record?.game.rounds, money, bb, showdown ? 'showdown' : null, recordReveals(record))
 }
 
 // Улицы раздачи по её ходам, общим картам (boards — все борды, когда прогнали несколько раз или у игры несколько
 // бордов — тогда perBoard) и описанию игры; bb — суммы ходов в ББ (Р-62), null — в фишках; reached — до какого круга
 // раздача дошла наверняка: идёт — её круг, вскрытие — 'showdown' (все), неизвестно — null.
-// perBoard (#337) — борды игры: у них общих карт нет, у улицы — карты каждого борда к ней
+// perBoard (#337) — борды игры: у них общих карт нет, у улицы — карты каждого борда к ней.
+// reveals (#341) — открытия своих карт раздачи: строками среди ходов круга (streetMoves); нет — null
 function streetsFrom(
   h: HistoryHand,
   first: Card[],
@@ -1008,6 +1019,7 @@ function streetsFrom(
   money: HandMoney | null,
   bb: number | null,
   reached: Stage | null,
+  reveals: RevealSource | null = null,
 ): HistoryStreet[] {
   const seats = h.record?.seats ?? h.live?.seats ?? []
   const log = h.record?.log ?? h.live?.log ?? []
@@ -1028,9 +1040,11 @@ function streetsFrom(
   const out: HistoryStreet[] = []
   streets.forEach((street, i) => {
     const bombed = street === 'preflop' && typeof bomb === 'number' && bomb > 0
+    const nameOf = (id: string) => names.get(id) ?? 'Ушёл'
+    // Бомб-пот: ходов первого круга нет — после взноса только открытия после него (#341)
     const moves = bombed
-      ? bombMoves(log, bomb, (id) => names.get(id) ?? 'Ушёл', (chips) => stackText(chips, bb))
-      : log.filter((e) => e.street === street).map((e) => `${names.get(e.playerId) ?? 'Ушёл'}: ${moveText(e, bb)}`)
+      ? [...bombMoves(log, bomb, nameOf, (chips) => stackText(chips, bb)), ...streetMoves([], street, reveals, nameOf, () => '')]
+      : streetMoves(log, street, reveals, nameOf, (e) => `${nameOf(e.playerId)}: ${moveText(e, bb)}`)
     const at = boardAt[street]
     if (street !== 'preflop' && moves.length === 0 && (board.length < at || !streetOpen(streets, boardAt, i, opened, at0))) return
     const label = bombed
@@ -1068,7 +1082,7 @@ export function liveHandView(table: TableState, inBB = false): LiveHandView | nu
     const boards = cards?.boards && cards.boards.length > 1 ? cards.boards : null
     const perBoard = cards !== undefined && boardsOf(cards) > 1
     const money = handMoney(h, { sb: hand.sb, bb: hand.bb })
-    const streets = streetsFrom(h, cards?.board ?? [], boards, perBoard, cards?.game.rounds, money, inBB ? hand.bb : null, hand.stage)
+    const streets = streetsFrom(h, cards?.board ?? [], boards, perBoard, cards?.game.rounds, money, inBB ? hand.bb : null, hand.stage, handReveals(cards))
     return { number: hand.number, ended: false, bb: hand.bb, streets, boards }
   }
   const last = table.lastHand
