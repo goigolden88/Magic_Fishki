@@ -113,6 +113,50 @@ describe('борды игры за столом (#337, Р-125)', () => {
   })
 })
 
+describe('открытия своих карт в ходе раздачи и истории (#341, Р-127)', () => {
+  // Обязательно — после префлопа по 1, и по желанию в свой ход. Сдача с p1: p1 — K♠ 7♦, p2 — A♥ 2♣, p0 — Q♦ J♣
+  const game: OwnGame = {
+    id: 'own-open',
+    name: 'Холдем с открытием',
+    hole: 2,
+    fromHand: 'any',
+    deck: 52,
+    order: 'standard',
+    board: [3, 1, 1],
+    limit: 'nolimit',
+    reveal: { after: 1, count: 1 },
+    flipAny: true,
+  }
+  const t = newTable(['p0', 'p1', 'p2'], { cards: 'phones', games: [game], game: game.id })
+  const deck = stackedDeck([['Ks', '7d'], ['Ah', '2c'], ['Qd', 'Jc']], ['3h', '4h', '5h', '9s', '8s'])
+  const flipStep = (from: string, cards: number[]): Step => ({ from, msg: { type: 'show', cards } })
+  const pick = (from: string, cards: number[]): Step => ({ from, msg: { type: 'pickCards', cards } })
+  // p0 (кнопка, первый на префлопе) открыл J♣ и уравнял; затем p1 и p2; после префлопа — обязательное открытие
+  const pre = play(t, [start('p0', deck), flipStep('p0', [1]), call('p0'), call('p1'), check('p2')], false)
+  const flop = play(pre, [pick('p1', [0]), pick('p2', [1]), pick('p0', [0])], false)
+  const openedLine = 'После префлопа открыли: P1 K♠, P2 2♣, P0 Q♦'
+
+  it('ход раздачи: открывший по желанию — на своём месте среди ходов; обязательное — строкой в конце круга', () => {
+    const v = liveHandView(viewFor(flop, 'p2'))
+    expect(v?.streets[0].moves).toEqual(['P0 открыл J♣', 'P0: колл до 10', 'P1: колл до 10', 'P2: чек', openedLine])
+    // Открыл на флопе до хода
+    const turn = play(flop, [flipStep('p1', [1]), check('p1')], false)
+    expect(liveHandView(viewFor(turn, 'p0'))?.streets[1].moves).toEqual(['P1 открыл 7♦', 'P1: чек'])
+  })
+
+  it('«История» и прошлая раздача — те же строки; журнал ходов и деньги раздачи — как без открытий', () => {
+    const end = play(flop, [flipStep('p1', [1]), fold('p1'), fold('p2')], false)
+    const history = keepHand([], finishedHand(flop, end))
+    const view = historyHandView(savedOf(handFor(history[0], 'p2')))
+    expect(view.streets[0].moves).toEqual(['P0 открыл J♣', 'P0: колл до 10', 'P1: колл до 10', 'P2: чек', openedLine])
+    expect(view.streets[1].moves).toEqual(['P1 открыл 7♦', 'P1: пас', 'P2: пас'])
+    expect(view.rounds[0].moves.at(-1)).toBe(openedLine)
+    expect(lastHandRecord(viewFor(end, 'p2'))?.rounds[1].moves).toEqual(['P1 открыл 7♦', 'P1: пас', 'P2: пас'])
+    // Выгрузка для трекеров открытий не печатает
+    expect(view.text).not.toMatch(/открыл/)
+  })
+})
+
 describe('бомб-пот за столом и в истории (#339, Р-126)', () => {
   // Трое, взнос 2 ББ = 20, само каждые 3 раздачи, 2 борда; у P2 — 12: олл-ин взносом
   const t = newTable(['p0', 'p1', 'p2'], { cards: 'phones', bombPot: { bb: 2, every: 3, boards: 2 } }, { p2: 12 })
