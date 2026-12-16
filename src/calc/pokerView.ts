@@ -216,14 +216,19 @@ export const STAGE_LABELS: Record<Stage, string> = {
   showdown: 'Торги закрыты',
 }
 
-// Круг раздачи за столом; круг своей игры без новых карт стола (Р-124) — «Тёрн — торги без карт»
+// Подписи круга своей игры без новых карт стола (#335, Р-124): за столом — «Тёрн — торги без карт», в ходе раздачи
+// и истории — «Тёрн — без новых карт»
+export const NO_CARDS_STAGE = 'торги без карт'
+export const NO_CARDS_STREET = 'без новых карт'
+
+// Круг раздачи за столом; круг своей игры без новых карт стола (Р-124) — с NO_CARDS_STAGE
 function stageLabelOf(hand: Hand): string {
   const rounds = hand.cards?.game.rounds
   const label = STAGE_LABELS[hand.stage]
   if (!rounds || hand.stage === 'showdown') return label
   const streets = rounds.map((r) => r.street)
   const i = streets.indexOf(hand.stage)
-  return i >= 0 && noNewCards(streets, boardAtOf(rounds), i) ? `${label} — торги без карт` : label
+  return i >= 0 && noNewCards(streets, boardAtOf(rounds), i) ? `${label} — ${NO_CARDS_STAGE}` : label
 }
 
 // now — время сервера (телефон поправляет свои часы по присланному с столом, useRoom);
@@ -940,7 +945,7 @@ function streetsFrom(
     const moves = log.filter((e) => e.street === street).map((e) => `${names.get(e.playerId) ?? 'Ушёл'}: ${moveText(e, bb)}`)
     const at = boardAt[street]
     if (street !== 'preflop' && moves.length === 0 && (board.length < at || !streetOpen(streets, boardAt, i, opened, at0))) return
-    const label = noNewCards(streets, boardAt, i) ? `${STAGE_LABELS[street]} — без новых карт` : STAGE_LABELS[street]
+    const label = noNewCards(streets, boardAt, i) ? `${STAGE_LABELS[street]} — ${NO_CARDS_STREET}` : STAGE_LABELS[street]
     out.push({ label, board: board.slice(0, at), pot: money?.potAt[street] ?? null, moves })
   })
   return out
