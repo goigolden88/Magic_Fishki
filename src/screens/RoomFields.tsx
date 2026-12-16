@@ -252,7 +252,7 @@ export function BombPotFields(props: { form: BombPotForm; error: string | null; 
   const set = (change: Partial<BombPotForm>) => onChange({ ...form, ...change })
   const parsed = bombPotOf(form)
   return (
-    <fieldset className="players-pick">
+    <fieldset className="players-pick bomb-fields">
       <legend className="muted">Бомб-пот</legend>
       <label className="check">
         <input type="checkbox" checked={form.on} disabled={disabled} onChange={(e) => set({ on: e.target.checked })} />

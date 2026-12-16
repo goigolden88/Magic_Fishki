@@ -1519,6 +1519,11 @@ button.table-info.rules-line {
   font-size: 0.85rem;
 }
 
+/* Поля бомб-пота (#339): подпись «Сам каждые N раздач» на узком телефоне — в две строки; поля ряда — на одной линии */
+.bomb-fields .draft-grid {
+  align-items: end;
+}
+
 /* «Бомб-пот» у раздачи в «Истории» (#339) — как «кулер» */
 .history-bomb {
   padding: 0 0.35rem;

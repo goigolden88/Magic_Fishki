@@ -50,6 +50,8 @@
 // и 1366; npm run shots -- kuler — только он.
 // «Синхронизация» (#265): раздел в «Настройках» на 390 px — не настроено (05i) и настроено с подставным GitHub на
 // странице (05j); npm run shots -- sinhr — только они.
+// Бомб-пот (#339): форма «Новая комната» с полями (03p) и строкой «карт не хватит» (03q), комната — «Следующая
+// раздача — бомб-пот» с кнопкой ведущего (09p) и раздача бомб-пота с плашкой (09o), с замером; npm run shots -- bomb.
 // Chrome — google-chrome, google-chrome-stable или chromium; свой путь — переменная CHROME
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -1988,6 +1990,135 @@ async function muckOnly(cdp: Cdp): Promise<void> {
   })
 }
 
+// npm run shots -- bomb (#339): бомб-пот. Форма «Новая комната» с галочкой «Бомб-пот» и полями (03p), омаха с 4
+// бордами — строка «карт не хватит» под полями (03q); комната (соединение подменено, как у «Показать»): я ведущий,
+// между раздачами отмечено «Бомб-пот в следующей раздаче» — строка над столом и нажатая кнопка внизу (09p); раздача
+// бомб-пота на двух бордах — плашка над столом (09o). Замер: поля и плашка (bombFit) на 320, 360 и 390 px
+async function bombOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Бомб-пот, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Новая комната: бомб-пот', size, async () => {
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.click('Настроить…')
+      await d.waitText('Новая комната')
+      await d.click('На телефонах')
+      await d.click('Бомб-пот за этим столом')
+      await d.waitText('Взнос, ББ')
+      await d.waitText('Все ставят 2 ББ, блайндов и торгов до флопа нет, сразу флоп; банк делится между бордами.')
+      await choicesFit(d, 'Новая комната: бомб-пот')
+      await bombFit(d, '.bomb-fields')
+      await d.shot('03p-komnata-bomb-pot')
+      await d.click('Омаха')
+      await d.eval(`([...document.querySelectorAll('.bomb-fields button')].find((b) => b.innerText.trim() === '4').click(), true)`)
+      await d.waitText('Бомб-пот: не больше 3 бордов — карт не хватит на 9 игроков в омахе')
+      await bombFit(d, '.bomb-fields')
+      await d.shot('03q-komnata-bomb-pot-karty')
+      await d.click('Отмена')
+      await d.waitText('Сесть за стол')
+    })
+    for (const phase of ['next', 'hand'] as const) {
+      await screen(phase === 'hand' ? 'Комната: раздача бомб-пота' : 'Комната: следующая — бомб-пот', size, async () => {
+        const table = await bombTable(phase)
+        await d.goto('#/poker')
+        await d.waitText('Войти по ссылке')
+        await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), true)`)
+        await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(table)}), true`)
+        await d.goto(`#/poker/${SHOW_CODE}`)
+        if (phase === 'hand') {
+          await d.waitText('Бомб-пот · все по 2 ББ · 2 борда')
+          await d.waitText('Бомб-пот, взнос 20')
+          await d.waitFor('.game-boards')
+          await sleep(1500) // раздача долетела
+          await bombFit(d, '.bomb-badge')
+          await d.tableShot('09o-bomb-pot-stol')
+        } else {
+          await d.waitText('Следующая раздача — бомб-пот')
+          await d.waitText('Бомб-пот в следующей раздаче ✓')
+          await sleep(500)
+          await choicesFit(d, 'Комната: следующая — бомб-пот')
+          await bombFit(d, '.bomb-next')
+          await d.tableShot('09p-bomb-pot-sleduyuschaya')
+        }
+      })
+    }
+  }
+}
+
+// Бомб-пот (#339) на экране: блок what виден, целиком в окне, надписи и поля не вылезают, поля и кнопки — от 44 px,
+// прокрутки вбок нет; за столом блок не наезжает на места и борды. На телефоне — ещё на 320 и 360 px. Иначе сбой
+async function bombFit(d: Device, what: string): Promise<void> {
+  const widths = d.size.width < 600 ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const el = document.querySelector(${JSON.stringify(what)})
+      if (!el || el.offsetParent === null) return ['нет на экране ${what}']
+      const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
+      const box = el.getBoundingClientRect()
+      if (box.left < 0 || box.right > innerWidth + 0.5) bad.push('${what} за краем окна')
+      const parts = [el, ...el.querySelectorAll('label, p, button, input, legend')].filter((x) => x.offsetParent !== null)
+      for (const x of parts) {
+        const text = (x.innerText || x.value || '').trim().replace(/\\s+/g, ' ')
+        if (x.scrollWidth > x.clientWidth + 0.5) bad.push('«' + text + '» вылезает: ' + x.scrollWidth + ' из ' + x.clientWidth + ' px')
+        const b = x.getBoundingClientRect()
+        if ((x.tagName === 'BUTTON' || (x.tagName === 'INPUT' && x.type !== 'checkbox')) && b.height < 44) bad.push('«' + text + '» ниже 44 px: ' + Math.round(b.height))
+      }
+      // Поля одного ряда — на одной линии, даже когда подпись соседа в две строки
+      const tops = [...el.querySelectorAll('.draft-grid input')].map((x) => Math.round(x.getBoundingClientRect().top))
+      if (tops.length > 1 && Math.max(...tops) - Math.min(...tops) > 1) bad.push('поля ряда на разной высоте: ' + tops.join(', ') + ' px')
+      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+      for (const other of document.querySelectorAll('.seat, .game-board, .felt-box')) {
+        if (other.offsetParent !== null && hit(box, other.getBoundingClientRect())) bad.push('${what} наезжает на ' + other.className.split(' ')[0])
+      }
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  console.log(`  бомб-пот (${what}): замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`бомб-пот не помещается:\n${bad.join('\n')}`)
+}
+
+// Комната кэша с картами на телефонах и бомб-потом (2 ББ, каждые 3, 2 борда), я — ведущий, вид моего телефона.
+// next — между раздачами, до первой: отмечено «в следующей раздаче»; hand — идёт раздача бомб-пота, флоп на двух бордах
+async function bombTable(phase: 'next' | 'hand'): Promise<unknown> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off', bombPot: { bb: 2, every: 3, boards: 2 } }
+  const created = table.createTable('me', 'Борис', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  send('vera', { type: 'sit', name: 'Вера' })
+  send('gosha', { type: 'sit', name: 'Гоша' })
+  send('anya', { type: 'sit', name: 'Аня' })
+  send('me', { type: 'bombNext', on: true })
+  if (phase === 'hand') {
+    let seed = 339
+    const bytes = (b: Uint8Array) => {
+      for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+      return b
+    }
+    send('me', { type: 'start' }, rules.shuffle(rules.deckFor(rules.HOLDEM_GAME), bytes))
+    if (state.hand?.bomb !== 20 || state.hand.stage !== 'flop') throw new Error('раздача бомб-пота не началась с флопа')
+  }
+  return table.viewFor(state, 'me')
+}
+
 // Комната с картами на телефонах после вскрытия, в виде моего телефона: кнопка — Аня, Аня спасовала на ривере.
 // «Мак сам»: я (Борис) ставлю на ривере и открываю первым — пара тузов; Гоша уравнял с дамами — хуже, сброс без показа.
 // «Мак по выбору» (#286): наоборот — ставит и открывает Гоша, я с дамами решаю: показать или сбросить
@@ -3658,7 +3789,9 @@ async function main(): Promise<void> {
     const onlySitOut = process.argv.includes('otoiti') // npm run shots -- otoiti: «Отойти» по правилам румов (#323)
     const onlyYears = process.argv.includes('gody') // npm run shots -- gody: «Игроки» по годам (#328)
     const onlyFixed = process.argv.includes('fiks') // npm run shots -- fiks: фикс-лимит своей игры (#333)
+    const onlyBomb = process.argv.includes('bomb') // npm run shots -- bomb: бомб-пот (#339)
     const part =
+      onlyBomb ||
       onlyFixed ||
       onlyYears ||
       onlySitOut ||
@@ -3690,6 +3823,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyBomb) await bombOnly(cdp)
     if (onlyFixed) await fixedOnly(cdp)
     if (onlyYears) await playersYearsOnly(cdp)
     if (onlySitOut) await sitOutOnly(cdp)
@@ -3745,6 +3879,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !part) await syncOnly(cdp)
     if (!onlyTable && !part) await playersYearsOnly(cdp)
     if (!onlyTable && !uchet && !part) await fixedOnly(cdp)
+    if (!onlyTable && !uchet && !part) await bombOnly(cdp)
     if (!process.env.SHOTS_THEME && !onlyTable && !uchet && !part) {
       for (const other of ['club', 'day'] as const) for (const size of SIZES) await themeScenario(cdp, size, other)
     }
