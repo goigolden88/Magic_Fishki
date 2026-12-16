@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deckFor, HOLDEM_GAME } from '../poker/game'
+import { deckFor, HOLDEM_GAME, OMAHA_GAME } from '../poker/game'
 import type { HistoryHand } from '../poker/history'
 import { hiddenOf } from '../poker/table'
 import { allin, call, check, fold, newTable, play, raise, stackedDeck, start } from '../poker/testing'
@@ -85,6 +85,35 @@ describe('фикс-лимит (#333): лимит раздачи — из сто�
 
   it('«История»: раздача подписана «фикс-лимит»', () => {
     expect(historyHandView(one).head).toBe('Холдем фикс, фикс-лимит · блайнды 5/10')
+  })
+})
+
+// Фикс-лимит у встроенных игр (#334): подписи берут лимит из стола вечера, а тот — из limitFor
+describe('фикс-лимит у холдема и омахи (#334): «История» и выгрузка', () => {
+  // Хедз-ап: кнопка P0 ходит первой и сбрасывает — раздача кончилась
+  function one(settings: Parameters<typeof newTable>[1], deck = deckFor(HOLDEM_GAME)): SavedHand {
+    const s = play(newTable(['p0', 'p1'], { cards: 'phones', ...settings }), [start('p0', deck), fold('p0')], false)
+    return savedHands(roomEvening('KQ7MZP', s, 'p0'), [s.lastHand as HistoryHand])[0]
+  }
+
+  it('холдем: «Холдем, фикс-лимит» и «Hold\'em Limit (10/20)»', () => {
+    const h = one({ limit: 'fixed' })
+    expect(h.table?.limit).toBe('fixed')
+    expect(historyHandView(h).head).toBe('Холдем, фикс-лимит · блайнды 5/10')
+    expect(handText(h).split('\n')[0]).toMatch(/^PokerStars Hand #\d+0001: Hold'em Limit \(10\/20\) - /)
+  })
+
+  it('омаха: «Омаха, фикс-лимит» и «Omaha Limit (10/20)»', () => {
+    const h = one({ game: 'omaha', limit: 'fixed' }, deckFor(OMAHA_GAME))
+    expect(historyHandView(h).head).toBe('Омаха, фикс-лимит · блайнды 5/10')
+    expect(handText(h).split('\n')[0]).toMatch(/^PokerStars Hand #\d+0001: Omaha Limit \(10\/20\) - /)
+  })
+
+  it('холдем после «Микса» с омахи пот-лимит (в столе limit «pot») — без лимита', () => {
+    const h = one({ mix: true, game: 'holdem', limit: 'pot' })
+    expect(h.table?.limit).toBe('nolimit')
+    expect(historyHandView(h).head).toBe('Холдем, без лимита · блайнды 5/10')
+    expect(handText(h).split('\n')[0]).toMatch(/^PokerStars Hand #\d+0001: Hold'em No Limit \(5\/10\) - /)
   })
 })
 

@@ -43,8 +43,10 @@ import { parseTheme, type Theme } from './theme'
 // копии 8–10 читаются так же — по той же причине
 // Формат 12 (#333, Р-123): в описании своей игры — фикс-лимит (limit 'fixed'); копии 8–11 читаются так же — по той же
 // причине; лимит раздачи стола вечера (EveningTable.limit) тоже может быть 'fixed'
+// Формат 13 (#334, Р-123): в своей «Быстрой комнате» — фикс-лимит холдема и омахи (variant.limit 'fixed'); копии 6–12
+// читаются так же. Приложение до формата 13 такую комнату молча отбросило бы (parseQuickRoom) — поэтому формат новый
 export const BACKUP_APP = 'magic_fishki'
-export const BACKUP_FORMAT = 12
+export const BACKUP_FORMAT = 13
 
 export type Backup = {
   app: typeof BACKUP_APP

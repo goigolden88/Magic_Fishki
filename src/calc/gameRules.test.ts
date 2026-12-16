@@ -41,6 +41,19 @@ describe('правила игры за столом (#277)', () => {
     expect(RULE_POT).toBe('Пот-лимит: повысить можно не больше банка')
   })
 
+  it('фикс-лимит у холдема и омахи (#334): карточка «Холдем» со строкой лимита; у омахи — вместо пот-лимита', () => {
+    expect(gameRules({ ...phones, limit: 'fixed' })).toEqual({ title: 'Холдем', lines: [RULE_FIXED(10)] })
+    expect(gameRules({ ...DEFAULT_SETTINGS, game: 'holdem', limit: 'fixed' })).toEqual({ title: 'Холдем', lines: [RULE_FIXED(10)] })
+    expect(gameRules({ ...phones, game: 'omaha', limit: 'fixed' })).toEqual({
+      title: 'Омаха',
+      lines: ['4 карты на руках', 'Рука — ровно 2 из руки и 3 со стола', RULE_FIXED(10)],
+    })
+    // В турнире блайнды растут — словами; холдем с пот-лимитом стола (после «Микса» с омахи) — без лимита, карточки нет
+    expect(gameRules({ ...phones, limit: 'fixed', format: 'tournament' })?.lines).toEqual([RULE_FIXED(null)])
+    expect(gameRules({ ...phones, game: 'holdem', limit: 'pot', mix: true })).toBeNull()
+    expect(gameRules({ ...phones, game: 'shortdeck', limit: 'fixed' })?.lines).not.toContain(RULE_FIXED(10))
+  })
+
   it('шорт-дек: колода 36, старшинство и младший стрит — как в справке', () => {
     expect(gameRules({ ...phones, game: 'shortdeck' })).toEqual({
       title: 'Шорт-дек',

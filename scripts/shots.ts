@@ -1971,7 +1971,9 @@ async function rulesTable(): Promise<string> {
 // npm run shots -- fiks (#333): фикс-лимит своей игры. Редактор — «Лимит» «Фикс-лимит» и пример под рядом (05n);
 // стол на этом телефоне (читает любые настройки, как у «Правил») — своя игра «Холдем фикс», ход до флопа: кнопка
 // «Рейз до 20» без ползунка и строка «ещё 3 повышения» (09k); тот же стол после 20, 30, 40 — потолок, рейза нет (09l);
-// карточка «Правила:» со строкой фикс-лимита (09m). Кнопки выбора и панель — с замером (choicesFit, tableShot)
+// карточка «Правила:» со строкой фикс-лимита (09m). #334 — фикс-лимит встроенного холдема: форма «Новая комната»
+// с «Фикс-лимитом» и подписью (03n), стол — строка «Холдем, фикс-лимит» и карточка «Правила: Холдем» (09n).
+// Кнопки выбора и панель — с замером (choicesFit, tableShot)
 async function fixedOnly(cdp: Cdp): Promise<void> {
   for (const size of SIZES) {
     console.log(`Фикс-лимит, ${size.width} × ${size.height}`)
@@ -2012,12 +2014,45 @@ async function fixedOnly(cdp: Cdp): Promise<void> {
         await d.shot('09m-fiks-pravila', false)
       })
     }
+    // #334: фикс-лимит у встроенного холдема — форма «Новая комната» (03n) и строка над столом с карточкой правил (09n)
+    await screen('Новая комната: холдем фикс-лимит', size, async () => {
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.click('Настроить…')
+      await d.waitText('Новая комната')
+      await d.click('На телефонах')
+      await d.click('Фикс-лимит')
+      await d.waitText('Две карты на руках, фикс-лимит: ставка — BB на первых кругах, 2 BB на последних.')
+      await choicesFit(d, 'Новая комната: холдем фикс-лимит')
+      await d.eval(`([...document.querySelectorAll('legend')].find((l) => l.innerText.trim() === 'Покер').scrollIntoView({ block: 'start' }), true)`)
+      await sleep(300)
+      await d.shot('03n-komnata-holdem-fiks')
+      await d.click('Отмена')
+      await d.waitText('Сесть за стол')
+    })
+    await screen('Стол: холдем фикс-лимит', size, async () => {
+      const text = await fixedTable(false, true)
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.local', ${JSON.stringify(text)}), true)`)
+      await d.goto('#/poker/local')
+      await d.reload()
+      await d.waitFor('.dock.actions')
+      await d.waitText('Холдем, фикс-лимит')
+      await d.waitText('Рейз до 20')
+      await sleep(1500) // раздача долетела
+      await d.eval(`(document.querySelector('button.rules-line').click(), true)`)
+      await d.waitText('Правила: Холдем')
+      await d.waitText('Фикс-лимит: ставка и рейз — ровно 10 на первых кругах и 20 на последних')
+      await d.shot('09n-holdem-fiks-pravila', false)
+    })
   }
 }
 
 // Стол на этом телефоне со своей игрой «Холдем фикс» (2 карты, любые, 3-1-1, фикс-лимит), блайнды 5/10, четверо,
-// раздача идёт, ход до флопа. capped — трое по очереди подняли до 20, 30 и 40: у четвёртого потолок
-async function fixedTable(capped: boolean): Promise<string> {
+// раздача идёт, ход до флопа. capped — трое по очереди подняли до 20, 30 и 40: у четвёртого потолок.
+// builtIn (#334) — встроенный холдем с фикс-лимитом стола (limit 'fixed'), без своих игр
+async function fixedTable(capped: boolean, builtIn = false): Promise<string> {
   const load = async (file: string) =>
     (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
   const table = await load('table.ts')
@@ -2026,7 +2061,8 @@ async function fixedTable(capped: boolean): Promise<string> {
   const { PROTOCOL_VERSION } = await load('protocol.ts')
   const mine = { id: 'own-fix', name: 'Холдем фикс', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'fixed' }
   const now = Date.now()
-  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off', games: [mine], game: mine.id }
+  const base = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off' }
+  const settings = builtIn ? { ...base, game: 'holdem', limit: 'fixed' } : { ...base, games: [mine], game: mine.id }
   const created = table.createTable('host', 'Аня', settings, now)
   if (!created.ok) throw new Error(created.error)
   let state = created.state
@@ -2041,7 +2077,7 @@ async function fixedTable(capped: boolean): Promise<string> {
     for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
     return b
   }
-  send('host', { type: 'start' }, rules.shuffle(rules.deckFor(own.ownGameDef(mine)), bytes))
+  send('host', { type: 'start' }, rules.shuffle(rules.deckFor(builtIn ? rules.HOLDEM_GAME : own.ownGameDef(mine)), bytes))
   if (capped) {
     for (const to of [20, 30, 40]) send(state.hand.seats[state.hand.toAct].id, { type: 'act', action: { type: 'raise', to } })
   }

@@ -1,5 +1,6 @@
 // Правила игры за столом (#277): карточка по касанию строки над столом — чем игра стола отличается от холдема,
-// простыми словами. Игра — текущая (settings.game; у «Микса» — та, на которую сменили). Холдем — null: карточки нет.
+// простыми словами. Игра — текущая (settings.game; у «Микса» — та, на которую сменили). Холдем — null: карточки нет;
+// холдем с фикс-лимитом (#334) — карточка «Холдем» со строкой лимита.
 // Слова своей игры — те же кусочки, что в её строке (ownGameLine): одно описание игры, а не два
 import { fromHandText, holeText, limitText, lowChoiceOf, openText, ownPresetOf, ownSeatsLine, type OwnLowChoice } from './ownGameForm'
 import { formatNumber } from './format'
@@ -33,21 +34,27 @@ export function hiLoRule(low: OwnLowChoice): string {
 const HOLDEM_BOARD = [3, 1, 1]
 
 export function gameRules(settings: Settings): GameRules | null {
+  // bb — для строки фикс-лимита; в турнире блайнды растут — null, словами «BB» и «2 BB»
+  const bb = settings.format === 'tournament' ? null : settings.bb
   const own = ownGameOf(settings)
   if (own) {
     // Готовая игра (#332) — её описание первой строкой, пока все поля как у неё (название — любое)
     const preset = ownPresetOf(own)
-    const bb = settings.format === 'tournament' ? null : settings.bb
     return { title: own.name, lines: [...(preset ? [preset.about] : []), ...ownRules(own, bb)] }
   }
   if (settings.game === 'omaha') {
-    return {
-      title: 'Омаха',
-      lines: [`${holeText(4)} на руках`, fromHandLine(2, false), ...(limitFor(settings) === 'pot' ? [RULE_POT] : [])],
-    }
+    return { title: 'Омаха', lines: [`${holeText(4)} на руках`, fromHandLine(2, false), ...limitLines(settings, bb)] }
   }
   if (settings.game === 'shortdeck') return { title: 'Шорт-дек', lines: [RULE_DECK_36, RULE_SHORT_ORDER, RULE_LOW_STRAIGHT_36] }
-  return null
+  // Холдем с фикс-лимитом (#334) — карточка с одной строкой лимита
+  const limit = limitLines(settings, bb)
+  return limit.length > 0 ? { title: 'Холдем', lines: limit } : null
+}
+
+// Строка лимита встроенной игры (#334): пот-лимит или фикс-лимит; без лимита — как в холдеме, строки нет
+function limitLines(settings: Settings, bb: number | null): string[] {
+  const limit = limitFor(settings)
+  return limit === 'pot' ? [RULE_POT] : limit === 'fixed' ? [RULE_FIXED(bb)] : []
 }
 
 // Своя игра: только то, что не как в холдеме; число мест — всегда (оно от карт игры). bb — для строки фикс-лимита
