@@ -214,4 +214,19 @@ describe('правила игры за столом (#277)', () => {
     })
     expect(gameRules({ ...mix, game: 'omaha' })?.title).toBe('Омаха')
   })
+
+  it('бомб-пот (#339): строкой последней у любой игры; у холдема без лимита — карточка «Холдем» с одной строкой', () => {
+    const line = 'Бомб-пот: каждые 10 раздач и по кнопке ведущего — все ставят 2 ББ, без торгов до флопа, 2 борда'
+    const bombPot = { bb: 2, every: 10, boards: 2 }
+    expect(gameRules({ ...phones, bombPot })).toEqual({ title: 'Холдем', lines: [line] })
+    expect(gameRules({ ...phones, limit: 'fixed', bombPot })).toEqual({ title: 'Холдем', lines: [RULE_FIXED(10), line] })
+    expect(gameRules({ ...phones, game: 'omaha', bombPot })?.lines.at(-1)).toBe(line)
+    expect(gameRules({ ...phones, game: 'shortdeck', bombPot: { ...bombPot, every: 0 } })?.lines.at(-1)).toBe(
+      'Бомб-пот: по кнопке ведущего — все ставят 2 ББ, без торгов до флопа, 2 борда',
+    )
+    // Без бомб-пота у холдема карточки по-прежнему нет
+    expect(gameRules(phones)).toBeNull()
+    // Справка показывает ту же строку
+    expect(helpSections(HELP_VALUES).some((s) => s.text.some((t) => t.includes(line)))).toBe(true)
+  })
 })

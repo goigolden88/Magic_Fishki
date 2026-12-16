@@ -4,7 +4,8 @@ import { finishedHand, handFor, keepHand, type HistoryHand } from '../poker/hist
 import { allin, award, call, check, fold, newTable, play, raise, stackedDeck, start, type Step } from '../poker/testing'
 import { hiddenOf, HOST_TAKEOVER_MS, onTime, viewFor, type TableState } from '../poker/table'
 import type { SavedHand } from './evenings'
-import { deckFor } from '../poker/game'
+import { stackText } from './format'
+import { deckFor, HOLDEM_GAME } from '../poker/game'
 import { ownGameDef, type OwnGame } from '../poker/ownGame'
 import {
   actionsView,
@@ -109,6 +110,70 @@ describe('борды игры за столом (#337, Р-125)', () => {
     const live = liveHandView(one)
     expect(live?.streets[1].board).toEqual(['2s', '7h', '9d'])
     expect(Object.keys(live?.streets[1] ?? {})).not.toContain('boards')
+  })
+})
+
+describe('бомб-пот за столом и в истории (#339, Р-126)', () => {
+  // Трое, взнос 2 ББ = 20, само каждые 3 раздачи, 2 борда; у P2 — 12: олл-ин взносом
+  const t = newTable(['p0', 'p1', 'p2'], { cards: 'phones', bombPot: { bb: 2, every: 3, boards: 2 } }, { p2: 12 })
+  const deck = deckFor(HOLDEM_GAME)
+  const mark = (on: boolean): Step => ({ from: 'p0', msg: { type: 'bombNext', on } })
+
+  it('кнопка ведущего: видна только ведущему при включённом бомб-поте; отметка — строка «следующая — бомб-пот» у всех', () => {
+    expect(tableView(t, 'p0', 0)).toMatchObject({ bomb: null, bombNext: false, bombMark: false })
+    expect(tableView(t, 'p1', 0).bombMark).toBeNull()
+    const marked = play(t, [mark(true)], false)
+    expect(tableView(marked, 'p0', 0)).toMatchObject({ bombNext: true, bombMark: true })
+    expect(tableView(marked, 'p1', 0)).toMatchObject({ bombNext: true, bombMark: null })
+    // Повторное касание снимает
+    expect(tableView(play(marked, [mark(false)], false), 'p1', 0).bombNext).toBe(false)
+    // Без бомб-пота у стола — ни кнопки, ни строки
+    expect(tableView(three(), 'p0', 0)).toMatchObject({ bomb: null, bombNext: false, bombMark: null })
+  })
+
+  it('раздача бомб-пота: плашка всю раздачу, два борда; ход раздачи — взнос «До флопа» вместо «Префлопа»', () => {
+    const s = play(t, [mark(true), start('p0', deck)], false)
+    const v = tableView(viewFor(s, 'p1'), 'p1', 0)
+    expect(v.bomb).toBe('Бомб-пот · все по 2 ББ · 2 борда')
+    expect(v.boards).toHaveLength(2)
+    expect(v.bombNext).toBe(false) // отметка снята, вторая раздача — не по «каждые 3»
+    const live = liveHandView(viewFor(s, 'p1'))
+    expect(live?.streets[0]).toMatchObject({ label: 'До флопа', pot: 52, moves: ['Бомб-пот: все по 20', 'P2: 12, олл-ин'] })
+    expect(live?.streets.map((x) => x.label)).not.toContain('Префлоп')
+    // В ББ — как у ходов
+    expect(liveHandView(viewFor(s, 'p1'), true)?.streets[0].moves).toEqual([`Бомб-пот: все по ${stackText(20, 10)}`, `P2: ${stackText(12, 10)}, олл-ин`])
+  })
+
+  it('«История»: пометка в списке, шапка — взнос вместо блайндов, первый круг — взнос; прошлая раздача — так же', () => {
+    const s = play(t, [mark(true), start('p0', deck)], false)
+    const end = play(s, [fold('p1')], false)
+    expect(end.hand).toBeNull()
+    const history = keepHand([], finishedHand(s, end))
+    expect(historyList(history.map(savedOf))[0].bomb).toBe(true)
+    const view = historyHandView(savedOf(history[0]))
+    expect(view.head).toBe('Холдем, без лимита · бомб-пот, взнос 20')
+    expect(view.streets[0]).toMatchObject({ label: 'До флопа', moves: ['Бомб-пот: все по 20', 'P2: 12, олл-ин'] })
+    expect(view.streets.map((x) => x.label)).not.toContain('Префлоп')
+    expect(view.rounds[0]).toEqual({ label: 'До флопа', moves: ['Бомб-пот: все по 20', 'P2: 12, олл-ин'] })
+    expect(lastHandRecord(end)?.rounds[0]).toEqual({ label: 'До флопа', moves: ['Бомб-пот: все по 20', 'P2: 12, олл-ин'] })
+    expect(tableView(end, 'p0', 0).bomb).toBeNull()
+  })
+
+  it('обычная раздача — без плашки и пометки; перед третьей — «следующая — бомб-пот» сама, по «каждые 3»', () => {
+    const second = play(t, [start('p0', deck)], false)
+    expect(second.hand?.bomb).toBeUndefined()
+    const v = tableView(second, 'p1', 0)
+    expect(v.bomb).toBeNull()
+    expect(v.bombNext).toBe(false) // вторая — следом
+    expect(liveHandView(second)?.streets[0].label).toBe('Префлоп')
+    let s = second
+    while (s.hand && s.hand.toAct !== -1) s = play(s, [fold(s.hand.seats[s.hand.toAct].id)], false)
+    const history = keepHand([], finishedHand(second, s))
+    expect(historyList(history.map(savedOf))[0]).not.toHaveProperty('bomb')
+    expect(historyHandView(savedOf(history[0])).head).toMatch(/блайнды 5\/10$/)
+    const next = play(s, [start('p0', deck)], false)
+    // Идёт вторая — следующая, третья, бомб-пот: строка у всех и во время раздачи
+    expect(tableView(next, 'p2', 0)).toMatchObject({ bomb: null, bombNext: true })
   })
 })
 
