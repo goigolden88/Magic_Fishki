@@ -45,8 +45,10 @@ import { parseTheme, type Theme } from './theme'
 // причине; лимит раздачи стола вечера (EveningTable.limit) тоже может быть 'fixed'
 // Формат 13 (#334, Р-123): в своей «Быстрой комнате» — фикс-лимит холдема и омахи (variant.limit 'fixed'); копии 6–12
 // читаются так же. Приложение до формата 13 такую комнату молча отбросило бы (parseQuickRoom) — поэтому формат новый
+// Формат 14 (#335, Р-124): в описании своей игры — круг стола без карт (0 в board); копии 8–13 читаются так же.
+// Приложение до формата 14 такую игру молча выбросило бы из копии (parseOwnGames) — поэтому формат новый
 export const BACKUP_APP = 'magic_fishki'
-export const BACKUP_FORMAT = 13
+export const BACKUP_FORMAT = 14
 
 export type Backup = {
   app: typeof BACKUP_APP

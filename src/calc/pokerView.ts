@@ -25,7 +25,7 @@ import { handBlinds as tableBlinds, type SavedHand } from './evenings'
 import { handMoney, handNet, handPositions, positionLabels, type HandMoney } from './handResult'
 import { isOwnGameId } from '../poker/ownGame'
 import { limitText } from './ownGameForm'
-import { boardAtOf, handText } from './handText'
+import { boardAtOf, handText, noNewCards, streetOpen } from './handText'
 import { runBoards, type RunBoardView } from './pokerRuns'
 import { MUCK_DECIDING_NOTE, muckDeciding } from './pokerMuck'
 import {
@@ -216,6 +216,21 @@ export const STAGE_LABELS: Record<Stage, string> = {
   showdown: 'Торги закрыты',
 }
 
+// Подписи круга своей игры без новых карт стола (#335, Р-124): за столом — «Тёрн — торги без карт», в ходе раздачи
+// и истории — «Тёрн — без новых карт»
+export const NO_CARDS_STAGE = 'торги без карт'
+export const NO_CARDS_STREET = 'без новых карт'
+
+// Круг раздачи за столом; круг своей игры без новых карт стола (Р-124) — с NO_CARDS_STAGE
+function stageLabelOf(hand: Hand): string {
+  const rounds = hand.cards?.game.rounds
+  const label = STAGE_LABELS[hand.stage]
+  if (!rounds || hand.stage === 'showdown') return label
+  const streets = rounds.map((r) => r.street)
+  const i = streets.indexOf(hand.stage)
+  return i >= 0 && noNewCards(streets, boardAtOf(rounds), i) ? `${label} — ${NO_CARDS_STAGE}` : label
+}
+
 // now — время сервера (телефон поправляет свои часы по присланному с столом, useRoom);
 // bets — свои быстрые ставки этого телефона (Р-62)
 export function tableView(table: TableState, meId: string, now: number, bets: QuickBets = QUICK_BETS_DEFAULT): TableView {
@@ -308,7 +323,7 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
     isHost,
     hostName: host?.name ?? '',
     stage: hand?.stage ?? null,
-    stageLabel: hand ? STAGE_LABELS[hand.stage] : table.paused ? 'Перерыв' : 'Между раздачами',
+    stageLabel: hand ? stageLabelOf(hand) : table.paused ? 'Перерыв' : 'Между раздачами',
     handNumber: hand?.number ?? table.handCount,
     pot: hand ? hand.seats.reduce((sum, s) => sum + s.committed, 0) : 0,
     pots: hand ? potsView(table, nameOf) : [],
@@ -897,11 +912,13 @@ function timeOf(ms: number): string {
 function streetsOf(h: HistoryHand, blinds: { sb: number; bb: number } | null, bb: number | null = null): HistoryStreet[] {
   const record = h.record
   const runs = record?.runs && record.runs.length > 1 ? record.runs.map((r) => r.board) : null
-  return streetsFrom(h, record?.board ?? [], runs, record?.game.rounds, handMoney(h, blinds), bb)
+  const showdown = Object.keys(record?.hands ?? {}).length > 0
+  return streetsFrom(h, record?.board ?? [], runs, record?.game.rounds, handMoney(h, blinds), bb, showdown ? 'showdown' : null)
 }
 
 // Улицы раздачи по её ходам, общим картам (boards — все борды, когда прогнали несколько раз) и описанию игры;
-// bb — суммы ходов в ББ (Р-62), null — в фишках
+// bb — суммы ходов в ББ (Р-62), null — в фишках; reached — до какого круга раздача дошла наверняка: идёт — её
+// круг, вскрытие — 'showdown' (все), неизвестно — null
 function streetsFrom(
   h: HistoryHand,
   first: Card[],
@@ -909,6 +926,7 @@ function streetsFrom(
   gameRounds: GameRound[] | undefined,
   money: HandMoney | null,
   bb: number | null,
+  reached: Stage | null,
 ): HistoryStreet[] {
   const seats = h.record?.seats ?? h.live?.seats ?? []
   const log = h.record?.log ?? h.live?.log ?? []
@@ -917,13 +935,19 @@ function streetsFrom(
   // Улицы и карт стола к каждой — по описанию игры раздачи (своя игра, #224); у живых карт — как в холдеме
   const rounds = Array.isArray(gameRounds) && gameRounds.length > 0 ? gameRounds : null
   const boardAt = rounds ? boardAtOf(rounds) : BOARD_AT
+  const streets = rounds ? rounds.map((r) => r.street) : STREETS
+  // Круг без новых карт (Р-124) без ходов — только если раздача до него дошла (streetOpen): карты стола открывались
+  // дальше (у прогонов — на первом борде), вскрытие или стол сейчас на нём (reached)
+  const opened = boards ? boards[0].length : board.length
+  const at0 = reached === 'showdown' ? streets.length : reached ? streets.indexOf(reached) : -1
   const out: HistoryStreet[] = []
-  for (const street of rounds ? rounds.map((r) => r.street) : STREETS) {
+  streets.forEach((street, i) => {
     const moves = log.filter((e) => e.street === street).map((e) => `${names.get(e.playerId) ?? 'Ушёл'}: ${moveText(e, bb)}`)
     const at = boardAt[street]
-    if (street !== 'preflop' && moves.length === 0 && board.length < at) continue
-    out.push({ label: STAGE_LABELS[street], board: board.slice(0, at), pot: money?.potAt[street] ?? null, moves })
-  }
+    if (street !== 'preflop' && moves.length === 0 && (board.length < at || !streetOpen(streets, boardAt, i, opened, at0))) return
+    const label = noNewCards(streets, boardAt, i) ? `${STAGE_LABELS[street]} — ${NO_CARDS_STREET}` : STAGE_LABELS[street]
+    out.push({ label, board: board.slice(0, at), pot: money?.potAt[street] ?? null, moves })
+  })
   return out
 }
 
@@ -947,7 +971,7 @@ export function liveHandView(table: TableState, inBB = false): LiveHandView | nu
     const cards = hand.cards
     const boards = cards?.boards && cards.boards.length > 1 ? cards.boards : null
     const money = handMoney(h, { sb: hand.sb, bb: hand.bb })
-    const streets = streetsFrom(h, cards?.board ?? [], boards, cards?.game.rounds, money, inBB ? hand.bb : null)
+    const streets = streetsFrom(h, cards?.board ?? [], boards, cards?.game.rounds, money, inBB ? hand.bb : null, hand.stage)
     return { number: hand.number, ended: false, bb: hand.bb, streets, boards }
   }
   const last = table.lastHand

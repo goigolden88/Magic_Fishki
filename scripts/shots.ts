@@ -1213,6 +1213,26 @@ async function ownGamesStep(d: Device): Promise<void> {
     if (!savedPre) throw new Error('нет редактора своей игры')
     await d.waitText('5 карт, ровно 2 из руки · стол 2-1-1 · 1 карта стола с руками · пот-лимит · хай/лоу 9 · до 9 игроков')
     await d.shot('05l-svoi-igry-kurshevel')
+    // Круг без карт (#335): «Холдем с паузой» — круги 3-0-2; во втором круге «0 · без карт», в третьем — «2». Без
+    // сохранения — «Отмена»
+    await d.click('Добавить игру')
+    await d.waitFor('.own-editor input')
+    await d.type('.own-editor input', 'Холдем с паузой')
+    await ownRoundClick(d, 1, '0')
+    await ownRoundClick(d, 2, '2')
+    await d.waitText('0 — круг торгов без новых карт')
+    await d.waitText('За столом — до 10 игроков')
+    const noCards = await d.eval<string>(`(() => {
+      const rows = [...document.querySelectorAll('.own-editor .own-round')]
+      const on = rows.map((r) => r.querySelector('button[aria-pressed="true"]')?.innerText.split('\\n')[0].trim() ?? '?')
+      const zero = rows[1]?.querySelector('button')?.innerText.replace(/\\s+/g, ' ').trim()
+      return on.join('-') + ' · ' + zero
+    })()`)
+    if (noCards !== '3-0-2 · 0 без карт') throw new Error(`круги в редакторе — «${noCards}», а не «3-0-2 · 0 без карт»`)
+    await choicesFit(d, 'Свои игры: круг без карт')
+    await d.shot('05n-svoya-igra-krug-bez-kart')
+    await ownEditorClick(d, 'Отмена')
+    await d.waitText('Добавить игру')
     // Готовые игры (#332): «Добавить игру» → «Куршевель» — поля и название заполнены, под рядом описание; без
     // сохранения — «Отмена»
     await d.click('Добавить игру')
@@ -1262,6 +1282,20 @@ async function ownFieldClick(d: Device, legend: string, label: string): Promise<
     return true
   })()`)
   if (!done) throw new Error(`нет кнопки «${label}» в поле «${legend}» редактора своей игры`)
+  await sleep(100)
+}
+
+// Кнопка в круге стола редактора своей игры (#335) — по номеру круга (с 0) и первой строке надписи: у «0» вторая
+// строка — «без карт»
+async function ownRoundClick(d: Device, round: number, label: string): Promise<void> {
+  const done = await d.eval<boolean>(`(() => {
+    const row = document.querySelectorAll('.own-editor .own-round')[${round}]
+    const button = row && [...row.querySelectorAll('button')].find((b) => b.innerText.split('\\n')[0].trim() === ${JSON.stringify(label)})
+    if (!button || button.disabled) return false
+    button.click()
+    return true
+  })()`)
+  if (!done) throw new Error(`нет кнопки «${label}» в круге ${round + 1} редактора своей игры`)
   await sleep(100)
 }
 

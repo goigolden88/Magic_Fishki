@@ -58,7 +58,9 @@ import type { AutoStart, CardBack, Felt, MuckMode, Settings, TableState } from '
 // 34 — фикс-лимит (#333, Р-123): у своей игры limit 'fixed', у раздачи hand.limit 'fixed' и счёт полных ставок
 //      круга (hand.raises)
 // 35 — фикс-лимит у холдема и омахи (#334, Р-123): settings.limit 'fixed' у стола; у холдема действует только он
-export const PROTOCOL_VERSION = 35
+// 36 — круг торгов без новых карт у своей игры (#335, Р-124): 0 в круге описания (settings.games, board) и круг
+//      с count 0 в описании раздачи; телефон до 36 такое описание не пропустил бы проверкой
+export const PROTOCOL_VERSION = 36
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 

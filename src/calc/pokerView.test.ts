@@ -482,6 +482,48 @@ describe('ход раздачи по касанию банка (#258)', () => {
   })
 })
 
+describe('круг без новых карт (#335, Р-124): за столом и в ходе раздачи', () => {
+  const pause: OwnGame = { id: 'own-pause', name: 'Холдем с паузой', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 0, 2], limit: 'nolimit' }
+  // Хедз-ап: кнопка p0, сдача с p1
+  const deck = stackedDeck([['2c', '7d'], ['Ah', 'Ad']], ['7s', '8s', '9d', 'Td', 'Js'])
+  const flop = () => play(newTable(['p0', 'p1'], { cards: 'phones', games: [pause], game: pause.id }), [start('p0', deck), call('p0'), check('p1')], false)
+
+  it('на флопе круга без карт в ходе раздачи ещё нет; на нём — «Тёрн — без новых карт», за столом — «Тёрн — торги без карт»', () => {
+    const s = flop()
+    expect(tableView(s, 'p0', 0).stageLabel).toBe('Флоп')
+    expect(liveHandView(viewFor(s, 'p1'))?.streets.map((x) => x.label)).toEqual(['Префлоп', 'Флоп'])
+    const turn = play(s, [check('p1'), check('p0')], false)
+    expect(turn.hand?.stage).toBe('turn')
+    expect(tableView(turn, 'p0', 0).stageLabel).toBe('Тёрн — торги без карт')
+    expect(tableView(viewFor(turn, 'p1'), 'p1', 0).stageLabel).toBe('Тёрн — торги без карт')
+    // Ходов на тёрне ещё нет, а раздача на нём — круг показан
+    const streets = liveHandView(viewFor(turn, 'p1'))?.streets
+    expect(streets?.map((x) => x.label)).toEqual(['Префлоп', 'Флоп', 'Тёрн — без новых карт'])
+    expect(streets?.[2]).toMatchObject({ board: ['7s', '8s', '9d'], moves: [] })
+    const river = play(turn, [check('p1'), check('p0')], false)
+    expect(tableView(river, 'p0', 0).stageLabel).toBe('Ривер')
+    expect(liveHandView(viewFor(river, 'p1'))?.streets[2].moves).toEqual(['P1: чек', 'P0: чек'])
+  })
+
+  it('кончилась пасом на флопе — в ходе прошлой раздачи тёрна нет', () => {
+    const s = play(flop(), [raise('p1', 20), fold('p0')], false)
+    const v = liveHandView(viewFor(s, 'p1'))
+    expect(v?.ended).toBe(true)
+    expect(v?.streets.map((x) => x.label)).toEqual(['Префлоп', 'Флоп'])
+  })
+
+  it('олл-ин на флопе — тёрн без ходов, ривер с картами', () => {
+    const s = play(flop(), [allin('p1'), call('p0')], false)
+    const v = liveHandView(viewFor(s, 'p1'))
+    expect(v?.streets.map((x) => [x.label, x.moves.length, x.board.length])).toEqual([
+      ['Префлоп', 2, 0],
+      ['Флоп', 2, 3],
+      ['Тёрн — без новых карт', 0, 3],
+      ['Ривер', 0, 5],
+    ])
+  })
+})
+
 describe('экран стола: время на ход, перерыв, раздача «сама»', () => {
   const timed = () => newTable(['p0', 'p1', 'p2'], { turnSeconds: 30, autoStart: 'fast' })
 

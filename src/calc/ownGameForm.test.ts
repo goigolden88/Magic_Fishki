@@ -14,7 +14,9 @@ import {
   OWN_GAME_NEW,
   OWN_LIMIT_LABELS,
   OWN_LOW_LABELS,
+  OWN_NO_CARDS_LABEL,
   OWN_PRESETS,
+  OWN_ROUNDS_HINT,
   ownFormError,
   ownGameFormOf,
   ownGameLine,
@@ -24,6 +26,7 @@ import {
   preBoardChoices,
   putOwnGame,
   removeOwnGame,
+  roundCardChoices,
   upChoices,
   withDeck,
   withHiLo,
@@ -148,16 +151,40 @@ describe('форма своей игры (#225)', () => {
     expect(withDeck({ ...OMAHA6, deck: 36, order: 'shortdeck' }, 52)).toMatchObject({ deck: 52, order: 'standard' })
   })
 
-  it('круги стола: «+ круг» — в одну карту, до трёх кругов и пяти карт; «− круг» — пока кругов больше одного', () => {
+  it('круги стола: «+ круг» — в одну карту, до трёх кругов; при пяти картах стола — круг без карт (#335); «− круг» — пока кругов больше одного', () => {
     const flop = { ...OMAHA6, board: [3] }
     expect(withRound(flop).board).toEqual([3, 1])
     expect(canAddRound({ ...OMAHA6, board: [3, 1, 1] })).toBe(false)
-    expect(canAddRound({ ...OMAHA6, board: [3, 2] })).toBe(false)
-    expect(withRound({ ...OMAHA6, board: [3, 2] }).board).toEqual([3, 2])
+    expect(withRound({ ...OMAHA6, board: [3, 1, 1] }).board).toEqual([3, 1, 1])
+    // Пять карт стола, кругов два — «+ круг» доступен, новый круг — без карт
+    expect(canAddRound({ ...OMAHA6, board: [3, 2] })).toBe(true)
+    expect(withRound({ ...OMAHA6, board: [3, 2] }).board).toEqual([3, 2, 0])
+    expect(ownFormError(withRound({ ...OMAHA6, board: [3, 2] }))).toBeNull()
     expect(withoutRound(OMAHA6).board).toEqual([3, 1])
     expect(canRemoveRound(flop)).toBe(false)
     expect(withoutRound(flop).board).toEqual([3])
     expect(withRoundCards(OMAHA6, 1, 2).board).toEqual([3, 2, 1])
+  })
+
+  it('круг без карт (#335, Р-124): кнопки «0 · 1 · 2 · 3», «0» — «без карт»; подпись под полем; строка «стол 3-0-2»', () => {
+    expect(roundCardChoices()).toEqual([0, 1, 2, 3])
+    expect(OWN_NO_CARDS_LABEL).toBe('без карт')
+    expect(OWN_ROUNDS_HINT).toBe('0 — круг торгов без новых карт')
+    const pause = withRoundCards({ ...OWN_GAME_NEW, name: 'Холдем с паузой' }, 1, 0)
+    expect(pause.board).toEqual([3, 0, 1])
+    // 3 + 0 + 1 = 4 — годится; 3-0-2 — тоже
+    expect(ownFormError(pause)).toBeNull()
+    const full = withRoundCards(pause, 2, 2)
+    expect(full.board).toEqual([3, 0, 2])
+    expect(ownFormError(full)).toBeNull()
+    expect(ownGameLine(full)).toBe('2 карты, любые из руки · стол 3-0-2 · без лимита · до 10 игроков')
+    // Три круга — «+ круг» недоступен и с кругом без карт
+    expect(canAddRound(full)).toBe(false)
+    // Без карт во всех кругах, кроме одного из двух карт, — карт стола мало, ошибка под кругами
+    expect(ownFormError(withRoundCards(withRoundCards(full, 0, 0), 2, 2))).toEqual({
+      field: 'board',
+      text: '„Холдем с паузой“: карт стола — от 3 до 5, а не 2',
+    })
   })
 
   it('строки: игра в списке и места за столом', () => {
@@ -238,8 +265,9 @@ describe('форма своей игры (#225)', () => {
     // 1 и 3-1-1 — шесть карт стола
     expect(ownFormError(withPreBoard(OMAHA6, 1))).toEqual({ field: 'board', text: '„Омаха-6“: карт стола — от 3 до 5, а не 6' })
     expect(boardCount(one)).toBe(5)
-    expect(canAddRound({ ...one, board: [2, 1] })).toBe(true)
-    expect(canAddRound({ ...one, board: [3, 1] })).toBe(false)
+    expect(withRound({ ...one, board: [2, 1] }).board).toEqual([2, 1, 1])
+    // 1 и 3-1 — уже пять: новый круг — без карт (#335)
+    expect(withRound({ ...one, board: [3, 1] }).board).toEqual([3, 1, 0])
     expect(fromHandAllowed({ board: [3], preBoard: 1 }, 1)).toBe(true)
     expect(ownSeatsLine({ ...one, hole: 7 })).toBe('За столом — до 6 игроков')
   })

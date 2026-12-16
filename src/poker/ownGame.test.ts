@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { random } from '../calc/allInOdds'
+import { allInOdds, random } from '../calc/allInOdds'
 import { HOLDEM, OMAHA, SHORT_DECK, type Card } from './cards'
 import { deckFor, HOLDEM_GAME, isDeckOf, OMAHA_GAME, SHORT_DECK_GAME, shuffle, type GameDef } from './game'
 import { ownGameDef, ownGameError, ownGamesError, parseOwnGames, seatsFor, type OwnGame } from './ownGame'
@@ -159,15 +159,42 @@ describe('своя игра: отказы описания', () => {
     expect(bad({ hole: 5, fromHand: 5, board: [3] })).toBeNull()
   })
 
-  it('карт стола 2 и 6; круг из 0 и из 4 карт; четыре круга', () => {
+  it('карт стола 2 и 6; круг из −1 и из 4 карт; четыре круга', () => {
     expect(bad({ board: [2] })).toBe('„Своя омаха“: карт стола — от 3 до 5, а не 2')
     expect(bad({ board: [3, 3] })).toBe('„Своя омаха“: карт стола — от 3 до 5, а не 6')
-    expect(bad({ board: [0, 3] })).toBe('„Своя омаха“: в круге стола — от 1 до 3 карт')
-    expect(bad({ board: [4, 1] })).toBe('„Своя омаха“: в круге стола — от 1 до 3 карт')
+    expect(bad({ board: [-1, 3] })).toBe('„Своя омаха“: в круге стола — от 0 до 3 карт')
+    expect(bad({ board: [4, 1] })).toBe('„Своя омаха“: в круге стола — от 0 до 3 карт')
     expect(bad({ board: [1, 1, 1, 1] })).toBe('„Своя омаха“: кругов карт стола — от 1 до 3')
     expect(bad({ board: [] })).toBe('„Своя омаха“: кругов карт стола — от 1 до 3')
     expect(bad({ board: [1, 1, 1] })).toBeNull()
     expect(bad({ board: [2, 3] })).toBeNull()
+  })
+
+  it('круг без карт (#335, Р-124): 0 в круге годится; кругов — по-прежнему 1–3, всего карт стола — 3–5', () => {
+    expect(bad({ board: [3, 0, 2] })).toBeNull()
+    expect(bad({ board: [0, 3] })).toBeNull()
+    expect(bad({ board: [0, 0, 3] })).toBeNull()
+    expect(bad({ board: [3, 2, 0] })).toBeNull()
+    expect(bad({ board: [3, 0, 0] })).toBeNull()
+    // Кругов — не больше трёх и с кругом без карт
+    expect(bad({ board: [3, 0, 1, 1] })).toBe('„Своя омаха“: кругов карт стола — от 1 до 3')
+    // Всего — от 3 до 5: круг без карт карт не прибавляет
+    expect(bad({ board: [0] })).toBe('„Своя омаха“: карт стола — от 3 до 5, а не 0')
+    expect(bad({ board: [2, 0] })).toBe('„Своя омаха“: карт стола — от 3 до 5, а не 2')
+    expect(bad({ board: [3, 3, 0] })).toBe('„Своя омаха“: карт стола — от 3 до 5, а не 6')
+    // С картой с руками (#331): 1 + 0-2-0 = 3
+    expect(bad({ preBoard: 1, board: [0, 2, 0] })).toBeNull()
+    expect(bad({ preBoard: 1, board: [0, 1, 0] })).toBe('„Своя омаха“: карт стола — от 3 до 5, а не 2')
+    // «Ровно N» — со стола 5 − N, круг без карт не в счёт
+    expect(bad({ hole: 4, fromHand: 2, board: [3, 0] })).toBeNull()
+    expect(bad({ hole: 4, fromHand: 1, board: [3, 0] })).toBe('„Своя омаха“: из руки ровно 1 — нужно карт стола 4, а их 3')
+    expect(bad({ hole: 4, fromHand: 1, board: [3, 0, 1] })).toBeNull()
+    expect(ownGameDef({ ...OWN_HOLDEM, board: [3, 0, 2] }).rounds.slice(1)).toEqual([
+      { street: 'flop', deal: [{ kind: 'board', count: 3 }] },
+      { street: 'turn', deal: [{ kind: 'board', count: 0 }] },
+      { street: 'river', deal: [{ kind: 'board', count: 2 }] },
+    ])
+    expect(seatsFor({ ...OWN_OMAHA, hole: 7, board: [3, 0, 2] })).toBe(6)
   })
 
   it('открытых (#226): меньше 0, не меньше карт на руках, не целое — отказ; 0 и нет поля — годится', () => {
@@ -232,7 +259,7 @@ describe('своя игра: отказы описания', () => {
     expect(bad({ flip: 1 })).toBe('В описании своей игры лишнее поле «flip»')
     expect(bad({ hole: '4' })).toBe('„Своя омаха“: карт на руках — от 2 до 7')
     expect(bad({ board: '3,1,1' })).toBe('„Своя омаха“: кругов карт стола — от 1 до 3')
-    expect(bad({ board: [3, '1', 1] })).toBe('„Своя омаха“: в круге стола — от 1 до 3 карт')
+    expect(bad({ board: [3, '1', 1] })).toBe('„Своя омаха“: в круге стола — от 0 до 3 карт')
     expect(ownGameError(null)).toBe('Своя игра — не описание игры')
     expect(ownGameError([OWN_OMAHA])).toBe('Своя игра — не описание игры')
     expect(bad({ id: 'omaha6' })).toBe('Своя игра без верного id')
@@ -391,6 +418,86 @@ describe.each(MODES)('стол со своими играми (%s)', (_, rt) => 
     expect(runs).toHaveLength(2)
     for (const r of runs ?? []) expect(r.board).toHaveLength(5)
     expect(Object.values(s.lastHand?.payouts ?? {}).reduce((a, b) => a + b, 0)).toBe(2000)
+  })
+
+  describe('круг торгов без новых карт (#335, Р-124): «Холдем с паузой», стол 3-0-2', () => {
+    const pause: OwnGame = { ...OWN_HOLDEM, id: 'own-pause', name: 'Холдем с паузой', board: [3, 0, 2] }
+    // Хедз-ап: кнопка p0, сдача с p1. У p1 — тройка королей, у p0 — пара дам
+    const P1: Card[] = ['Kc', 'Kd']
+    const P0: Card[] = ['Qc', 'Qd']
+    const BOARD: Card[] = ['Ks', '7c', '3d', '8h', '4s']
+    const deck = () => stackedDeck([P1, P0], BOARD)
+    const flop = (settings: Partial<Settings> = {}) =>
+      play(newTable(['p0', 'p1'], own(pause, settings)), [start('p0', deck()), call('p0'), check('p1')], rt)
+
+    it('после флопа — торги без новых карт, затем две карты; банк — сильнейшему', () => {
+      let s = flop()
+      expect(s.hand?.stage).toBe('flop')
+      expect(s.hand?.cards?.board).toEqual(BOARD.slice(0, 3))
+      s = play(s, [check('p1'), check('p0')], rt)
+      // Тёрн — круг торгов, а карт не прибавилось
+      expect(s.hand?.stage).toBe('turn')
+      expect(s.hand?.cards?.board).toEqual(BOARD.slice(0, 3))
+      expect(s.hand?.toAct).not.toBe(-1)
+      s = play(s, [{ from: 'p1', msg: { type: 'act', action: { type: 'raise', to: 20 } } }, call('p0')], rt)
+      expect(s.hand?.stage).toBe('river')
+      expect(s.hand?.cards?.board).toEqual(BOARD)
+      const done = checkDown(s, rt)
+      const record = done.lastHand?.record
+      expect(record?.board).toEqual(BOARD)
+      expect(record?.log.filter((e) => e.street === 'turn').map((e) => e.type)).toEqual(['raise', 'call'])
+      expect(record?.hands).toEqual({ p1: 'Тройка, короли', p0: 'Пара, дамы' })
+      expect(done.lastHand?.payouts).toEqual({ p1: 60 })
+    })
+
+    it('пас на круге без карт — «Докрутить борд» показывает две карты ривера', () => {
+      const s = play(flop(), [check('p1'), check('p0'), { from: 'p1', msg: { type: 'act', action: { type: 'raise', to: 20 } } }, fold('p0')], rt)
+      expect(s.hand).toBeNull()
+      expect(s.lastHand?.record?.board).toEqual(BOARD.slice(0, 3))
+      expect(s.lastHand?.runout).toEqual(BOARD.slice(3))
+    })
+
+    it('олл-ин на флопе, до круга без карт: стол досдаётся до конца, шансы на ва-банке — с флопа', () => {
+      const s = play(flop(), [allin('p1'), call('p0')], rt)
+      const record = s.lastHand?.record
+      expect(record?.board).toEqual(BOARD)
+      expect(record?.hands).toEqual({ p1: 'Тройка, короли', p0: 'Пара, дамы' })
+      expect(s.lastHand?.payouts).toEqual({ p1: 2000 })
+      const odds = allInOdds(record!)
+      expect(odds?.street).toBe('flop')
+      expect(odds?.players.map((p) => p.id)).toEqual(['p0', 'p1'])
+    })
+
+    it('олл-ин на самом круге без карт — досдаётся ривер', () => {
+      const s = play(flop(), [check('p1'), check('p0'), allin('p1'), call('p0')], rt)
+      expect(s.lastHand?.record?.board).toEqual(BOARD)
+      expect(allInOdds(s.lastHand!.record!)?.street).toBe('turn')
+    })
+
+    it('«Прогнать несколько раз» (Р-58) с флопа: у каждого борда флоп общий и свои две карты', () => {
+      const choose = (from: string): Step => ({ from, msg: { type: 'runChoice', times: 2 } })
+      const s = play(flop({ maxRuns: 2 }), [allin('p1'), call('p0'), choose('p0'), choose('p1')], rt)
+      const runs = s.lastHand?.record?.runs
+      expect(runs).toHaveLength(2)
+      for (const r of runs ?? []) {
+        expect(r.board).toHaveLength(5)
+        expect(r.board.slice(0, 3)).toEqual(BOARD.slice(0, 3))
+      }
+      expect(Object.values(s.lastHand?.payouts ?? {}).reduce((a, b) => a + b, 0)).toBe(2000)
+    })
+
+    it('круг без карт — последним (3-2-0): олл-ин на тёрне — стол полный, прогнать больше одного раза нечего', () => {
+      const last: OwnGame = { ...pause, id: 'own-last', board: [3, 2, 0] }
+      const t = newTable(['p0', 'p1'], own(last, { maxRuns: 2 }))
+      let s = play(t, [start('p0', deck()), call('p0'), check('p1'), check('p1'), check('p0')], rt)
+      expect(s.hand?.stage).toBe('turn')
+      expect(s.hand?.cards?.board).toEqual(BOARD)
+      s = play(s, [allin('p1'), call('p0')], rt)
+      expect(s.runVote).toBeNull()
+      expect(s.lastHand?.record?.runs).toBeUndefined()
+      expect(s.lastHand?.record?.board).toEqual(BOARD)
+      expect(s.lastHand?.payouts).toEqual({ p1: 2000 })
+    })
   })
 
   it('«Микс» (Р-57): батон предлагает свою игру стола; чужой id — отказ; после смены — её колода и лимит', () => {

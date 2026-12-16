@@ -7,7 +7,7 @@
 import type { Street } from '../poker/hand'
 import type { HistoryHand } from '../poker/history'
 import type { SavedHand } from './evenings'
-import { boardAtOf } from './handText'
+import { boardAtOf, streetOpen } from './handText'
 import { handClass } from './botRanges'
 import { classIndex, parseRange } from './rangeText'
 import { historyList, type HistoryItem } from './pokerView'
@@ -42,15 +42,21 @@ const STREETS: Street[] = ['preflop', 'flop', 'turn', 'river']
 // Порядок позиций в выборе — от кнопки по кругу, как подписи мест (positionLabels)
 const POSITION_ORDER = ['BTN', 'BTN/SB', 'SB', 'BB', 'UTG', 'UTG+1', 'UTG+2', 'UTG+3', 'MP', 'LJ', 'HJ', 'CO']
 
-// До какой улицы дошла: последняя, к которой на столе хватает карт (своя игра, #224 — по её кругам)
+// До какой улицы дошла: последняя, к которой на столе хватает карт (своя игра, #224 — по её кругам); круг без новых
+// карт (Р-124) — если до него дошли: ходы на нём, карты дальше или вскрытие (streetOpen)
 function streetOf(h: HistoryHand): Street | null {
   const record = h.record
   if (!record || !Array.isArray(record.board)) return null
   const rounds = Array.isArray(record.game?.rounds) && record.game.rounds.length > 0 ? record.game.rounds : null
   const at = boardAtOf(rounds ?? [])
   const streets = rounds ? rounds.map((r) => r.street) : STREETS
+  const log = Array.isArray(record.log) ? record.log : []
+  const moved = Math.max(-1, ...log.map((e) => streets.indexOf(e.street)))
+  const showdown = Object.keys(record.hands ?? {}).length > 0
   let reached: Street = 'preflop'
-  for (const s of streets) if (at[s] <= record.board.length) reached = s
+  streets.forEach((s, i) => {
+    if (streetOpen(streets, at, i, record.board.length, showdown ? streets.length : moved)) reached = s
+  })
   return reached
 }
 
