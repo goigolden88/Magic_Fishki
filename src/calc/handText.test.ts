@@ -61,6 +61,33 @@ describe('своя игра (#224): выгрузка и история назы�
   })
 })
 
+describe('фикс-лимит (#333): лимит раздачи — из стола вечера', () => {
+  const game: OwnGame = { id: 'own-fix', name: 'Холдем фикс', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'fixed' }
+  const t = newTable(['p0', 'p1'], { cards: 'phones', games: [game], game: game.id })
+  const hole = [
+    ['2c', '7d'],
+    ['Ah', 'Ad'],
+  ]
+  const deck = stackedDeck(hole, ['7s', '8s', '9d', 'Td', 'Js'])
+  const pass = [check('p1'), check('p0')]
+  // До флопа: P0 — рейз до 20 (ровно малая ставка сверху), P1 — колл
+  const s = play(t, [start('p0', deck), raise('p0', 20), call('p1'), ...pass, ...pass, ...pass], false)
+  const hand = s.lastHand as HistoryHand
+  const one = savedHands(roomEvening('KQ7MZP', s, 'p0'), [hand], new Map([[hand.number, hole[1]]]))[0]
+
+  it('стол вечера помнит фикс-лимит', () => {
+    expect(one.table?.limit).toBe('fixed')
+  })
+
+  it('выгрузка: «Limit», в скобках — ставки BB/2 BB, а не блайнды', () => {
+    expect(handText(one).split('\n')[0]).toMatch(/^PokerStars Hand #\d+0001: Холдем фикс Limit \(10\/20\) - /)
+  })
+
+  it('«История»: раздача подписана «фикс-лимит»', () => {
+    expect(historyHandView(one).head).toBe('Холдем фикс, фикс-лимит · блайнды 5/10')
+  })
+})
+
 describe('карта стола с руками (#331, «Куршевель»): выгрузка, история и шансы на ва-банке', () => {
   const game: OwnGame = { id: 'own-k', name: 'Куршевель', hole: 5, fromHand: 2, deck: 52, order: 'standard', preBoard: 1, board: [2, 1, 1], limit: 'pot' }
   const t = newTable(['p0', 'p1'], { cards: 'phones', games: [game], game: game.id })

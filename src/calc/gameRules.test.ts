@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gameRules, hiLoRule, RULE_DECK_36, RULE_HI_LO, RULE_LOW_STRAIGHT_36, RULE_POT, RULE_PRE_BOARD, RULE_SHORT_ORDER } from './gameRules'
+import { gameRules, hiLoRule, RULE_DECK_36, RULE_FIXED, RULE_HI_LO, RULE_LOW_STRAIGHT_36, RULE_POT, RULE_PRE_BOARD, RULE_SHORT_ORDER } from './gameRules'
 import { HELP_VALUES, helpSections } from '../screens/helpText'
 import { ownGameError, type OwnGame } from '../poker/ownGame'
 import { OWN_PRESETS, ownGameOf as ownGameOfForm, withLowMax } from './ownGameForm'
@@ -131,6 +131,16 @@ describe('правила игры за столом (#277)', () => {
     ])
     expect(RULE_PRE_BOARD).toBe('1 карта стола сдаётся с руками и открыта до первых торгов')
     expect(gameRules(own({ board: [2, 1, 1] }))?.lines).not.toContain(RULE_PRE_BOARD)
+  })
+
+  it('своя с фикс-лимитом (#333): строка о ставках по BB стола; в турнире — словами «BB» и «2 BB»', () => {
+    expect(gameRules(own({ name: 'Холдем фикс', limit: 'fixed' }))?.lines).toEqual([RULE_FIXED(10), 'За столом — до 10 игроков'])
+    expect(RULE_FIXED(10)).toBe(
+      'Фикс-лимит: ставка и рейз — ровно 10 на первых кругах и 20 на последних; за круг — ставка и три повышения, вдвоём — без потолка',
+    )
+    expect(gameRules({ ...own({ limit: 'fixed' }), sb: 50, bb: 100 })?.lines[0]).toContain('ровно 100 на первых кругах и 200 на последних')
+    expect(gameRules({ ...own({ limit: 'fixed' }), format: 'tournament' })?.lines[0]).toContain('ровно BB на первых кругах и 2 BB на последних')
+    expect(gameRules(own({ limit: 'pot' }))?.lines).not.toContain(RULE_FIXED(10))
   })
 
   it('своя: стол 3-1-1 — как в холдеме, 2-2-1 и один круг — строкой', () => {
