@@ -23,7 +23,9 @@ export type OwnGame = {
   fromHand: 'any' | number // «любые» из руки и стола или «ровно N» из руки (N от 1 до меньшего из hole и 5)
   deck: 52 | 36
   order: OwnOrder // старшинство комбинаций
-  board: number[] // карт стола по кругам после раздачи рук: 1–3 круга, в каждом 1–3, всего 3–5
+  // Карт стола по кругам после раздачи рук: 1–3 круга, в каждом 0–3, всего (с картой с руками) 3–5. 0 (#335, Р-124) —
+  // круг торгов без новых карт; приложение до него такое описание не пропускает — отсюда новые протокол и копия
+  board: number[]
   limit: Limit
   // Хай/лоу (#227): банк пополам старшей руке и лоу «восьмёрка или лучше»; только с колодой 52. Нет поля — без
   // хай/лоу: так пишется и «нет», чтобы описание без хай/лоу читали телефоны и копии до #227
@@ -46,6 +48,8 @@ export const OWN_NAME_MAX = 24
 export const OWN_HOLE_MIN = 2
 export const OWN_HOLE_MAX = 7
 export const OWN_ROUNDS_MAX = 3
+// Карт в круге стола: 0 — круг торгов без новых карт (#335, Р-124)
+export const OWN_ROUND_MIN = 0
 export const OWN_ROUND_MAX = 3
 export const OWN_BOARD_MIN = 3
 export const OWN_BOARD_MAX = 5
@@ -99,7 +103,9 @@ export function ownGameError(x: unknown): string | null {
   if (!Array.isArray(g.board) || g.board.length < 1 || g.board.length > OWN_ROUNDS_MAX) {
     return `${name}: кругов карт стола — от 1 до ${OWN_ROUNDS_MAX}`
   }
-  if (!g.board.every((n) => isInt(n) && n >= 1 && n <= OWN_ROUND_MAX)) return `${name}: в круге стола — от 1 до ${OWN_ROUND_MAX} карт`
+  if (!g.board.every((n) => isInt(n) && n >= OWN_ROUND_MIN && n <= OWN_ROUND_MAX)) {
+    return `${name}: в круге стола — от ${OWN_ROUND_MIN} до ${OWN_ROUND_MAX} карт`
+  }
   // Всего карт стола — с картой, сданной с руками (#331)
   const board = boardTotal(g as Pick<OwnGame, 'board' | 'preBoard'>)
   if (board < OWN_BOARD_MIN || board > OWN_BOARD_MAX) return `${name}: карт стола — от ${OWN_BOARD_MIN} до ${OWN_BOARD_MAX}, а не ${board}`

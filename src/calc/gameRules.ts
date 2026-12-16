@@ -85,8 +85,19 @@ function fromHandLine(n: number, likeOmaha: boolean): string {
   return `Рука — ${fromHandText(n)} и ${5 - n} со стола${likeOmaha ? ', как в омахе' : ''}`
 }
 
-// «Стол: после раздачи — 2 карты, затем 2 и 1»; один круг — «…, других кругов нет»
+// «Стол: после раздачи — 2 карты, затем 2 и 1»; один круг — «…, других кругов нет».
+// Круг без карт (#335, Р-124) — словами: «3 карты, затем торги без новых карт, затем 2»; первым — «ещё торги без карт»
 function boardLine(board: number[]): string {
+  if (board.includes(0)) {
+    let counted = false
+    const parts = board.map((n, i) => {
+      if (n === 0) return i === 0 ? 'ещё торги без карт' : 'торги без новых карт'
+      const text = counted ? String(n) : holeText(n)
+      counted = true
+      return text
+    })
+    return `Стол: после раздачи — ${parts.join(', затем ')}`
+  }
   const [first, ...rest] = board
   const after = rest.length > 0 ? `затем ${rest.join(' и ')}` : 'других кругов нет'
   return `Стол: после раздачи — ${holeText(first)}, ${after}`

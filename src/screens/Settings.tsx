@@ -43,8 +43,10 @@ import {
   OWN_FIXED_HINT,
   OWN_LIMIT_LABELS,
   OWN_LOW_LABELS,
+  OWN_NO_CARDS_LABEL,
   OWN_ORDER_LABELS,
   OWN_PRESETS,
+  OWN_ROUNDS_HINT,
   ownFormError,
   ownGameFormOf,
   ownGameLine,
@@ -55,6 +57,7 @@ import {
   preBoardLabel,
   putOwnGame,
   removeOwnGame,
+  roundCardChoices,
   upChoices,
   withDeck,
   withHiLo,
@@ -76,7 +79,6 @@ import {
   OWN_HOLE_MIN,
   OWN_NAME_MAX,
   OWN_PREFIX,
-  OWN_ROUND_MAX,
   preBoardOf,
   upOf,
   type OwnGame,
@@ -1041,8 +1043,8 @@ function OwnGamesCard({ games, onChange }: { games: OwnGame[]; onChange: (games:
   )
 }
 
-// Кнопка выбора поля своей игры: выбранная — главного цвета
-function Pick(props: { on: boolean; disabled?: boolean; onClick: () => void; children: string }) {
+// Кнопка выбора поля своей игры: выбранная — главного цвета; sub — подпись второй строкой («0» / «без карт», #335)
+function Pick(props: { on: boolean; disabled?: boolean; onClick: () => void; children: string; sub?: string }) {
   return (
     <button
       type="button"
@@ -1052,12 +1054,12 @@ function Pick(props: { on: boolean; disabled?: boolean; onClick: () => void; chi
       onClick={props.onClick}
     >
       {props.children}
+      {props.sub && <span className="pick-sub"> {props.sub}</span>}
     </button>
   )
 }
 
 const OWN_HOLES = Array.from({ length: OWN_HOLE_MAX - OWN_HOLE_MIN + 1 }, (_, i) => OWN_HOLE_MIN + i)
-const OWN_ROUND_CARDS = Array.from({ length: OWN_ROUND_MAX }, (_, i) => i + 1)
 
 // Правка одной своей игры: поля кнопками, как в форме комнаты; ошибка — под своим полем, «Сохранить» тогда
 // неактивна. onDelete null — игра ещё не сохранена. presets — ряд «Готовые игры» (#332): только у новой игры;
@@ -1190,8 +1192,13 @@ function OwnGameEditor(props: {
         {form.board.map((cards, i) => (
           <div key={i} className="row own-round">
             <span>Круг {i + 1}</span>
-            {OWN_ROUND_CARDS.map((n) => (
-              <Pick key={n} on={cards === n} onClick={() => setForm(withRoundCards(form, i, n))}>
+            {roundCardChoices().map((n) => (
+              <Pick
+                key={n}
+                on={cards === n}
+                sub={n === 0 ? OWN_NO_CARDS_LABEL : undefined}
+                onClick={() => setForm(withRoundCards(form, i, n))}
+              >
                 {String(n)}
               </Pick>
             ))}
@@ -1214,6 +1221,7 @@ function OwnGameEditor(props: {
           Круги — после раздачи рук, в каждом свои торги; всего карт стола от {OWN_BOARD_MIN} до {OWN_BOARD_MAX}
           {preBoardOf(form) > 0 ? ', вместе с картой с руками' : ''}. «3, 1, 1» — флоп, тёрн и ривер.
         </p>
+        <p className="muted">{OWN_ROUNDS_HINT}</p>
         {warn('board')}
       </fieldset>
 

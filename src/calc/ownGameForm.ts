@@ -7,6 +7,8 @@ import {
   OWN_BOARD_MAX,
   OWN_GAMES_MAX,
   OWN_PRE_BOARD_MAX,
+  OWN_ROUND_MAX,
+  OWN_ROUND_MIN,
   OWN_ROUNDS_MAX,
   ownGameError,
   preBoardOf,
@@ -240,17 +242,28 @@ export function withPreBoard(form: OwnGameForm, count: number): OwnGameForm {
   return count > 0 ? { ...rest, preBoard: Math.min(count, OWN_PRE_BOARD_MAX) } : rest
 }
 
-// «+ круг» — ещё круг в одну карту: кругов не больше OWN_ROUNDS_MAX, карт стола — не больше OWN_BOARD_MAX
+// Карт в круге стола — кнопки «0 · 1 · 2 · 3»; 0 (#335, Р-124) — круг торгов без новых карт, под кнопкой «без карт»
+export function roundCardChoices(): number[] {
+  return Array.from({ length: OWN_ROUND_MAX - OWN_ROUND_MIN + 1 }, (_, i) => OWN_ROUND_MIN + i)
+}
+
+export const OWN_NO_CARDS_LABEL = 'без карт'
+// Подпись под полем «Карты стола по кругам»
+export const OWN_ROUNDS_HINT = '0 — круг торгов без новых карт'
+
+// «+ круг» — пока кругов меньше OWN_ROUNDS_MAX (#335: и при полном столе — тогда круг без карт)
 export function canAddRound(form: OwnGameForm): boolean {
-  return form.board.length < OWN_ROUNDS_MAX && boardCount(form) < OWN_BOARD_MAX
+  return form.board.length < OWN_ROUNDS_MAX
 }
 
 export function canRemoveRound(form: OwnGameForm): boolean {
   return form.board.length > 1
 }
 
+// Новый круг — в одну карту; карт стола уже OWN_BOARD_MAX — без карт (#335)
 export function withRound(form: OwnGameForm): OwnGameForm {
-  return canAddRound(form) ? { ...form, board: [...form.board, 1] } : form
+  if (!canAddRound(form)) return form
+  return { ...form, board: [...form.board, boardCount(form) < OWN_BOARD_MAX ? 1 : 0] }
 }
 
 export function withoutRound(form: OwnGameForm): OwnGameForm {

@@ -51,7 +51,27 @@ export function boardAtOf(rounds: GameRound[]): Record<Street, number> {
   return at
 }
 
-const pad = (n: number, w = 2) => String(n).padStart(w, '0')
+// Улица без ходов открыта (#335): к ней хватает карт стола; круг без новых карт (Р-124) — только если раздача до него
+// дошла: карты открывались дальше или улица не дальше reached (индекс в streets последней, до которой дошла
+// наверняка: вскрытие — все). Иначе все спасовали раньше — круга не было
+export function streetOpen(
+  streets: Street[],
+  boardAt: Record<Street, number>,
+  i: number,
+  boardLength: number,
+  reached: number,
+): boolean {
+  const at = boardAt[streets[i]]
+  if (boardLength < at) return false
+  return !noNewCards(streets, boardAt, i) || boardLength > at || i <= reached
+}
+
+// Круг без новых карт стола (Р-124): к нему на столе столько же карт, сколько к прошлому; префлоп — не он
+export function noNewCards(streets: Street[], boardAt: Record<Street, number>, i: number): boolean {
+  return i > 0 && boardAt[streets[i]] === boardAt[streets[i - 1]]
+}
+
+const pad =(n: number, w = 2) => String(n).padStart(w, '0')
 
 // Дата по часам телефона: 2026/11/06 21:15:00
 function dateText(ms: number): string {
@@ -177,12 +197,13 @@ export function handText(saved: SavedHand): string {
 
   let street = 0 // индекс в streets
   const folded = new Map<string, Street>()
-  // Улица стола: «*** FLOP *** [Ah Kd 2c]», дальше — прежние карты и новые: «*** TURN *** [Ah Kd 2c] [7s]»
+  // Улица стола: «*** FLOP *** [Ah Kd 2c]», дальше — прежние карты и новые: «*** TURN *** [Ah Kd 2c] [7s]».
+  // Круг без новых карт (Р-124) — только прежние, без пустых скобок: «*** TURN *** [Ah Kd 2c]»
   const streetLine = (head: string, s: Street, cards: Card[]) => {
     const at = boardAt[s]
     const before = boardAt[streets[streets.indexOf(s) - 1]] ?? 0
-    if (cards.length < at) return `*** ${head} ***`
-    if (before === 0) return `*** ${head} *** ${cardsText(cards.slice(0, at))}`
+    if (cards.length < at || at === 0) return `*** ${head} ***`
+    if (before === 0 || before === at) return `*** ${head} *** ${cardsText(cards.slice(0, at))}`
     return `*** ${head} *** ${cardsText(cards.slice(0, before))} ${cardsText(cards.slice(before, at))}`
   }
   const nextStreet = () => {
@@ -212,13 +233,20 @@ export function handText(saved: SavedHand): string {
     streetBet.set(e.playerId, Math.max(before, e.bet))
     max = Math.max(max, e.bet)
   }
-  // Ва-банк до ривера — остальные улицы открываются без ходов
-  while (street < streets.length - 1 && board.length >= boardAt[streets[street + 1]]) nextStreet()
-  // Прогнали несколько раз — оставшиеся улицы каждого борда, как у покер-румов: «*** FIRST FLOP ***», «*** SECOND TURN ***»
+  // Ва-банк до ривера — остальные улицы открываются без ходов; круг без новых карт (Р-124) — если до него дошли:
+  // карты дальше или вскрытие (у прогонов — карты дальше на первом борде)
+  const reached = Object.keys(record?.hands ?? {}).length > 0 ? streets.length : street
+  const opened = runs ? runs[0].board.length : board.length
+  while (street < streets.length - 1 && board.length >= boardAt[streets[street + 1]] && streetOpen(streets, boardAt, street + 1, opened, reached)) {
+    nextStreet()
+  }
+  // Прогнали несколько раз — оставшиеся улицы каждого борда, как у покер-румов: «*** FIRST FLOP ***», «*** SECOND TURN ***»;
+  // круг без новых карт — общий для бордов, отдельной строкой у каждого не пишется
   runs?.forEach((run, b) => {
     for (let k = street + 1; k < streets.length; k++) {
       const s = streets[k]
       if (run.board.length < boardAt[s]) break
+      if (noNewCards(streets, boardAt, k)) continue
       lines.push(streetLine(`${RUN_ORDINALS[b]} ${s.toUpperCase()}`, s, run.board))
     }
   })
