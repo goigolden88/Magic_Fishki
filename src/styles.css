@@ -3891,6 +3891,30 @@ input.bet-range::-moz-range-thumb {
   margin: 0 0 0.4rem;
 }
 
+/* Шаг выбора карт (#340): свои карты кнопками — касание отмечает; отмеченная — рамкой и фоном, как выбранный цвет заметки */
+.pick-cards {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem;
+  margin: 0 0 0.4rem;
+}
+
+button.pick-card {
+  display: grid;
+  place-items: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0.2rem;
+  border: 2px solid transparent;
+  background: none;
+}
+
+button.pick-card.on {
+  border-color: var(--gold);
+  background: var(--picked);
+}
+
 .dock-note {
   margin: 0.3rem 0 0;
   font-size: 0.85rem;

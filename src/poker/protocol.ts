@@ -66,7 +66,10 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 // 38 — бомб-пот (#338, Р-126): настройка стола bombPot при создании и в tableSettings (null — выключить), сообщение
 //      ведущего «в следующей раздаче» (bombNext) и отметка в столе (bombNext); у раздачи и записи — взнос (bomb),
 //      в журнале раздачи — записями 'ante', блайндов в ней нет
-export const PROTOCOL_VERSION = 38
+// 39 — открыть свои закрытые (#340, Р-127): у своей игры поле reveal (settings.games), шаг flip в описании раздачи;
+//      пауза выбора карт в столе (cardPick), ответ выбирающего (pickCards), открытия в раздаче (cards.reveals) и записи
+//      (record.reveals). Телефон до 39 описание с reveal не пропустил бы проверкой
+export const PROTOCOL_VERSION = 39
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 
@@ -152,6 +155,9 @@ export type ClientBody =
   | { type: 'runChoice'; times: number }
   // «Мак по выбору» (#286): решающий на паузе muckVote — «Показать» (show: true) или «Сбросить»; один раз
   | { type: 'muck'; show: boolean }
+  // Шаг выбора карт (#340): выбирающий на паузе cardPick — номера своих закрытых карт по порядку сдачи, ровно
+  // cardPick.count; один раз
+  | { type: 'pickCards'; cards: number[] }
 
 export type ClientMessage = ClientBody & { v: number }
 

@@ -75,6 +75,7 @@ import type { Street } from '../poker/hand'
 import { mixView, type MixView } from '../calc/pokerMix'
 import { boardTag, runView, type RunView } from '../calc/pokerRuns'
 import { muckView, type MuckView } from '../calc/pokerMuck'
+import { pickView, togglePick, type PickView } from '../calc/pokerPick'
 import { runsText } from '../calc/quickRoom'
 import { gameFromTable, gameFromTournament } from '../calc/pokerGame'
 import { deckOf, faceOf, lookClass, lookOf, suitClass } from '../calc/pokerLook'
@@ -409,6 +410,7 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
   const mix = mixView(table, me, room.serverNow()) // «Микс» (#166) — между раздачами, над кнопками ведущего
   const runs = runView(table, me, room.serverNow()) // «Сколько раз прогнать» (#167) — вместо полосы «Ждём хода»
   const muck = muckView(table, me, room.serverNow()) // «Мак по выбору» (#286) — пауза после раздачи, над кнопками ведущего
+  const pick = pickView(table, me, room.serverNow()) // шаг выбора карт (#340) — пауза между кругами, вместо «Ждём хода»
   // Копия раздач (#114) — со своими картами каждой раздачи (Р-54): к ответу истории они уже запомнены,
   // до записи раздачи — и на устройстве (#239): перезагрузка посреди раздачи их не теряет
   const evening = roomEvening(code, table, me)
@@ -524,7 +526,11 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
           />
         )}
         {runs && <RunDock run={runs} online={room.online} onChoose={(times) => room.send({ type: 'runChoice', times })} />}
+        {pick && (
+          <PickDock key={v.handNumber} pick={pick} online={room.online} onPick={(cards) => room.send({ type: 'pickCards', cards })} />
+        )}
         {!runs &&
+          !pick &&
           (dock === 'wait' || autoMove !== null) &&
           (showPreActions(v.actions) || autoMove !== null ? (
             <PreActionsDock line={waitLine(v)} pre={pre} onToggle={toggle} />
@@ -726,6 +732,57 @@ export function MuckDock(props: { muck: MuckView; online: boolean; onAnswer: (sh
         </button>
       </div>
       <p className="muted dock-note">Соперники ваших карт не видели · не ответите — карты откроются</p>
+    </section>
+  )
+}
+
+// Шаг выбора карт (#340, Р-127) — внизу экрана в паузе между кругами торгов: выбирающему — свои карты (касание отмечает
+// закрытую), «Готово» и отсчёт; ответ уходит один раз. Ответил или не выбирает — строка с отсчётом. Не ответил —
+// откроются первые закрытые по порядку
+export function PickDock(props: { pick: PickView; online: boolean; onPick: (cards: number[]) => void }) {
+  const { pick, online, onPick } = props
+  const [picked, setPicked] = useState<number[]>([])
+  if (!pick.canChoose || !pick.cards) {
+    return (
+      <p className="dock wait-strip">
+        {pick.line} · {pick.left} с
+      </p>
+    )
+  }
+  return (
+    <section className="dock pick-dock">
+      <p className="dock-title">
+        {pick.line} · {pick.left} с
+      </p>
+      <div className="pick-cards">
+        {pick.cards.map((c, i) => {
+          const closed = pick.closed.includes(i)
+          const on = picked.includes(i)
+          return (
+            <button
+              key={c}
+              type="button"
+              className={on ? 'pick-card on' : 'pick-card'}
+              aria-pressed={on}
+              disabled={!closed}
+              onClick={() => setPicked((p) => togglePick(p, i, pick.closed, pick.count))}
+            >
+              <PlayingCard card={c} size="mid" seen={!closed} />
+            </button>
+          )
+        })}
+      </div>
+      <div className="dock-row">
+        <button
+          type="button"
+          className="big primary grow"
+          disabled={!online || picked.length !== pick.count}
+          onClick={() => onPick([...picked].sort((a, b) => a - b))}
+        >
+          Готово
+        </button>
+      </div>
+      <p className="muted dock-note">Карты увидят все · не выберете — откроются первые по порядку</p>
     </section>
   )
 }

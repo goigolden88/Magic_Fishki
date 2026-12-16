@@ -87,7 +87,13 @@ export type HandCards = {
   boards?: Card[][]
   // Борды раздачи (#336, Р-125): 2–5 — из описания игры или переданное при старте (бомб-пот); один — поля нет
   boardCount?: number
+  // Открытия шага flip (#340, Р-127): кто какие свои карты открыл и после какого круга торгов, по порядку. Не журнал
+  // ходов hand.log: его длина — счётчик хода для таймера. Открытий не было — поля нет
+  reveals?: Reveal[]
 }
+
+// Открытие своих закрытых (#340): street — круг торгов, после которого открыли; cards — номера карт по порядку сдачи
+export type Reveal = { street: Street; playerId: string; cards: number[] }
 
 // Сколько бордов у раздачи: нет поля — один
 export function boardsOf(cards: HandCards): number {
@@ -154,9 +160,11 @@ export function newCards(game: GameDef, deck: Card[], ids: string[], boards = bo
 }
 
 // Сдать следующий круг описания. order — игроки в раздаче по кругу от первого после кнопки,
-// сбросившие уже пропущены
-export function dealRound(cards: HandCards, order: string[]): void {
-  const round = cards.game.rounds[cards.dealt]
+// сбросившие уже пропущены. picks (#340) — выбор шага flip: игрок открывает ровно эти свои закрытые; кого в нём
+// нет — первые закрытые по порядку (выбора не было: торгов дальше нет, олл-ин)
+export function dealRound(cards: HandCards, order: string[], picks: Record<string, number[]> = {}): void {
+  const index = cards.dealt
+  const round = cards.game.rounds[index]
   if (!round) return
   cards.dealt++
   for (const step of round.deal) {
@@ -178,9 +186,14 @@ export function dealRound(cards: HandCards, order: string[]): void {
         }
       }
     } else {
+      // Открытие (#340): после круга торгов перед этим; каждое — в список открытий раздачи
+      const street = cards.game.rounds[index - 1]?.street ?? round.street
       for (const id of order) {
         const closed = cards.hole[id].map((_, i) => i).filter((i) => !cards.open[id].includes(i))
-        cards.open[id].push(...closed.slice(0, step.count))
+        const opened = Object.hasOwn(picks, id) ? picks[id] : closed.slice(0, step.count)
+        if (opened.length === 0) continue
+        cards.open[id].push(...opened)
+        ;(cards.reveals ??= []).push({ street, playerId: id, cards: [...opened] })
       }
     }
   }
@@ -239,6 +252,8 @@ export function runOutTimes(cards: HandCards, order: string[], runs: number): Ca
 export function boardRunout(cards: HandCards, order: string[]): Card[] {
   if (boardLeft(cards) === 0 || boardsOf(cards) > 1) return []
   const copy: HandCards = { ...cards, deck: [...cards.deck], hole: {}, open: {}, board: [...cards.board] }
+  // Открытия копии (#340) — своим списком: досдача на копии не пишет в раздачу
+  if (cards.reveals) copy.reveals = [...cards.reveals]
   for (const id of order) {
     copy.hole[id] = [...(cards.hole[id] ?? [])]
     copy.open[id] = [...(cards.open[id] ?? [])]
