@@ -2079,7 +2079,89 @@ async function pickOnly(cdp: Cdp): Promise<void> {
         }
       })
     }
+    // #341: редактор — «Открыть свои карты»: обязательно после круга 1 и по желанию (09s)
+    await screen('Свои игры: открыть свои карты', size, async () => {
+      await openSettings(d, 'Покер онлайн и стол')
+      await d.click('Добавить игру')
+      await d.waitFor('.own-editor input')
+      await d.type('.own-editor input', 'Холдем с открытием')
+      const picked = await d.eval<boolean>(`(() => {
+        const field = [...document.querySelectorAll('.own-editor fieldset')].find((f) => f.querySelector('legend')?.innerText.trim() === 'Открыть свои карты')
+        const button = field && [...field.querySelectorAll('button')].find((b) => b.innerText.trim().startsWith('1'))
+        if (!button) return false
+        button.click()
+        return true
+      })()`)
+      if (!picked) throw new Error('нет кнопки «1» в «Открыть свои карты»')
+      await d.waitText('После префлопа каждый открывает 1 карту')
+      await d.click('По желанию — в свой ход')
+      await sleep(200)
+      const checked = await d.eval<boolean>(`[...document.querySelectorAll('.own-editor input[type="checkbox"]')].some((x) => x.checked && x.parentElement.innerText.includes('По желанию'))`)
+      if (!checked) throw new Error('галочка «По желанию — в свой ход» не отмечена')
+      await choicesFit(d, 'Свои игры: открыть свои карты')
+      await d.eval(`([...document.querySelectorAll('.own-editor legend')].find((l) => l.innerText.trim() === 'Открыть свои карты').scrollIntoView({ block: 'center' }), true)`)
+      await sleep(300)
+      await d.shot('09s-svoya-igra-otkryt')
+      await ownEditorClick(d, 'Отмена')
+    })
+    // #341: стол своей игры с «открыть по желанию» — мой ход, одна карта уже открыта (рамка «видна всем»), над панелью
+    // хода «Открыть карту» (09t); касание — мои карты кнопками, открытая неактивна (09u). Замер полосы (pickFit)
+    await screen('Комната: открыть карту в свой ход', size, async () => {
+      const table = await flipTable()
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), true)`)
+      await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(table)}), true`)
+      await d.goto(`#/poker/${SHOW_CODE}`)
+      await d.waitText('Открыть карту')
+      await sleep(1500) // раздача долетела
+      const seen = await d.eval<number>(`document.querySelectorAll('.seat.big .playing-card.seen, .seat.me .playing-card.seen').length`)
+      if (seen < 1) throw new Error('открытая карта у меня не помечена')
+      await pickFit(d, '.flip-dock')
+      await d.tableShot('09t-otkryt-v-svoy-hod')
+      await d.eval(`([...document.querySelectorAll('.flip-dock button')].find((b) => b.innerText.trim() === 'Открыть карту').click(), true)`)
+      await d.waitText('Какую карту открыть всем?')
+      await sleep(300)
+      await pickFit(d, '.flip-dock')
+      await d.tableShot('09u-kakuyu-otkryt')
+    })
   }
+}
+
+// Комната своей игры с «открыть по желанию» (#341), вид моего телефона: префлоп, мой ход, первую карту я уже открыл
+async function flipTable(): Promise<unknown> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const own = await load('ownGame.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const game = { id: 'own-flip', name: 'Холдем с открытием', hole: 3, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'pot', flipAny: true }
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off', games: [game], game: game.id }
+  const created = table.createTable('host', 'Аня', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  send('me', { type: 'sit', name: 'Борис' })
+  send('gosha', { type: 'sit', name: 'Гоша' })
+  let seed = 341
+  const bytes = (b: Uint8Array) => {
+    for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+    return b
+  }
+  send('host', { type: 'start' }, rules.shuffle(rules.deckFor(own.ownGameDef(game)), bytes))
+  for (let i = 0; i < 6 && state.hand && state.hand.seats[state.hand.toAct]?.id !== 'me'; i++) {
+    const seat = state.hand.seats[state.hand.toAct]
+    send(seat.id, { type: 'act', action: { type: state.hand.currentBet > seat.bet ? 'call' : 'check' } })
+  }
+  if (state.hand?.seats[state.hand.toAct]?.id !== 'me') throw new Error('мой ход не настал')
+  send('me', { type: 'show', cards: [0] })
+  return table.viewFor(state, 'me')
 }
 
 // Полоса выбора карт (#340) на экране: видна, целиком в окне, надписи не вылезают, кнопки — от 44 px и карты одного

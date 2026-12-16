@@ -413,6 +413,10 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
   const muck = muckView(table, me, room.serverNow()) // «Мак по выбору» (#286) — пауза после раздачи, над кнопками ведущего
   const pick = pickView(table, me, room.serverNow()) // шаг выбора карт (#340) — пауза между кругами, вместо «Ждём хода»
   const flip = flipView(table, me) // открыть по желанию (#341) — в свой ход над панелью хода
+  // Выбор карты открыт — для этого хода и этих закрытых карт; открыл, сходил или раздача сменилась — снова кнопка
+  const flipKey = flip ? `${v.handNumber}-${v.stage}-${table.hand?.log.length ?? 0}-${flip.closed.join()}` : null
+  const [flipOpen, setFlipOpen] = useState<string | null>(null)
+  const flipChoosing = flipKey !== null && flipOpen === flipKey
   // Копия раздач (#114) — со своими картами каждой раздачи (Р-54): к ответу истории они уже запомнены,
   // до записи раздачи — и на устройстве (#239): перезагрузка посреди раздачи их не теряет
   const evening = roomEvening(code, table, me)
@@ -515,14 +519,15 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
 
         {dock === 'turn' && v.actions && autoMove === null && flip && v.myCards && (
           <FlipDock
-            key={`${v.handNumber}-${flip.closed.join()}`}
             flip={flip}
             cards={v.myCards}
             online={room.online}
+            choosing={flipChoosing}
+            setChoosing={(on) => setFlipOpen(on ? flipKey : null)}
             onFlip={(cards) => room.send({ type: 'show', cards })}
           />
         )}
-        {dock === 'turn' && v.actions && autoMove === null && (
+        {dock === 'turn' && v.actions && autoMove === null && !flipChoosing && (
           // Свой ход и новый минимум — сумма снова с минимума
           <ActionsCard
             key={`${v.handNumber}-${v.stage}-${v.actions.raise?.min ?? ''}`}
@@ -750,9 +755,16 @@ export function MuckDock(props: { muck: MuckView; online: boolean; onAnswer: (sh
 // Открыть по желанию (#341, Р-127) — в свой ход над панелью хода: «Открыть карту»; касание — мои карты (закрытые —
 // кнопками), касание карты — подтверждение «Открыть K♠ всем? Обратно не закрыть» → карта открыта всем, ход — мой.
 // Открытые у меня помечены, как открытые по описанию (seen)
-export function FlipDock(props: { flip: FlipView; cards: Card[]; online: boolean; onFlip: (cards: number[]) => void }) {
-  const { flip, cards, online, onFlip } = props
-  const [choosing, setChoosing] = useState(false)
+// Пока выбираю карту (choosing) — панели хода нет: выбор и «Не открывать» вместо неё, стол не ужимается
+export function FlipDock(props: {
+  flip: FlipView
+  cards: Card[]
+  online: boolean
+  choosing: boolean
+  setChoosing: (on: boolean) => void
+  onFlip: (cards: number[]) => void
+}) {
+  const { flip, cards, online, choosing, setChoosing, onFlip } = props
   if (!choosing) {
     return (
       <section className="dock flip-dock">
