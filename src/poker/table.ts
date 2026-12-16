@@ -20,8 +20,10 @@ import {
   type GameDef,
   type GameId,
   type Limit,
+  type Reveal,
 } from './game'
-import { act, awardPots, awardRuns, dealOrder, startHand, type Hand, type HandLogEntry } from './hand'
+import { PICK_MS, PICK_WAIT, pickError, type CardPick } from './cardPick'
+import { act, awardPots, awardRuns, dealOrder, dealStreet, pickAhead, picking, startHand, type Hand, type HandLogEntry } from './hand'
 import { addHand, type Hud } from './hud'
 import { isOwnGameId, ownGameDef, ownGamesError, type OwnGame, type TableGameId } from './ownGame'
 import { isMixShare, MIX_VOTE_MS, mixPasses, type MixResult, type MixShare, type MixVote } from './mix'
@@ -290,6 +292,9 @@ export type HandRecord = {
   // (hands, best, lows, lowBest, у бордов — тоже) другим телефонам не приходят (recordFor). Мака не было
   // (и у записей до #279) — поля нет
   mucked?: string[]
+  // Открытия своих закрытых (#340, Р-127): кто какие карты открыл и после какого круга торгов, по порядку (как
+  // cards.reveals раздачи); открытые видны всем — и в shown. Открытий не было (и у записей до #340) — поля нет
+  reveals?: Reveal[]
 }
 
 export type PotSplit = { hi: string[]; lo: string[] }
@@ -348,6 +353,9 @@ export type TableState = {
   runVote?: RunVote | null
   // «Мак по выбору» (#286): идущая пауза выбора после раздачи; у столов до него поля нет — нет
   muckVote?: MuckVote | null
+  // Шаг «игрок выбирает свои карты» (#340, Р-127): идущая пауза выбора между кругами торгов; у столов до него поля
+  // нет — нет. Телефону — только свой ответ (viewFor)
+  cardPick?: CardPick | null
   // «Перемешать места» (#316): итог розыгрыша кнопки — до начала следующей раздачи; у столов до него поля нет — нет
   seatDraw?: SeatDraw | null
   // Бомб-пот (#338): ведущий сказал «в следующей раздаче» (bombNext) — снимается, когда раздача началась. Нет — поля нет
@@ -398,7 +406,7 @@ export function createTable(
 export function handle(state: TableState, from: string, message: unknown, now: number, deck?: Card[]): Result {
   if (!isRecord(message) || message.v !== PROTOCOL_VERSION) return { ok: false, error: VERSION_ERROR }
   const next = structuredClone(state)
-  const error = apply(next, from, message as ClientBody, now, deck) ?? autoAway(next) ?? settle(next, now)
+  const error = apply(next, from, message as ClientBody, now, deck) ?? advance(next, now)
   if (error) return { ok: false, error }
   closeVote(next, now)
   closeMuck(next, now)
@@ -408,13 +416,19 @@ export function handle(state: TableState, from: string, message: unknown, now: n
   return { ok: true, state: next }
 }
 
+// Ход раздачи после любой перемены: за отошедших в турнире (autoAway), пауза выбора карт (#340, runPick), раздача
+// банков (settle). Ошибка — строка
+function advance(state: TableState, now: number): string | null {
+  return autoAway(state) ?? runPick(state, now) ?? settle(state, now)
+}
+
 // Ближайший срок стола — истечение хода, раздача «сама», закрытие ребая, пока его ждут (#94), или
-// конец голосования «Микса» (#166), выбора «сколько раз прогнать» (#167) или паузы «Мак по выбору» (#286); нет — null.
-// По нему сервер ставит будильник
+// конец голосования «Микса» (#166), выбора «сколько раз прогнать» (#167), паузы «Мак по выбору» (#286) или паузы
+// выбора карт (#340); нет — null. По нему сервер ставит будильник
 export function nextDeadline(state: TableState): number | null {
   const t = state.settings.tournament
   const rebuyCloses = t && state.tournament && alone(state) ? rebuyClosesAt(t, state.tournament) : null
-  const votes = [state.mixVote?.deadline, state.runVote?.deadline, state.muckVote?.deadline]
+  const votes = [state.mixVote?.deadline, state.runVote?.deadline, state.muckVote?.deadline, state.cardPick?.deadline]
   const times = [state.turn?.deadline, state.nextHandAt, rebuyCloses, ...votes].filter((x): x is number => typeof x === 'number')
   return times.length > 0 ? Math.min(...times) : null
 }
@@ -456,6 +470,14 @@ export function onTime(state: TableState, now: number, deck?: Card[]): TableStat
     clock(next, now)
     return next
   }
+  // Пауза выбора карт (#340) — и в «Перерыв»: не ответившим — по умолчанию, сдаётся следующий круг
+  const pick = state.cardPick
+  if (pick && now >= pick.deadline) {
+    const next = structuredClone(state)
+    if (advance(next, now)) return null
+    clock(next, now)
+    return next
+  }
   const hand = state.hand
   const turn = state.turn
   if (hand && turn && now >= turn.deadline && sameTurn(turn, hand) && !state.paused) {
@@ -476,8 +498,8 @@ export function onTime(state: TableState, now: number, deck?: Card[]): TableStat
     const next = structuredClone(state)
     next.nextHandAt = null
     // Не начать (меньше двоих с фишками, перерыв) — раздача «сама» стоит до ведущего. Турнир (#323): первые по кругу
-    // отошедшие ходят сразу (autoAway)
-    if (!next.paused && start(next, deck, now) === null && autoAway(next) === null) settle(next, now)
+    // отошедшие ходят сразу (autoAway); бомб-пот с открытием после первого круга (#340) — сразу пауза выбора
+    if (!next.paused && start(next, deck, now) === null) advance(next, now)
     clock(next, now)
     return next
   }
@@ -501,7 +523,7 @@ function expire(state: TableState, now: number): string | null {
     goOut(state, p)
     delete timeouts[id]
   }
-  return autoAway(state) ?? settle(state, now)
+  return advance(state, now)
 }
 
 // Игрок встал: в кэше (#323) — с номером последней сданной раздачи (вернётся после новой — с выбором) и без отметок;
@@ -646,6 +668,12 @@ export function viewFor(table: TableState, playerId: string | null): TableState 
     cards.deck = []
     for (const id of Object.keys(cards.hole)) if (id !== playerId) cards.hole[id] = publicCards(cards, id)
   }
+  // Пауза выбора карт (#340): чужой выбор до её конца не виден — только свой ответ
+  const pick = view.cardPick
+  if (pick) {
+    const mine = playerId !== null && Object.hasOwn(pick.answers, playerId) ? pick.answers[playerId] : undefined
+    pick.answers = mine && playerId !== null ? { [playerId]: mine } : {}
+  }
   const last = view.lastHand
   if (last?.record && closed) last.record = recordFor(last.record, playerId)
   return view
@@ -765,6 +793,8 @@ function apply(state: TableState, from: string, msg: ClientBody, now: number, de
       return chooseRuns(state, from, msg.times)
     case 'muck':
       return answerMuck(state, from, msg.show)
+    case 'pickCards':
+      return pickCards(state, from, msg.cards, now)
     default:
       return 'Неизвестное сообщение — обновите приложение'
   }
@@ -1116,6 +1146,7 @@ function endTournament(state: TableState, now: number): string | null {
 
 function skip(state: TableState): string | null {
   const hand = state.hand
+  if (hand && picking(hand)) return PICK_WAIT
   if (!hand || hand.toAct === -1) return 'Нет хода, который можно пропустить'
   const seat = hand.seats[hand.toAct]
   return act(hand, seat.id, { type: seat.bet < hand.currentBet ? 'fold' : 'check' })
@@ -1262,6 +1293,7 @@ function settle(state: TableState, now: number): string | null {
     ...(boardsOf(cards) > 1 ? { boards: boardsOf(cards) } : {}),
     ...(first.split ? { lows: first.lows ?? {}, lowBest: first.lowBest ?? {}, split: first.split } : {}),
     ...(mucked.length > 0 ? { mucked } : {}),
+    ...(cards.reveals ? { reveals: cards.reveals } : {}),
   }
   // «Мак по выбору» (#286): банк уже отдан, решающие — в hidden и mucked; пауза — до finishHand, чтобы раздача «сама»
   // не взвелась раньше её конца (autoReady)
@@ -1270,6 +1302,53 @@ function settle(state: TableState, now: number): string | null {
   }
   finishHand(state, hand, winners, payouts, now, record)
   if (runout.length > 0 && state.lastHand) state.lastHand.runout = runout
+  return null
+}
+
+// Шаг «игрок выбирает свои карты» (#340, Р-127). Торги круга закрылись, а следующий круг описания начинается шагом
+// выбора (picking) — пауза: выбирают все, кто в раздаче, по кругу от первого после баттона, срок PICK_MS. Конец —
+// ответили все, кого ждут, или вышел срок: не ответившим — по умолчанию (первые закрытые), сдаётся следующий круг
+// с выбором (dealStreet), первый ход нового круга — с полным сроком (clock). Не ждут вне сети и отошедших в турнире.
+// «Перерыв» срок не останавливает; запас времени (#223) не тратится: хода нет
+function runPick(state: TableState, now: number): string | null {
+  const hand = state.hand
+  if (!hand || !picking(hand)) {
+    if (state.cardPick) state.cardPick = null
+    return null
+  }
+  let pick = state.cardPick
+  if (!pick || pick.hand !== hand.number) {
+    const step = pickAhead(hand) as NonNullable<ReturnType<typeof pickAhead>>
+    pick = { hand: hand.number, kind: 'reveal', count: step.count, deadline: now + PICK_MS, players: dealOrder(hand), answers: {} }
+    state.cardPick = pick
+  }
+  if (pickWaiting(state, pick).length > 0 && now < pick.deadline) return null
+  state.cardPick = null
+  dealStreet(hand, pick.answers)
+  // Новый круг: первым по кругу может оказаться отошедший в турнире; торги снова закрылись — следующая пауза
+  return autoAway(state) ?? runPick(state, now)
+}
+
+// Кого ждёт пауза выбора: ещё не ответившие, кроме вне сети и отошедших в турнире (за них — по умолчанию)
+export function pickWaiting(state: TableState, pick: CardPick): string[] {
+  const tournament = state.settings.format === 'tournament'
+  return pick.players.filter((id) => {
+    const p = state.players.find((x) => x.id === id)
+    return p !== undefined && p.online && !(tournament && p.sittingOut) && !Object.hasOwn(pick.answers, id)
+  })
+}
+
+// Ответ на паузе выбора (#340): номера своих закрытых карт, ровно сколько нужно; один раз, до срока
+function pickCards(state: TableState, from: string, cards: unknown, now: number): string | null {
+  const pick = state.cardPick
+  const hand = state.hand
+  if (!pick || !hand?.cards || pick.hand !== hand.number) return 'Выбора карт сейчас нет'
+  if (!pick.players.includes(from)) return 'Карты выбирают те, кто в раздаче'
+  if (now >= pick.deadline) return 'Время выбора вышло'
+  if (Object.hasOwn(pick.answers, from)) return 'Вы уже ответили'
+  const error = pickError(hand.cards, from, pick.count, cards)
+  if (error) return error
+  pick.answers[from] = [...(cards as number[])]
   return null
 }
 

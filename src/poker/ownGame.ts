@@ -39,7 +39,13 @@ export type OwnGame = {
   // Борды (#336, Р-125): 2…OWN_BOARDS_MAX — каждый круг стола кладёт свои карты на каждый борд, каждый банк делится
   // между бордами поровну. Нет поля — один борд: так пишется и 1, чтобы описание читали копии до #336
   boards?: number
+  // Открыть свои закрытые (#340, Р-127): после круга торгов after (1…число кругов − 1) каждый, кто в раздаче,
+  // открывает count своих закрытых (1…закрытых на руках) — какие, выбирает сам за паузу выбора. Нет поля — открытия
+  // нет; приложение до него описание с полем выбросило бы из копии — отсюда новые протокол и копия
+  reveal?: OwnReveal
 }
+
+export type OwnReveal = { after: number; count: number }
 
 // Квалификатор лоу в описании: 7, 9 или «без» (null); 8 — без поля
 export type OwnLowMax = 7 | 9 | null
@@ -65,7 +71,8 @@ export const OWN_GAMES_MAX = 8
 // Мест за столом — не больше, сколько бы карт ни хватало
 export const SEATS_MAX = 10
 
-const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards']
+const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal']
+const REVEAL_FIELDS = ['after', 'count']
 
 export const HI_LO_DECK_ERROR = 'Хай/лоу — только с колодой 52: в 36 картах лоу не собрать'
 // Круги стола по порядку — имена кругов торгов после раздачи рук
@@ -124,9 +131,24 @@ export function ownGameError(x: unknown): string | null {
     // bestHand берёт со стола ровно 5 − N
     if (board < 5 - g.fromHand) return `${name}: из руки ровно ${g.fromHand} — нужно карт стола ${5 - g.fromHand}, а их ${board}`
   }
+  if (g.reveal !== undefined) {
+    const error = revealError(g.reveal, g.board.length + 1, g.hole - (isInt(g.up) ? g.up : 0))
+    if (error) return `${name}: ${error}`
+  }
   // Карты стола — на каждый борд (#336): за стол должны сесть хотя бы двое
   const own = g as OwnGame
   if (seatsFor(own) < 2) return `${name}: на 2 игроков с ${boardsOfOwn(own)} бордами карт не хватит`
+  return null
+}
+
+// Открытие (#340): после круга торгов 1…rounds − 1 (после последнего открывать незачем — вскрытие), открыть
+// 1…closed закрытых. Годится — null
+function revealError(r: unknown, rounds: number, closed: number): string | null {
+  if (typeof r !== 'object' || r === null || Array.isArray(r)) return 'открыть свои — после какого круга и сколько карт'
+  const x = r as Record<string, unknown>
+  if (Object.keys(x).some((k) => !REVEAL_FIELDS.includes(k))) return 'открыть свои — после какого круга и сколько карт'
+  if (!isInt(x.after) || x.after < 1 || x.after > rounds - 1) return `открыть свои — после круга торгов от 1 до ${rounds - 1}`
+  if (!isInt(x.count) || x.count < 1 || x.count > closed) return `открыть свои — от 1 до ${closed} закрытых карт`
   return null
 }
 
@@ -162,9 +184,14 @@ export function ownGameDef(game: OwnGame): GameDef {
   }
   const up = upOf(game)
   const pre = preBoardOf(game)
+  // Открытие (#340): шаг flip — в начале круга после круга торгов reveal.after, до его карт стола
+  const reveal = game.reveal
   const rounds: GameRound[] = [
     { street: 'preflop', deal: [{ kind: 'hole', down: game.hole - up, up }, ...(pre > 0 ? [{ kind: 'board' as const, count: pre }] : [])] },
-    ...game.board.map((count, i) => ({ street: BOARD_STREETS[i], deal: [{ kind: 'board' as const, count }] })),
+    ...game.board.map((count, i) => ({
+      street: BOARD_STREETS[i],
+      deal: [...(reveal?.after === i + 1 ? [{ kind: 'flip' as const, count: reveal.count }] : []), { kind: 'board' as const, count }],
+    })),
   ]
   const boards = boardsOfOwn(game)
   return {

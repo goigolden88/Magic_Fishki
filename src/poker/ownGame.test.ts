@@ -244,6 +244,31 @@ describe('своя игра: отказы описания', () => {
     expect(parseOwnGames([{ ...OWN_OMAHA, boards: 2 }])).toEqual([{ ...OWN_OMAHA, boards: 2 }])
   })
 
+  it('открыть свои (#340, Р-127): после круга 1…кругов − 1, открыть 1…закрытых; иначе — отказ; шаг flip — в начале следующего круга', () => {
+    // Своя омаха: 4 карты на руках, кругов торгов 4
+    for (const after of [1, 2, 3]) for (const count of [1, 4]) expect(bad({ reveal: { after, count } })).toBeNull()
+    for (const after of [0, 4, 1.5, '1', null]) {
+      expect(bad({ reveal: { after, count: 1 } })).toBe('„Своя омаха“: открыть свои — после круга торгов от 1 до 3')
+    }
+    for (const count of [0, 5, 2.5, null]) expect(bad({ reveal: { after: 1, count } })).toBe('„Своя омаха“: открыть свои — от 1 до 4 закрытых карт')
+    // Открытые по описанию (#226) — не в счёт: закрытых 4 − 1
+    expect(bad({ up: 1, reveal: { after: 1, count: 4 } })).toBe('„Своя омаха“: открыть свои — от 1 до 3 закрытых карт')
+    // Круг без карт стола (#335) — тоже круг торгов: кругов стола два — после 1 или 2
+    expect(bad({ board: [3, 2], reveal: { after: 3, count: 1 } })).toBe('„Своя омаха“: открыть свои — после круга торгов от 1 до 2')
+    for (const reveal of [null, 1, [], { after: 1, count: 1, extra: 1 }]) {
+      expect(bad({ reveal })).toBe('„Своя омаха“: открыть свои — после какого круга и сколько карт')
+    }
+    // Описание раздачи: flip — первым шагом круга после круга торгов after, до его карт стола
+    const def = ownGameDef({ ...OWN_OMAHA, reveal: { after: 2, count: 3 } })
+    expect(def.rounds.map((r) => r.deal)).toEqual([
+      [{ kind: 'hole', down: 4, up: 0 }],
+      [{ kind: 'board', count: 3 }],
+      [{ kind: 'flip', count: 3 }, { kind: 'board', count: 1 }],
+      [{ kind: 'board', count: 1 }],
+    ])
+    expect(parseOwnGames([{ ...OWN_OMAHA, reveal: { after: 1, count: 1 } }])).toEqual([{ ...OWN_OMAHA, reveal: { after: 1, count: 1 } }])
+  })
+
   it('старое описание без новых полей — годится и даёт прежний GameDef', () => {
     expect(ownGameError(OWN_OMAHA)).toBeNull()
     expect(parseOwnGames([OWN_OMAHA])).toEqual([OWN_OMAHA])
