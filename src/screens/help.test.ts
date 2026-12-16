@@ -94,6 +94,8 @@ const PLACEHOLDERS: HelpValues = {
   ownPreBoardChoices: '‹кнопки карты с руками›',
   ownLowChoices: '‹кнопки квалификатора›',
   ownPresets: '‹готовые игры›',
+  ownFixedExample: '‹пример фикс-лимита›',
+  ownFixedStakes: '‹ставки фикс-лимита›',
   ownServerDoc: '‹свой сервер›',
   syncQuiet: '‹тишина синхронизации›',
   syncGap: '‹возврат не чаще›',
@@ -341,6 +343,10 @@ describe('справка', () => {
       ownLowChoices: '«Без», «7», «8» или «9»',
       // Готовые игры (#332) — из тех же данных, что ряд в редакторе: «Омаха-5» — омаха на пять карт: …
       ownPresets: OWN_PRESETS.map((p) => `«${p.form.name}» — ${p.about.charAt(0).toLowerCase()}${p.about.slice(1)}`).join('; '),
+      // Фикс-лимит (#333): холдем на блайндах 5/10 — малая 10, большая 20, рейзы до флопа — 20, 30, 40
+      ownFixedExample:
+        'блайнды 5/10, стол 3-1-1: до флопа и на флопе ставки по 10, на тёрне и ривере — по 20. До флопа большой блайнд — уже ставка, поэтому первый рейз — до 20, следующие — до 30 и 40',
+      ownFixedStakes: '10/20',
       ownServerDoc: OWN_SERVER_DOC,
       syncQuiet: '5 секунд',
       syncGap: 'минуту',
