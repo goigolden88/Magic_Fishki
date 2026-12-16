@@ -8,6 +8,7 @@
 import { bestHand, bestLow, lowWinners, winners as bestHands, type Card } from './cards'
 import {
   boardRunout,
+  boardsOf,
   cardsNeeded,
   GAMES,
   isDeckOf,
@@ -258,6 +259,9 @@ export type HandRecord = {
   // «Прогнать несколько раз» (#167, Р-58): каждый борд — карты, что у дошедших на нём, их пятёрки и победители
   // каждого банка (по порядку банков). Первый — тот же, что board, hands и best. Прогон один — поля нет
   runs?: RunRecord[]
+  // Борды игры (#336, Р-125): сколько бордов сдавала раздача (2–5) — тогда runs — её борды, а не прогоны. Один борд
+  // или прогон — поля нет
+  boards?: number
   // Хай/лоу (#227), первый борд: у дошедших с лоу — «Лоу 8-6-4-3-A» (lows) и его пять карт (lowBest); у каждого
   // банка — взявшие старшую половину (hi) и младшую (lo; пусто — лоу не было, весь банк хаю). У других игр
   // и у записей до #227 полей нет
@@ -1067,7 +1071,7 @@ function chooseRuns(state: TableState, from: string, times: unknown): string | n
 
 // Сколько раз прогнать (#167, Р-58): стол разрешает, у стола не хватает карт (торги закрылись до ривера)
 // и колоды хватит хотя бы на два борда — идёт выбор дошедших до вскрытия (RunVote); пока он не окончен — null.
-// Иначе — 1
+// Иначе — 1; бордов у раздачи несколько (#336) — тоже 1, без выбора (runsPossible)
 function runsFor(state: TableState, hand: Hand, cards: NonNullable<Hand['cards']>, live: string[], now: number): number | null {
   const max = Math.min(state.settings.maxRuns ?? 1, runsPossible(cards))
   if (max < 2) {
@@ -1087,7 +1091,8 @@ function runsFor(state: TableState, hand: Hand, cards: NonNullable<Hand['cards']
 // Карты на телефонах, торги закрыты: досдать стол, открыть карты дошедших и раздать каждый
 // банк лучшей руке среди его претендентов; остался один — он берёт всё без вскрытия.
 // Олл-ин до ривера, а стол разрешает прогнать несколько раз (#167), — сначала выбор дошедших (runsFor),
-// затем столько бордов: каждый банк делится по бордам (awardRuns)
+// затем столько бордов: каждый банк делится по бордам (awardRuns). Бордов у раздачи несколько (#336, Р-125) — каждый
+// борд как прогон, без выбора; в записи — пометка boards
 function settle(state: TableState, now: number): string | null {
   const hand = state.hand
   const cards = hand?.cards
@@ -1142,7 +1147,9 @@ function settle(state: TableState, now: number): string | null {
     }
     mucked = live.filter((id) => !open.includes(id))
   } else {
-    runs = [{ board: [...cards.board], hands: {}, best: {}, winners: hand.pots.map((pot) => [...pot.eligible]) }]
+    // Бордов несколько (#336) — в записи все, как были сданы
+    const dealt = boardsOf(cards) > 1 && cards.boards ? cards.boards : [cards.board]
+    runs = dealt.map((board) => ({ board: [...board], hands: {}, best: {}, winners: hand.pots.map((pot) => [...pot.eligible]) }))
     hidden[live[0]] = hole(live[0])
     runout = boardRunout(cards, dealOrder(hand))
   }
@@ -1174,6 +1181,7 @@ function settle(state: TableState, now: number): string | null {
     best: first.best,
     hidden,
     ...(runs.length > 1 ? { runs } : {}),
+    ...(boardsOf(cards) > 1 ? { boards: boardsOf(cards) } : {}),
     ...(first.split ? { lows: first.lows ?? {}, lowBest: first.lowBest ?? {}, split: first.split } : {}),
     ...(mucked.length > 0 ? { mucked } : {}),
   }

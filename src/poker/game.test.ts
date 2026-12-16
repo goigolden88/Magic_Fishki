@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { buildDeck, HOLDEM } from './cards'
-import { cardsNeeded, dealRound, deckFor, HOLDEM_GAME, isDeckOf, newCards, publicCards, runOut, shuffle, type GameDef } from './game'
+import {
+  boardLeft,
+  boardRunout,
+  cardsNeeded,
+  dealRound,
+  deckFor,
+  HOLDEM_GAME,
+  isDeckOf,
+  newCards,
+  publicCards,
+  runOut,
+  runOutTimes,
+  runsPossible,
+  shuffle,
+  type GameDef,
+} from './game'
 
 // Случайность для тестов: байты по кругу из заданных
 const bytes = (...values: number[]) => {
@@ -86,5 +101,76 @@ describe('сдача по описанию', () => {
     runOut(cards, ['a', 'b'])
     expect(cards.board).toEqual(deck.slice(6, 11))
     expect(cardsNeeded(custom, 2)).toBe(11)
+  })
+})
+
+describe('борды (#336)', () => {
+  const two: GameDef = { ...HOLDEM_GAME, id: 'own-two', boards: 2 }
+
+  it('два борда: флоп, тёрн и ривер — на каждый борд по порядку; board — первый', () => {
+    const deck = deckFor(two)
+    const cards = newCards(two, deck, ['a', 'b'])
+    expect(cards.boardCount).toBe(2)
+    expect(cards.boards).toEqual([[], []])
+    dealRound(cards, ['a', 'b'])
+    dealRound(cards, ['a', 'b'])
+    expect(cards.boards).toEqual([deck.slice(4, 7), deck.slice(7, 10)])
+    expect(cards.board).toEqual(deck.slice(4, 7))
+    expect(boardLeft(cards)).toBe(4)
+    runOut(cards, ['a', 'b'])
+    expect(cards.boards).toEqual([[...deck.slice(4, 7), deck[10], deck[12]], [...deck.slice(7, 10), deck[11], deck[13]]])
+    expect(cards.board).toEqual(cards.boards?.[0])
+    expect(cards.deck).toEqual(deck.slice(14))
+    expect(boardLeft(cards)).toBe(0)
+  })
+
+  it('пять бордов: число — параметр раздачи, поверх описания', () => {
+    const deck = deckFor(HOLDEM_GAME)
+    const cards = newCards(HOLDEM_GAME, deck, ['a', 'b'], 5)
+    expect(cards.boardCount).toBe(5)
+    runOut(cards, ['a', 'b'])
+    expect(cards.boards).toHaveLength(5)
+    expect(cards.boards?.every((b) => b.length === 5)).toBe(true)
+    expect(new Set(cards.boards?.flat()).size).toBe(25)
+    expect(cards.deck).toHaveLength(52 - 4 - 25)
+    // Один борд — как раньше: ни числа, ни списка бордов
+    const one = newCards(HOLDEM_GAME, deck, ['a', 'b'])
+    expect(one.boardCount).toBeUndefined()
+    expect(one.boards).toBeUndefined()
+  })
+
+  it('карта стола с руками («Куршевель») — на каждый борд своя', () => {
+    const custom: GameDef = {
+      id: 'own-kur',
+      variant: HOLDEM,
+      boards: 2,
+      rounds: [
+        { street: 'preflop', deal: [{ kind: 'hole', down: 2, up: 0 }, { kind: 'board', count: 1 }] },
+        { street: 'flop', deal: [{ kind: 'board', count: 2 }] },
+      ],
+    }
+    const deck = deckFor(custom)
+    const cards = newCards(custom, deck, ['a', 'b'])
+    dealRound(cards, ['a', 'b'])
+    expect(cards.boards).toEqual([[deck[4]], [deck[5]]])
+    expect(cards.board).toEqual([deck[4]])
+    expect(cardsNeeded(custom, 2)).toBe(4 + 6)
+  })
+
+  it('cardsNeeded: карты стола × борды', () => {
+    expect(cardsNeeded(two, 2)).toBe(14)
+    expect(cardsNeeded(HOLDEM_GAME, 10, 5)).toBe(45)
+    expect(cardsNeeded({ ...HOLDEM_GAME, boards: 5 }, 10)).toBe(45)
+  })
+
+  it('прогнать несколько раз при бордах — нельзя; докрутка — пусто', () => {
+    const deck = deckFor(two)
+    const cards = newCards(two, deck, ['a', 'b'])
+    dealRound(cards, ['a', 'b'])
+    expect(runsPossible(cards)).toBe(1)
+    expect(boardRunout(cards, ['a', 'b'])).toEqual([])
+    const boards = runOutTimes(cards, ['a', 'b'], 3)
+    expect(boards).toHaveLength(2)
+    expect(boards).toEqual(cards.boards)
   })
 })

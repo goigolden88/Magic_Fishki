@@ -83,7 +83,7 @@ export function fixedCapped(hand: Hand): boolean {
 export type StartSeat = { id: string; chips: number }
 
 // seats — играющие в порядке мест, button — индекс кнопки в них; deal — карты на телефонах:
-// описание игры и перемешанная колода; ante — анте с каждого до блайндов (0 — нет); limit — предел ставки;
+// описание игры, перемешанная колода и число бордов раздачи (#336; нет — сколько у описания); ante — анте с каждого до блайндов (0 — нет); limit — предел ставки;
 // straddle — страддл (#222): UTG после блайндов вслепую ставит 2 ББ, если в раздаче трое и больше
 // и у него на это хватает фишек; posts — вернувшиеся в кэш с «Поставить BB и играть» (#323): после блайндов
 // доставляют свою ставку круга до ББ вслепую (не хватает — олл-ин тем, что есть), это не ход: в свой ход
@@ -94,7 +94,7 @@ export function startHand(
   button: number,
   sb: number,
   bb: number,
-  deal?: { game: GameDef; deck: Card[] },
+  deal?: { game: GameDef; deck: Card[]; boards?: number },
   ante = 0,
   limit: Limit = 'nolimit',
   straddle = false,
@@ -139,7 +139,7 @@ export function startHand(
     }
   }
   if (deal) {
-    hand.cards = newCards(deal.game, deal.deck, seats.map((s) => s.id))
+    hand.cards = newCards(deal.game, deal.deck, seats.map((s) => s.id), deal.boards)
     dealRound(hand.cards, dealOrder(hand))
   }
   const n = seats.length

@@ -60,7 +60,10 @@ import type { AutoStart, CardBack, Felt, MuckMode, Settings, TableState } from '
 // 35 — фикс-лимит у холдема и омахи (#334, Р-123): settings.limit 'fixed' у стола; у холдема действует только он
 // 36 — круг торгов без новых карт у своей игры (#335, Р-124): 0 в круге описания (settings.games, board) и круг
 //      с count 0 в описании раздачи; телефон до 36 такое описание не пропустил бы проверкой
-export const PROTOCOL_VERSION = 36
+// 37 — борды 1–5 (#336, Р-125): у своей игры число бордов (settings.games, boards), в описании раздачи game.boards;
+//      у карт раздачи — их число (cards.boardCount) и все борды с первой сдачи (cards.boards); в записи раздачи борды —
+//      в runs с пометкой record.boards. Телефон до 37 такое описание не пропустил бы проверкой
+export const PROTOCOL_VERSION = 37
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 

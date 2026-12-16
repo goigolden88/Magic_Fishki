@@ -233,6 +233,17 @@ describe('своя игра: отказы описания', () => {
     expect(bad({ preBoard: 1, board: [1, 1], fromHand: 1 })).toBe('„Своя омаха“: из руки ровно 1 — нужно карт стола 4, а их 3')
   })
 
+  it('борды (#336, Р-125): 2–5 — годится; 1 — без поля; 0, 6, не целое — отказ; мест меньше двух — отказ', () => {
+    for (const boards of [2, 3, 4, 5]) expect(bad({ boards })).toBeNull()
+    for (const boards of [1, 0, 6, -2, 2.5, '2', null]) expect(bad({ boards })).toBe('„Своя омаха“: бордов — от 2 до 5 (1 — когда не задано)')
+    expect(ownGameDef({ ...OWN_OMAHA, boards: 3 }).boards).toBe(3)
+    expect('boards' in ownGameDef(OWN_OMAHA)).toBe(false)
+    // Колода 36, 7 карт на руках, 5 бордов по 5 карт: ⌊(36 − 25) / 7⌋ = 1 место
+    expect(bad({ deck: 36, order: 'shortdeck', hole: 7, boards: 5 })).toBe('„Своя омаха“: на 2 игроков с 5 бордами карт не хватит')
+    expect(bad({ deck: 36, order: 'shortdeck', hole: 5, boards: 5 })).toBeNull()
+    expect(parseOwnGames([{ ...OWN_OMAHA, boards: 2 }])).toEqual([{ ...OWN_OMAHA, boards: 2 }])
+  })
+
   it('старое описание без новых полей — годится и даёт прежний GameDef', () => {
     expect(ownGameError(OWN_OMAHA)).toBeNull()
     expect(parseOwnGames([OWN_OMAHA])).toEqual([OWN_OMAHA])
@@ -296,6 +307,11 @@ describe('своя игра: места за столом', () => {
     // 36 карт, 4 на руках: стол 3-1 → ⌊32 / 4⌋ = 8; с картой с руками 1 + 3-1 → ⌊31 / 4⌋ = 7
     expect(seatsFor({ ...omahaOf(4), deck: 36, board: [3, 1] })).toBe(8)
     expect(seatsFor({ ...omahaOf(4), deck: 36, preBoard: 1, board: [3, 1] })).toBe(7)
+    // Борды (#336): карты стола × борды. Омаха-6 с 3 бордами: ⌊(52 − 15) / 6⌋ = 6; холдем с 5 бордами: ⌊27 / 2⌋ → 10
+    expect(seatsFor({ ...omahaOf(6), boards: 3 })).toBe(6)
+    expect(seatsFor({ ...OWN_HOLDEM, boards: 5 })).toBe(10)
+    expect(seatsFor({ ...omahaOf(7), boards: 2 })).toBe(6)
+    expect(seatsFor({ ...omahaOf(7), boards: 3 })).toBe(5)
   })
 
   it('стол, где мест больше, чем хватит карт на любую его свою игру, — отказ', () => {

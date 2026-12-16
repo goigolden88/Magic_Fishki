@@ -36,6 +36,9 @@ export type OwnGame = {
   // Карт стола, сдаваемых вместе с руками (#331, «Куршевель»): открыты до первых торгов; 0…OWN_PRE_BOARD_MAX.
   // Нет поля — 0: так пишется и 0, чтобы описание читали копии до #331
   preBoard?: number
+  // Борды (#336, Р-125): 2…OWN_BOARDS_MAX — каждый круг стола кладёт свои карты на каждый борд, каждый банк делится
+  // между бордами поровну. Нет поля — один борд: так пишется и 1, чтобы описание читали копии до #336
+  boards?: number
 }
 
 // Квалификатор лоу в описании: 7, 9 или «без» (null); 8 — без поля
@@ -55,12 +58,14 @@ export const OWN_BOARD_MIN = 3
 export const OWN_BOARD_MAX = 5
 // Карт стола с руками (#331) — не больше
 export const OWN_PRE_BOARD_MAX = 1
+// Бордов (#336) — не больше
+export const OWN_BOARDS_MAX = 5
 // Своих игр за столом — не больше
 export const OWN_GAMES_MAX = 8
 // Мест за столом — не больше, сколько бы карт ни хватало
 export const SEATS_MAX = 10
 
-const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard']
+const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards']
 
 export const HI_LO_DECK_ERROR = 'Хай/лоу — только с колодой 52: в 36 картах лоу не собрать'
 // Круги стола по порядку — имена кругов торгов после раздачи рук
@@ -100,6 +105,9 @@ export function ownGameError(x: unknown): string | null {
   if (g.preBoard !== undefined && (!isInt(g.preBoard) || g.preBoard < 0 || g.preBoard > OWN_PRE_BOARD_MAX)) {
     return `${name}: карт стола с руками — от 0 до ${OWN_PRE_BOARD_MAX}`
   }
+  if (g.boards !== undefined && (!isInt(g.boards) || g.boards < 2 || g.boards > OWN_BOARDS_MAX)) {
+    return `${name}: бордов — от 2 до ${OWN_BOARDS_MAX} (1 — когда не задано)`
+  }
   if (!Array.isArray(g.board) || g.board.length < 1 || g.board.length > OWN_ROUNDS_MAX) {
     return `${name}: кругов карт стола — от 1 до ${OWN_ROUNDS_MAX}`
   }
@@ -116,7 +124,15 @@ export function ownGameError(x: unknown): string | null {
     // bestHand берёт со стола ровно 5 − N
     if (board < 5 - g.fromHand) return `${name}: из руки ровно ${g.fromHand} — нужно карт стола ${5 - g.fromHand}, а их ${board}`
   }
+  // Карты стола — на каждый борд (#336): за стол должны сесть хотя бы двое
+  const own = g as OwnGame
+  if (seatsFor(own) < 2) return `${name}: на 2 игроков с ${boardsOfOwn(own)} бордами карт не хватит`
   return null
+}
+
+// Сколько бордов у описания (#336): нет поля — один
+export function boardsOfOwn(game: Pick<OwnGame, 'boards'>): number {
+  return game.boards ?? 1
 }
 
 // Сколько из карт на руках открытых: нет поля — 0
@@ -150,12 +166,21 @@ export function ownGameDef(game: OwnGame): GameDef {
     { street: 'preflop', deal: [{ kind: 'hole', down: game.hole - up, up }, ...(pre > 0 ? [{ kind: 'board' as const, count: pre }] : [])] },
     ...game.board.map((count, i) => ({ street: BOARD_STREETS[i], deal: [{ kind: 'board' as const, count }] })),
   ]
-  return { id: game.id, name: game.name, variant, rounds, ...(game.hiLo ? { hiLo: true as const } : {}) }
+  const boards = boardsOfOwn(game)
+  return {
+    id: game.id,
+    name: game.name,
+    variant,
+    rounds,
+    ...(game.hiLo ? { hiLo: true as const } : {}),
+    ...(boards > 1 ? { boards } : {}),
+  }
 }
 
-// Сколько мест за столом своей игры: игроки × карты на руках + карты стола ≤ колода, но не больше SEATS_MAX
+// Сколько мест за столом своей игры: игроки × карты на руках + карты стола × борды (#336) ≤ колода, но не больше
+// SEATS_MAX
 export function seatsFor(game: OwnGame): number {
-  return Math.min(SEATS_MAX, Math.floor((game.deck - boardTotal(game)) / game.hole))
+  return Math.min(SEATS_MAX, Math.floor((game.deck - boardTotal(game) * boardsOfOwn(game)) / game.hole))
 }
 
 // Свои игры стола: список до OWN_GAMES_MAX верных описаний без повторов id, и каждой хватает карт на maxSeats

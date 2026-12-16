@@ -275,8 +275,10 @@ export type AllInOdds = { street: Street; players: { id: string; name: string; p
 const cache = new Map<string, AllInOdds | null>()
 
 // Шансы по записи раздачи: дошли до вскрытия двое и больше, а торги закрылись до последней
-// улицы. Улица — последнего хода; карт стола к ней — по шагам описания игры. Иначе — null
+// улицы. Улица — последнего хода; карт стола к ней — по шагам описания игры. Бордов у раздачи несколько (#336) —
+// не считаются. Иначе — null
 export function allInOdds(record: HandRecord): AllInOdds | null {
+  if ((record.boards ?? 1) > 1) return null
   const ids = record.seats.map((s) => s.id).filter((id) => record.hands[id] !== undefined)
   const rounds = record.game.rounds
   const street = record.log.at(-1)?.street ?? rounds[0]?.street
