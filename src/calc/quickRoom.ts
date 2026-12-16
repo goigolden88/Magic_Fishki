@@ -24,7 +24,9 @@ import { lookOf, type Look } from './pokerLook'
 import { AUTO_START_LABELS } from './pokerTimer'
 import { formSettings, tournamentForm, type FormatSettings } from './tournamentForm'
 
-// «Покер» — игра и лимит стола (#80): холдем и шорт-дек (#81) — без лимита; у омахи — пот-лимит (по умолчанию) или без лимита.
+// «Покер» — игра и лимит стола (#80): шорт-дек (#81) — без лимита; у омахи — пот-лимит (по умолчанию), без лимита
+// или фикс-лимит; у холдема — без лимита или фикс-лимит (#334): у него действует только 'fixed', остальное — без лимита.
+// Лимит выбора общий для игр: после перехода с холдема омаха — снова пот-лимит по умолчанию.
 // Своя игра (#224) — её id, лимит — из её описания
 export type GameChoice = { game: TableGameId; limit: Limit }
 
@@ -36,9 +38,50 @@ export const GAME_CHOICES: [GameId, string][] = [
 
 export const DEFAULT_GAME: GameChoice = { game: 'holdem', limit: 'pot' }
 
-// В настройки стола: лимит — только у омахи
+// В настройки стола: лимит — у омахи любой, у холдема — только фикс-лимит (#334)
 export function gameSettings(c: GameChoice): Pick<Settings, 'game' | 'limit'> {
-  return c.game === 'omaha' ? { game: c.game, limit: c.limit } : { game: c.game }
+  if (c.game === 'omaha' || (c.game === 'holdem' && c.limit === 'fixed')) return { game: c.game, limit: c.limit }
+  return { game: c.game }
+}
+
+// Лимит встроенной игры, как его покажет форма (#334): холдем — фикс-лимит или без лимита, омаха — свой,
+// шорт-дек — без лимита. Как у стола (limitFor)
+export function choiceLimit(c: GameChoice): Limit {
+  if (c.game === 'omaha') return c.limit
+  return c.game === 'holdem' && c.limit === 'fixed' ? 'fixed' : 'nolimit'
+}
+
+// Лимиты встроенной игры в форме (#334): у холдема — «Без лимита · Фикс-лимит», у омахи — «Пот-лимит · Без лимита ·
+// Фикс-лимит»; шорт-дек и своя игра — без выбора
+export function limitChoices(game: TableGameId): [Limit, string][] {
+  if (game === 'holdem') return [['nolimit', 'Без лимита'], ['fixed', 'Фикс-лимит']]
+  if (game === 'omaha') return [['pot', 'Пот-лимит'], ['nolimit', 'Без лимита'], ['fixed', 'Фикс-лимит']]
+  return []
+}
+
+// Касание лимита в форме: «Без лимита» у холдема — лимит выбора по умолчанию (DEFAULT_GAME.limit), а не 'nolimit':
+// выбор общий для игр, и омаха после перехода с холдема остаётся пот-лимитом по умолчанию
+export function pickLimit(c: GameChoice, limit: Limit): GameChoice {
+  return { ...c, limit: c.game === 'holdem' && limit === 'nolimit' ? DEFAULT_GAME.limit : limit }
+}
+
+// Подпись под игрой в форме: «Две карты на руках, фикс-лимит: ставка — BB на первых кругах, 2 BB на последних».
+// phones — карты на телефонах (живые — пометка у омахи и шорт-дека)
+export function gameNote(c: GameChoice, phones: boolean): string {
+  const live = phones ? '' : ' (карты живые)'
+  const fixed = 'фикс-лимит: ставка — BB на первых кругах, 2 BB на последних'
+  if (c.game === 'shortdeck') {
+    return `Колода 36 карт, без двоек–пятёрок; флеш старше фулл-хауса, A-6-7-8-9 — стрит${live}. Две карты на руках, ставки без лимита.`
+  }
+  if (c.game === 'omaha') {
+    const limit = c.limit === 'pot' ? 'Рейз — не больше банка.' : c.limit === 'fixed' ? `${capital(fixed)}.` : 'Ставки без лимита.'
+    return `Четыре карты на руках, рука — ровно две свои и три со стола${live}. ${limit}`
+  }
+  return choiceLimit(c) === 'fixed' ? `Две карты на руках, ${fixed}.` : 'Две карты на руках, ставки без лимита.'
+}
+
+function capital(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
 // Выбор ведущего в форме — уже разобранный
@@ -206,7 +249,7 @@ export function parseQuickRoom(raw: unknown): QuickRoom | null {
   if (startingStack !== null && (!isPositive(startingStack) || startingStack < bb)) return null
   if (cards !== 'live' && cards !== 'phones') return null
   if (!isRecord(variant) || !(GAME_CHOICES.some(([id]) => id === variant.game) || isOwnGameId(variant.game))) return null
-  if (variant.limit !== 'pot' && variant.limit !== 'nolimit') return null
+  if (variant.limit !== 'pot' && variant.limit !== 'nolimit' && variant.limit !== 'fixed') return null
   if (turnSeconds !== null && !(Number.isInteger(turnSeconds) && (turnSeconds as number) >= TURN_MIN_S && (turnSeconds as number) <= TURN_MAX_S)) {
     return null
   }
@@ -258,11 +301,13 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 }
 
 // Подпись под кнопкой: «Холдем · кэш · карты на телефонах · блайнды 5/10 · стек 1 000»;
-// у омахи — с лимитом, с таймером — «ход 30 с», с запасом (#223) — ещё «запас 30 с»; своя игра (#224) — названием и лимитом
+// у омахи — с лимитом, у холдема — с фикс-лимитом (#334): «Холдем фикс-лимит»; с таймером — «ход 30 с», с запасом
+// (#223) — ещё «запас 30 с»; своя игра (#224) — названием и лимитом
 export function quickRoomLine(s: Partial<Settings>): string {
   const own = isOwnGameId(s.game) ? s.games?.find((g) => g.id === s.game) : undefined
   const name = own?.name ?? GAME_CHOICES.find(([id]) => id === (s.game ?? 'holdem'))?.[1] ?? 'Холдем'
-  const limit = own ? own.limit : s.game === 'omaha' ? (s.limit ?? 'pot') : null
+  const holdemFixed = (s.game ?? 'holdem') === 'holdem' && s.limit === 'fixed'
+  const limit = own ? own.limit : s.game === 'omaha' ? (s.limit ?? 'pot') : holdemFixed ? 'fixed' : null
   const game = limit ? `${name} ${limitText(limit)}` : name
   return [
     game,

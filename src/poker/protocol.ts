@@ -57,7 +57,8 @@ import type { AutoStart, CardBack, Felt, MuckMode, Settings, TableState } from '
 //      (preBoard); в описании раздачи — порог лоу в варианте (game.variant.lowMax) и карта стола в круге preflop
 // 34 — фикс-лимит (#333, Р-123): у своей игры limit 'fixed', у раздачи hand.limit 'fixed' и счёт полных ставок
 //      круга (hand.raises)
-export const PROTOCOL_VERSION = 34
+// 35 — фикс-лимит у холдема и омахи (#334, Р-123): settings.limit 'fixed' у стола; у холдема действует только он
+export const PROTOCOL_VERSION = 35
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 

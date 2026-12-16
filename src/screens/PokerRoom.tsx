@@ -737,8 +737,8 @@ export function RunDock(props: { run: RunView; online: boolean; onChoose: (times
 }
 
 // Строка над столом: блайнды и анте раздачи (между раздачами — следующей); в турнире — с уровнем;
-// омаха (#80) — с лимитом, шорт-дек (#81) — названием, своя игра (#224) — названием и лимитом, холдем — без подписи;
-// «прогон до двух раз» (#167) — в конце
+// омаха (#80) — с лимитом, шорт-дек (#81) — названием, своя игра (#224) — названием и лимитом, холдем — без подписи,
+// а с фикс-лимитом (#334) — «Холдем, фикс-лимит»; «прогон до двух раз» (#167) — в конце
 export function blindsLine(table: TableState, v: TableView): string {
   const runs = runsText(table.settings)
   const hand = table.hand
@@ -746,13 +746,16 @@ export function blindsLine(table: TableState, v: TableView): string {
   const blinds = hand ? { sb: hand.sb, bb: hand.bb, ante: hand.ante ?? 0 } : t ? t.blinds : { ...table.settings, ante: v.ante }
   // Своя игра (#224) — названием и лимитом; хай/лоу (#227) — «…, хай/лоу»
   const own = ownGameOf(table.settings)
+  const limit = limitFor(table.settings)
   const game = own
     ? `${own.name}, ${limitText(own.limit)}${own.hiLo ? ', хай/лоу' : ''} · `
     : table.settings.game === 'omaha'
-      ? `Омаха, ${limitText(limitFor(table.settings))} · `
+      ? `Омаха, ${limitText(limit)} · `
       : table.settings.game === 'shortdeck'
         ? 'Шорт-дек · '
-        : ''
+        : limit === 'fixed'
+          ? `Холдем, ${limitText(limit)} · `
+          : ''
   // Страддл (#222): «Блайнды 5/10 · страддл 20»
   const straddle = v.straddle > 0 ? ` · страддл ${formatNumber(v.straddle)}` : ''
   return `${game}${t ? 'Турнир · ' : ''}Блайнды ${levelText(blinds)}${straddle}${runs ? ` · ${runs}` : ''}`

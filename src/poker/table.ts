@@ -75,8 +75,8 @@ export type Settings = {
   liveHand?: boolean
   // Игра (#80): холдем, омаха или шорт-дек (#81) — при любых картах; у столов до него поля нет — холдем.
   // Своя игра (#224) — id одной из games, только карты на телефонах.
-  // limit — у омахи: пот-лимит (нет поля — он) или без лимита; холдем и шорт-дек — всегда без лимита;
-  // у своей игры лимит — из её описания
+  // limit — у омахи: пот-лимит (нет поля — он), без лимита или фикс-лимит; у холдема действует только фикс-лимит
+  // (#334), остальное — без лимита; шорт-дек — всегда без лимита; у своей игры лимит — из её описания (limitFor)
   game?: TableGameId
   limit?: Limit
   // Свои игры стола (#224, Р-85): описания, до OWN_GAMES_MAX, id без повторов; только карты на телефонах.
@@ -165,12 +165,15 @@ export function gameFor(settings: Settings): GameDef | null {
   return own ? ownGameDef(own) : GAMES[builtInOf(settings)]
 }
 
-// Предел ставки новой раздачи (#80): омаха — по настройке, по умолчанию пот-лимит; холдем — без лимита;
-// своя игра (#224) — из описания. Живые карты — тоже: лимит считает программа
+// Предел ставки новой раздачи (#80): омаха — по настройке, по умолчанию пот-лимит; холдем — фикс-лимит (#334, Р-123),
+// если он в настройке, иначе без лимита: 'pot' у холдема не действует — стол омахи пот-лимит, сменённый «Миксом»
+// на холдем, держит его; шорт-дек — без лимита; своя игра (#224) — из описания. Живые карты — тоже: лимит считает программа
 export function limitFor(settings: Settings): Limit {
   const own = ownGameOf(settings)
   if (own) return own.limit
-  return settings.game === 'omaha' ? (settings.limit ?? 'pot') : 'nolimit'
+  const game = builtInOf(settings)
+  if (game === 'omaha') return settings.limit ?? 'pot'
+  return game === 'holdem' && settings.limit === 'fixed' ? 'fixed' : 'nolimit'
 }
 
 // Своя игра стола (#224): описание из games по id игры; встроенная или нет такой — null
@@ -1623,7 +1626,9 @@ function settingsError(s: Settings): string | null {
     if (s.cards !== 'phones') return 'Своя игра — только с картами на телефонах'
     if (!s.games?.some((g) => g.id === s.game)) return 'Такой своей игры за этим столом нет'
   } else if (s.game !== undefined && !Object.hasOwn(GAMES, s.game)) return 'Игра — холдем, омаха или шорт-дек'
-  if (s.limit !== undefined && s.limit !== 'nolimit' && s.limit !== 'pot') return 'Лимит — пот-лимит или без лимита'
+  if (s.limit !== undefined && s.limit !== 'nolimit' && s.limit !== 'pot' && s.limit !== 'fixed') {
+    return 'Лимит — пот-лимит, без лимита или фикс-лимит'
+  }
   if (s.mix !== undefined && typeof s.mix !== 'boolean') return '«Микс» — включён или выключен'
   if (s.mix && s.cards !== 'phones') return '«Микс» — только с картами на телефонах'
   if (s.mixAgainst !== undefined && !isMixShare(s.mixAgainst)) return 'Сменить игру, если против не больше трети, половины или двух третей'

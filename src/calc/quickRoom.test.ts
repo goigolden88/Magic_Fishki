@@ -4,9 +4,13 @@ import { createTable, DEFAULT_SETTINGS } from '../poker/table'
 import { lookOf } from './pokerLook'
 import { turnChoiceOf, turnSecondsOf } from './pokerTimer'
 import {
+  choiceLimit,
   DEFAULT_GAME,
+  gameNote,
   gameSettings,
+  limitChoices,
   MUCK_CHOICES,
+  pickLimit,
   parseQuickRoom,
   QUICK_ROOM_DEFAULT,
   quickRoomChoice,
@@ -63,9 +67,14 @@ describe('quickRoomSettings', () => {
     expect(quickRoomSettings(2500)).toEqual(form)
   })
 
-  it('холдем — без поля лимита (всегда без лимита)', () => {
+  it('холдем без лимита — без поля лимита; у холдема лимит уходит только фикс-лимитом (#334)', () => {
     expect(quickRoomSettings(1000)).not.toHaveProperty('limit')
     expect(gameSettings({ game: 'omaha', limit: 'pot' })).toEqual({ game: 'omaha', limit: 'pot' })
+    expect(gameSettings({ game: 'omaha', limit: 'fixed' })).toEqual({ game: 'omaha', limit: 'fixed' })
+    expect(gameSettings({ game: 'holdem', limit: 'fixed' })).toEqual({ game: 'holdem', limit: 'fixed' })
+    expect(gameSettings({ game: 'holdem', limit: 'pot' })).toEqual({ game: 'holdem' })
+    expect(gameSettings({ game: 'holdem', limit: 'nolimit' })).toEqual({ game: 'holdem' })
+    expect(gameSettings({ game: 'shortdeck', limit: 'fixed' })).toEqual({ game: 'shortdeck' })
   })
 
   it('«Микс» (#166) — только с картами на телефонах, с долей «против»; выключен — полей нет', () => {
@@ -88,8 +97,50 @@ describe('quickRoomLine', () => {
     expect(quickRoomLine(quickRoomSettings(1000))).toBe('Холдем · кэш · карты на телефонах · блайнды 5/10 · стек 1 000')
   })
 
+  it('холдем с фикс-лимитом (#334) — «Холдем фикс-лимит»; с пот-лимитом выбора — просто «Холдем»', () => {
+    const room = (limit: 'fixed' | 'pot'): QuickRoom => ({ ...QUICK_ROOM_DEFAULT, variant: { game: 'holdem', limit } })
+    expect(quickRoomLine(quickRoomSettings(1000, room('fixed')))).toMatch(/^Холдем фикс-лимит · кэш · карты на телефонах · блайнды 5\/10 · /)
+    expect(quickRoomLine(quickRoomSettings(1000, room('pot')))).toBe(quickRoomLine(quickRoomSettings(1000)))
+    expect(quickRoomLine({ game: 'omaha', limit: 'fixed' })).toMatch(/^Омаха фикс-лимит · /)
+  })
+
   it('стек — из закупа по умолчанию', () => {
     expect(quickRoomLine(quickRoomSettings(12000))).toBe('Холдем · кэш · карты на телефонах · блайнды 5/10 · стек 12 000')
+  })
+})
+
+// Выбор лимита в форме (#334): холдем — «Без лимита · Фикс-лимит», омаха — «Пот-лимит · Без лимита · Фикс-лимит»
+describe('лимит в форме комнаты', () => {
+  it('ряды лимита: у холдема два, у омахи три, у шорт-дека и своей игры — нет', () => {
+    expect(limitChoices('holdem')).toEqual([['nolimit', 'Без лимита'], ['fixed', 'Фикс-лимит']])
+    expect(limitChoices('omaha').map(([l]) => l)).toEqual(['pot', 'nolimit', 'fixed'])
+    expect(limitChoices('shortdeck')).toEqual([])
+    expect(limitChoices('own-x')).toEqual([])
+  })
+
+  it('холдем с пот-лимитом выбора (по умолчанию) — выбрано «Без лимита»', () => {
+    expect(choiceLimit(DEFAULT_GAME)).toBe('nolimit')
+    expect(choiceLimit({ game: 'holdem', limit: 'fixed' })).toBe('fixed')
+    expect(choiceLimit({ game: 'omaha', limit: 'pot' })).toBe('pot')
+    expect(choiceLimit({ game: 'shortdeck', limit: 'fixed' })).toBe('nolimit')
+  })
+
+  it('«Без лимита» у холдема возвращает лимит по умолчанию: омаха после холдема — снова пот-лимит', () => {
+    const fixed = pickLimit(DEFAULT_GAME, 'fixed')
+    expect(fixed).toEqual({ game: 'holdem', limit: 'fixed' })
+    const back = pickLimit(fixed, 'nolimit')
+    expect(back).toEqual({ game: 'holdem', limit: DEFAULT_GAME.limit })
+    expect(choiceLimit({ ...back, game: 'omaha' })).toBe('pot')
+    expect(pickLimit({ game: 'omaha', limit: 'pot' }, 'nolimit')).toEqual({ game: 'omaha', limit: 'nolimit' })
+  })
+
+  it('подпись под игрой называет лимит', () => {
+    expect(gameNote({ game: 'holdem', limit: 'fixed' }, true)).toBe('Две карты на руках, фикс-лимит: ставка — BB на первых кругах, 2 BB на последних.')
+    expect(gameNote(DEFAULT_GAME, true)).toBe('Две карты на руках, ставки без лимита.')
+    expect(gameNote({ game: 'omaha', limit: 'fixed' }, false)).toBe(
+      'Четыре карты на руках, рука — ровно две свои и три со стола (карты живые). Фикс-лимит: ставка — BB на первых кругах, 2 BB на последних.',
+    )
+    expect(gameNote({ game: 'omaha', limit: 'pot' }, true)).toMatch(/Рейз — не больше банка\.$/)
   })
 })
 
@@ -188,6 +239,22 @@ describe('своя «Быстрая комната» (Р-62)', () => {
     expect(quickRoomError({ sb: 20, bb: 10, startingStack: 1000 })).toMatch(/Блайнды/)
     expect(quickRoomError({ sb: 0, bb: 10, startingStack: 1000 })).toMatch(/Блайнды/)
     expect(quickRoomError({ sb: 5, bb: 10, startingStack: 9 })).toBe('Стек — не меньше большого блайнда')
+  })
+
+  it('фикс-лимит (#334): холдем и омаха — в память и обратно, в комнату — лимитом; старая холдема с пот-лимитом — без лимита', () => {
+    for (const game of ['holdem', 'omaha'] as const) {
+      const room: QuickRoom = { ...ROOM, variant: { game, limit: 'fixed' } }
+      const back = parseQuickRoom(JSON.parse(JSON.stringify(room)))
+      expect(back).toEqual(room)
+      const settings = quickRoomSettings(1000, back)
+      expect(settings).toMatchObject({ game, limit: 'fixed' })
+      expect(createTable('h', 'H', settings, 0).ok).toBe(true)
+    }
+    // Сохранённая до фикс-лимита: холдем с пот-лимитом выбора — читается, в комнату уходит без поля лимита
+    const old = parseQuickRoom(JSON.parse(JSON.stringify({ ...ROOM, variant: { game: 'holdem', limit: 'pot' } })))
+    expect(old?.variant).toEqual({ game: 'holdem', limit: 'pot' })
+    expect(quickRoomSettings(1000, old)).not.toHaveProperty('limit')
+    expect(parseQuickRoom({ ...ROOM, variant: { game: 'holdem', limit: 'spread' } })).toBeNull()
   })
 
   it('из памяти и копии: читается обратно без потерь; негодное — null', () => {

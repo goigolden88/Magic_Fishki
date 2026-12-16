@@ -5,7 +5,9 @@ import { deckFor, type GameDef } from './game'
 import { act, fixedBet, fixedSize, startHand, type Hand, type StartSeat } from './hand'
 import { ownGameDef, type OwnGame } from './ownGame'
 import type { BetAction } from './protocol'
-import type { TableState } from './table'
+import { DEFAULT_SETTINGS, limitFor, type Settings, type TableState } from './table'
+import { award, fold, newTable, play, start, type Step } from './testing'
+import { buildLevels, DEFAULT_TOURNAMENT } from './tournament'
 
 const seats = (n: number, chips = 1000): StartSeat[] => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, chips }))
 
@@ -187,5 +189,57 @@ describe('фикс-лимит: ставка и рейз', () => {
     go(hand, 'p1', CALL)
     go(hand, 'p2', CHECK)
     expect(panel(hand, 'p1')?.fixed).toBe('Фикс-лимит: ставка и три повышения за круг')
+  })
+})
+
+// Фикс-лимит у встроенных игр (#334, Р-123): 'fixed' — у холдема и омахи, 'pot' — только у омахи
+describe('фикс-лимит у холдема и омахи: limitFor', () => {
+  const at = (s: Partial<Settings>) => limitFor({ ...DEFAULT_SETTINGS, ...s })
+
+  it('холдем: фикс-лимит — по настройке; пот-лимит и без поля — без лимита', () => {
+    expect(at({ limit: 'fixed' })).toBe('fixed')
+    expect(at({ game: 'holdem', limit: 'fixed' })).toBe('fixed')
+    expect(at({ game: 'holdem' })).toBe('nolimit')
+    expect(at({ game: 'holdem', limit: 'nolimit' })).toBe('nolimit')
+    expect(at({ game: 'holdem', limit: 'pot' })).toBe('nolimit')
+  })
+
+  it('омаха: по настройке, без поля — пот-лимит', () => {
+    expect(at({ game: 'omaha' })).toBe('pot')
+    expect(at({ game: 'omaha', limit: 'pot' })).toBe('pot')
+    expect(at({ game: 'omaha', limit: 'nolimit' })).toBe('nolimit')
+    expect(at({ game: 'omaha', limit: 'fixed' })).toBe('fixed')
+  })
+
+  it('шорт-дек — всегда без лимита', () => {
+    for (const limit of [undefined, 'pot', 'nolimit', 'fixed'] as const) expect(at({ game: 'shortdeck', limit })).toBe('nolimit')
+  })
+
+  it('«Микс» меняет только игру: стол фикс-лимит — фикс и у холдема, и у омахи; пот-лимит — только у омахи', () => {
+    const fixed: Partial<Settings> = { cards: 'phones', mix: true, limit: 'fixed' }
+    expect(['holdem', 'omaha', 'shortdeck'].map((game) => at({ ...fixed, game: game as Settings['game'] }))).toEqual(['fixed', 'fixed', 'nolimit'])
+    const pot: Partial<Settings> = { cards: 'phones', mix: true, limit: 'pot' }
+    expect(['holdem', 'omaha', 'shortdeck'].map((game) => at({ ...pot, game: game as Settings['game'] }))).toEqual(['nolimit', 'pot', 'nolimit'])
+  })
+
+  it('стол холдема с фикс-лимитом: раздача — фикс, рейз до флопа — ровно до 20', () => {
+    const s = play(newTable(['p0', 'p1', 'p2'], { limit: 'fixed' }), [start('p0')], false)
+    expect(s.hand?.limit).toBe('fixed')
+    expect(panel(s.hand!, 'p0')?.raise).toMatchObject({ label: 'Рейз', min: 20, max: 20 })
+  })
+
+  it('турнир: ставки растут с BB уровня — на втором уровне рейз до флопа ровно до 2 BB', () => {
+    const MIN = 60_000
+    const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 500, levelMinutes: 10 }
+    const cup: Partial<Settings> = { sb: 10, bb: 20, format: 'tournament', tournament, limit: 'fixed' }
+    const when = (step: Step, now: number): Step => ({ ...step, now })
+    let s = play(newTable(['h', 'g'], cup), [start('h'), when(fold('h'), 12 * MIN)], false)
+    s = play(s, [award('h', s.hand!.pots.map(() => ['g']), 12 * MIN)], false)
+    expect(s.hand).toBeNull()
+    s = play(s, [when(start('h'), 12 * MIN)], false)
+    const level = buildLevels(tournament, 10, 20)[1]
+    expect(s.hand).toMatchObject({ limit: 'fixed', sb: level.sb, bb: level.bb })
+    // Вдвоём кнопка — малый блайнд и ходит первой до флопа: рейз — ровно до 2 BB уровня
+    expect(panel(s.hand!, 'h')?.raise).toMatchObject({ min: 2 * level.bb, max: 2 * level.bb })
   })
 })

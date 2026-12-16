@@ -3,11 +3,15 @@ import type { Look } from '../calc/pokerLook'
 import { timeBankOf, turnSecondsOf } from '../calc/pokerTimer'
 import { ownGameLine } from '../calc/ownGameForm'
 import {
+  choiceLimit,
   GAME_CHOICES,
+  gameNote,
+  limitChoices,
   MAX_RUNS_CHOICES,
   MIX_SHARE_CHOICES,
   MUCK_CHOICES,
   ownSeatsNote,
+  pickLimit,
   roomGameChoice,
   roomOwnGames,
   type GameChoice,
@@ -16,7 +20,7 @@ import {
 } from '../calc/quickRoom'
 import type { OwnGame } from '../poker/ownGame'
 import { formSettings, tournamentFormOf, type TournamentForm } from '../calc/tournamentForm'
-import type { CardsMode, Limit } from '../poker/game'
+import type { CardsMode } from '../poker/game'
 import { MIX_SHARE_DEFAULT, MIX_VOTE_MS, type MixShare } from '../poker/mix'
 import { RUN_VOTE_MS, type MaxRuns } from '../poker/runs'
 import { MUCK_VOTE_MS, type MuckMode } from '../poker/table'
@@ -223,17 +227,13 @@ const CARDS_MODES: [CardsMode, string][] = [
   ['phones', 'На телефонах'],
 ]
 
-// «Покер» — игра (GAME_CHOICES) и лимит омахи (#80); «Игра» в форме уже есть — кэш или турнир (#78)
-const LIMIT_CHOICES: [Limit, string][] = [
-  ['pot', 'Пот-лимит'],
-  ['nolimit', 'Без лимита'],
-]
-
-// own (#225) — свои игры телефона после трёх встроенных; нет поля — своих игр здесь не бывает (стол на этом
-// телефоне, живые карты)
+// «Покер» — игра (GAME_CHOICES) и лимит холдема и омахи (#80, #334, limitChoices); «Игра» в форме уже есть — кэш
+// или турнир (#78). own (#225) — свои игры телефона после трёх встроенных; нет поля — своих игр здесь не бывает
+// (стол на этом телефоне, живые карты)
 export function GameFields(props: { choice: GameChoice; phones: boolean; own?: OwnGame[]; onChange: (c: GameChoice) => void }) {
   const { choice, phones, own, onChange } = props
-  const omaha = choice.game === 'omaha'
+  const limits = limitChoices(choice.game)
+  const chosenLimit = choiceLimit(choice)
   const mine = own?.find((g) => g.id === choice.game)
   return (
     <fieldset className="players-pick">
@@ -264,17 +264,17 @@ export function GameFields(props: { choice: GameChoice; phones: boolean; own?: O
       </div>
       {own?.length === 0 && <p className="muted">Свои игры — «Настройки» → «Свои игры»</p>}
       {mine && <p className="muted">{ownGameLine(mine)}</p>}
-      {omaha && (
+      {limits.length > 0 && (
         <>
           <p className="muted">Лимит</p>
           <div className="row">
-            {LIMIT_CHOICES.map(([limit, label]) => (
+            {limits.map(([limit, label]) => (
               <button
                 key={limit}
                 type="button"
-                className={choice.limit === limit ? 'big primary grow' : 'big grow'}
-                aria-pressed={choice.limit === limit}
-                onClick={() => onChange({ ...choice, limit })}
+                className={chosenLimit === limit ? 'big primary grow' : 'big grow'}
+                aria-pressed={chosenLimit === limit}
+                onClick={() => onChange(pickLimit(choice, limit))}
               >
                 {label}
               </button>
@@ -282,17 +282,7 @@ export function GameFields(props: { choice: GameChoice; phones: boolean; own?: O
           </div>
         </>
       )}
-      {!mine && (
-        <p className="muted">
-          {choice.game === 'shortdeck'
-            ? `Колода 36 карт, без двоек–пятёрок; флеш старше фулл-хауса, A-6-7-8-9 — стрит${phones ? '' : ' (карты живые)'}. Две карты на руках, ставки без лимита.`
-            : !omaha
-            ? 'Две карты на руках, ставки без лимита.'
-            : `Четыре карты на руках, рука — ровно две свои и три со стола${phones ? '' : ' (карты живые)'}. ${
-                choice.limit === 'pot' ? 'Рейз — не больше банка.' : 'Ставки без лимита.'
-              }`}
-        </p>
-      )}
+      {!mine && <p className="muted">{gameNote(choice, phones)}</p>}
     </fieldset>
   )
 }
