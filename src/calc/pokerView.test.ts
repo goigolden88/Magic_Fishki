@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SHORT_DECK } from '../poker/cards'
+import { bestHand, bestLow, HOLDEM, SHORT_DECK } from '../poker/cards'
 import { finishedHand, handFor, keepHand, type HistoryHand } from '../poker/history'
 import { allin, award, call, check, fold, newTable, play, raise, stackedDeck, start, type Step } from '../poker/testing'
 import { hiddenOf, HOST_TAKEOVER_MS, onTime, viewFor, type TableState } from '../poker/table'
@@ -18,6 +18,8 @@ import {
   liveHandView,
   myTurnMark,
   positionLabels,
+  shortHand,
+  shortLow,
   tableView,
   toggleWinner,
   winnersReady,
@@ -44,8 +46,23 @@ describe('борды игры за столом (#337, Р-125)', () => {
     expect(v.boards).toEqual([B1.slice(0, 3), B2.slice(0, 3)])
     expect(v.board).toEqual(B1.slice(0, 3))
     expect(v.runs).toBeNull()
-    expect(v.myHand).toBe('Б1: Тройка, короли · Б2: Пара, короли')
-    expect(tableView(viewFor(flop, 'p0'), 'p0', 0).myHand).toBe('Б1: Пара, дамы · Б2: Тройка, дамы')
+    expect(v.myHand).toBe('Б1: тройка K · Б2: пара K')
+    expect(tableView(viewFor(flop, 'p0'), 'p0', 0).myHand).toBe('Б1: пара Q · Б2: тройка Q')
+  })
+
+  it('рука коротко: у каждой комбинации — своё слово, ранг — значком; хай/лоу — с лоу', () => {
+    const name = (hole: string, board: string) => shortHand(bestHand(HOLDEM, hole.split(' '), board.split(' ')))
+    expect(name('Ah Jd', '8s 7c 4d 2c 9d')).toBe('старшая A')
+    expect(name('Th Td', '8s 7c 4d 2c Kd')).toBe('пара 10')
+    expect(name('Kh 7d', 'Ks 7c 2h 9d 3s')).toBe('две пары')
+    expect(name('Qh Qd', 'Qs 7c 4d 2c 9d')).toBe('тройка Q')
+    expect(name('Ah Kd', 'Qc Js Th 2d 3c')).toBe('стрит')
+    expect(name('Ah 2h', '5h 8h Jh 3c 4d')).toBe('флеш')
+    expect(name('Kh Kd', 'Ks 7c 7d 2h 3s')).toBe('фулл-хаус')
+    expect(name('9h 9d', '9s 9c 2d 4h 5s')).toBe('каре 9')
+    expect(name('9h 8h', '7h 6h 5h 2c 3d')).toBe('стрит-флеш')
+    expect(name('Ah Kh', 'Qh Jh Th 2c 3d')).toBe('роял-флеш')
+    expect(shortLow(bestLow(HOLDEM, ['Ac', '2d'], ['3h', '4s', '7c', 'Ks', '9d'])!)).toBe('лоу 7')
   })
 
   it('префлоп: борды пустые, руки ещё нет', () => {

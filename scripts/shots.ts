@@ -1106,6 +1106,7 @@ async function pokerSteps(d: Device): Promise<void> {
   await ownGamesStep(d)
   await openCardsStep(d)
   await hiLoStep(d)
+  await boardsStep(d)
 }
 
 // Форма «Новая комната» без сервера (#238): карты на телефонах, омаха и «Микс» — видны все ряды кнопок выбора;
@@ -1244,6 +1245,26 @@ async function ownGamesStep(d: Device): Promise<void> {
     await d.shot('05m-svoya-igra-gotovaya')
     await ownEditorClick(d, 'Отмена')
     await d.waitText('Добавить игру')
+    // Борды (#337): омаха на пять карт с тремя бордами — мест 7; у омахи-6 на колоде 36 кнопка «5» неактивна. Без
+    // сохранения — «Отмена»
+    await d.click('Добавить игру')
+    await d.waitFor('.own-editor input')
+    await d.type('.own-editor input', 'Омаха на три борда')
+    for (const label of ['5', 'Ровно 2', 'Пот-лимит']) await ownEditorClick(d, label)
+    await ownFieldClick(d, 'Бордов', '3')
+    await d.waitText('Каждый банк делится поровну между бордами, у каждого свой победитель')
+    await d.waitText('За столом — до 7 игроков')
+    await choicesFit(d, 'Свои игры: борды')
+    await d.shot('05o-svoya-igra-bordy')
+    await ownEditorClick(d, '6')
+    await ownEditorClick(d, '36 карт')
+    const off = await d.eval<string>(`(() => {
+      const field = [...document.querySelectorAll('.own-editor fieldset')].find((f) => f.querySelector('legend')?.innerText.trim() === 'Бордов')
+      return field ? [...field.querySelectorAll('button')].filter((b) => b.disabled).map((b) => b.innerText.trim()).join(',') : '?'
+    })()`)
+    if (off !== '5') throw new Error(`у омахи-6 на 36 картах неактивны борды «${off}», а не «5»`)
+    await ownEditorClick(d, 'Отмена')
+    await d.waitText('Добавить игру')
   })
   await screen('Новая комната: своя игра', d.size, async () => {
     await d.goto('#/poker')
@@ -1309,7 +1330,120 @@ async function ownGamesOnly(cdp: Cdp): Promise<void> {
     await ownGamesStep(d)
     await openCardsStep(d)
     await hiLoStep(d)
+    await boardsStep(d)
   }
+}
+
+// Борды игры (#337, Р-125) за столом — как открытые карты (openCardsStep): стол собирают правила стола и кладут
+// в память «Против ботов»; раздача своей игры с бордами, мой ход. Три борда на шестерых, флоп — снимок (09i);
+// пять бордов на девятерых, ривер — самый тесный центр: замер (boardsFit) и снимок (09j)
+const BOARDS_TABLES = [
+  { boards: 3, players: 6, stage: 'flop', file: '09i-bordy-3' },
+  { boards: 5, players: 9, stage: 'river', file: '09j-bordy-5' },
+]
+
+async function boardsStep(d: Device): Promise<void> {
+  for (const game of BOARDS_TABLES) {
+    await screen(`Стол: ${game.boards} борда`, d.size, async () => {
+      const text = await boardsTable(game)
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.bots', ${JSON.stringify(text)}), true)`)
+      await d.goto('#/poker/bots')
+      await d.reload()
+      await d.waitFor('.dock.actions')
+      await d.waitFor('.game-boards')
+      await sleep(1500) // раздача долетела
+      await d.tableShot(game.file)
+      await boardsFit(d, game.boards)
+    })
+  }
+}
+
+// Борды за столом (#337): все борды видны, карты борда в один ряд, ни борды, ни банк не наезжают на места, не за
+// краем окна и прокрутки вбок нет. На телефоне — ещё на 320 и 360 px, на широком — на своей ширине. Иначе сбой
+async function boardsFit(d: Device, boards: number): Promise<void> {
+  const widths = d.size.width < 600 ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const rows = [...document.querySelectorAll('.game-board')].filter((el) => el.offsetParent !== null)
+      if (rows.length !== ${boards}) bad.push('бордов на экране ' + rows.length + ', а не ${boards}')
+      const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
+      const seats = [...document.querySelectorAll('.seat')].filter((el) => el.offsetParent !== null)
+      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+      const pot = document.querySelector('.pot-total')
+      const parts = [...rows.map((el, k) => ['Б' + (k + 1), el]), ...(pot ? [['банк', pot]] : [])]
+      for (const [name, el] of parts) {
+        const box = el.getBoundingClientRect()
+        if (box.left < 0 || box.right > innerWidth) bad.push(name + ' за краем окна')
+        for (const seat of seats) {
+          if (hit(box, seat.getBoundingClientRect())) bad.push(name + ' наезжает на место «' + (seat.querySelector('.seat-name') || seat).textContent.trim() + '»')
+        }
+      }
+      rows.forEach((el, k) => {
+        const tops = new Set([...el.querySelectorAll('.playing-card')].map((c) => Math.round(c.getBoundingClientRect().top)))
+        if (tops.size > 1) bad.push('Б' + (k + 1) + ': карты в ' + tops.size + ' ряда')
+      })
+      // Моя рука по бордам — целиком внутри своего места
+      const now = document.querySelector('.seat .seat-now')
+      if (!now) bad.push('нет руки по бордам у своих карт')
+      else {
+        const a = now.getBoundingClientRect()
+        const s = now.closest('.seat').getBoundingClientRect()
+        if (now.scrollWidth > now.clientWidth || now.scrollHeight > now.clientHeight + 1 || a.bottom > s.bottom + 0.5) {
+          bad.push('рука «' + now.textContent.trim() + '» не помещается в место')
+        }
+      }
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  console.log(`  борды за столом (${boards}): замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`борды не помещаются:\n${bad.join('\n')}`)
+}
+
+// Стол против ботов (BotTable строкой) в мой ход на улице stage: холдем своей игрой с boards бордами, players за
+// столом; колода перемешана всякий раз одинаково
+async function boardsTable(game: { boards: number; players: number; stage: string }): Promise<string> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const own = await load('ownGame.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const mine = { id: 'own-shots', name: `Холдем на ${game.boards} борда`, hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit', boards: game.boards }
+  const now = Date.now()
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: game.players, cards: 'phones', autoStart: 'off', games: [mine], game: mine.id }
+  const created = table.createTable('me', 'Вы', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  const names = ['Бот Север', 'Бот Юг', 'Бот Запад', 'Бот Восток', 'Бот Лес', 'Бот Море', 'Бот Гора', 'Бот Река']
+  names.slice(0, game.players - 1).forEach((name, i) => send(`bot${i + 1}`, { type: 'sit', name }))
+  let seed = game.boards * 7919
+  const bytes = (b: Uint8Array) => {
+    for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+    return b
+  }
+  send('me', { type: 'start' }, rules.shuffle(rules.deckFor(own.ownGameDef(mine)), bytes))
+  // Все уравнивают или чекают, пока на улице stage ход не мой
+  for (let i = 0; i < 200 && state.hand && !(state.hand.stage === game.stage && state.hand.seats[state.hand.toAct].id === 'me'); i++) {
+    const seat = state.hand.seats[state.hand.toAct]
+    send(seat.id, { type: 'act', action: { type: seat.bet < state.hand.currentBet ? 'call' : 'check' } })
+  }
+  if (state.hand?.stage !== game.stage || state.hand.seats[state.hand.toAct].id !== 'me') throw new Error('не дошёл мой ход')
+  state.settings.game = 'holdem'
+  delete state.settings.games
+  return JSON.stringify({ id: 'shots-boards', table: state, meId: 'me', level: 'amateur', open: false, showStyles: true, autoFinish: false, hudAll: false, history: [] })
 }
 
 // Итог раздачи хай/лоу (#227) без сервера — как у открытых карт (openCardsStep): стол собирают правила стола

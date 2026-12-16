@@ -1326,8 +1326,9 @@ function PeekCards(props: {
   className?: string
   fly?: string
   seen?: number[]
+  wrap?: boolean // подпись целиком, в сколько нужно строк (#337: рука по каждому борду игры); иначе — до двух строк
 }) {
-  const { cards, open, size, hint, label = null, className = 'peek-cards', fly, seen = [] } = props
+  const { cards, open, size, hint, label = null, className = 'peek-cards', fly, seen = [], wrap = false } = props
   const [peek, setPeek] = useState(false)
   const on = () => setPeek(true)
   const off = () => setPeek(false)
@@ -1339,7 +1340,21 @@ function PeekCards(props: {
   }, [])
 
   // Рубашкой — пустая строка того же места: карты не прыгают под пальцем, когда подпись появляется
-  const now = (shown: boolean) => label && <span className="seat-now">{shown ? label : ' '}</span>
+  // Подпись целиком (wrap): рубашкой — та же подпись невидимой, место то же
+  const now = (shown: boolean) =>
+    label &&
+    (wrap ? (
+      // Каждый борд — своей строкой: «Б1: пара A», «Б2: флеш»
+      <span className={shown ? 'seat-now whole' : 'seat-now whole unseen'}>
+        {label.split(' · ').map((line) => (
+          <span key={line} className="seat-now-line">
+            {line}
+          </span>
+        ))}
+      </span>
+    ) : (
+      <span className="seat-now">{shown ? label : ' '}</span>
+    ))
 
   if (open)
     return (
@@ -1489,8 +1504,9 @@ export function PokerTable(props: {
     <div className="felt-box">
       <div className="felt-wrap" ref={wrap}>
         <div className="felt" />
-        <div className="felt-center" data-fly-origin>
-          <div className="muted">{v.stageLabel}</div>
+        <div className={v.boards ? 'felt-center with-boards' : 'felt-center'} data-fly-origin>
+          {/* Борды игры (#337) — без улицы в центре: она в строке над столом, а место по высоте — бордам */}
+          {!v.boards && <div className="muted">{v.stageLabel}</div>}
           {v.stage !== null &&
             (handLog ? (
               <button
@@ -1579,6 +1595,7 @@ export function PokerTable(props: {
               big={s.isMe && !seated}
               myCards={s.isMe ? v.myCards : null}
               myHand={s.isMe ? v.myHand : null}
+              handWrap={v.boards !== null}
               open={open && !dealing}
               hudDetailed={hudDetailed}
               onHud={() => {
@@ -1940,8 +1957,9 @@ function SeatSpot(props: {
   preflop?: string | null // моя особая рука на префлопе (#295): место подсвечено и скромная надпись, ~1,5 с
   // Розыгрыш кнопки (#316): карты розыгрыша открыты; пока летят рубашкой — false, и кнопки «D» у мест не видно
   drawOpen?: boolean
+  handWrap?: boolean // борды игры (#337): моя рука по каждому борду — целиком, в несколько строк
 }) {
-  const { seat: s, at, bottom, big, myCards, myHand, open, hudDetailed, onHud, note, labels, onNote, unit, onUnit, cooler = false } = props
+  const { seat: s, at, bottom, big, myCards, myHand, open, hudDetailed, onHud, note, labels, onNote, unit, onUnit, cooler = false, handWrap = false } = props
   const drawOpen = props.drawOpen ?? true
   // Карта розыгрыша у места — вместо карт и руки прошлой раздачи
   const draw = s.draw
@@ -2022,6 +2040,7 @@ function SeatSpot(props: {
           className="seat-cards"
           fly={seatGroup(s.seat)}
           seen={seenOf(s.cards)}
+          wrap={handWrap}
         />
       ) : (
         s.cards && <CardRow cards={s.cards} size={cardSize} fly={seatGroup(s.seat)} />

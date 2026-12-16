@@ -1,7 +1,7 @@
 // Экран стола: что показать каждому по состоянию стола. Правил не держит — только читает
 // стол (src/poker/) и решает, какие кнопки показать и с какими суммами; отказ всё равно
 // скажет сервер. Время — параметром now, как у стола
-import { bestHand, bestLow, type Card } from '../poker/cards'
+import { bestHand, bestLow, type Card, type HandResult as Strength, type LowResult } from '../poker/cards'
 import { splitFives, splitLines, splitText, withLow } from './hiLoView'
 import { boardsOf, publicCards, type GameDef, type GameRound } from '../poker/game'
 import { formatDate } from '../dates'
@@ -187,6 +187,8 @@ export type TableView = {
   myCards: Card[] | null // мои закрытые и открытые карты в раздаче — для «Подглядеть»
   // Моя лучшая комбинация сейчас (#105) — с флопа, пока я в раздаче и не спасовал: «Пара, дамы».
   // Видна только вместе с открытыми картами — это решает экран. Префлоп, пас, живые карты — null
+  // Борды игры (#337) — по каждому борду коротко (shortHand): «Б1: пара A · Б2: флеш»; полные названия пяти бордов
+  // под картами места не помещаются
   myHand: string | null
   // После раздачи — взял банк без вскрытия (won) или сбросил (#278): что можно показать
   canShow: { cards: Card[]; shown: boolean[]; won: boolean } | null
@@ -313,12 +315,17 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
           cards.game.hiLo ? bestLow(cards.game.variant, myCards, board)?.name : null,
         )
       : null
-  // Бордов несколько (#337) — по каждому: «Б1: Пара, тузы · Б2: Флеш, старший король»
+  // Бордов несколько (#337) — по каждому, коротко: «Б1: пара A · Б2: флеш»; хай/лоу — «Б1: пара A, лоу 7»
   const liveBoards = cards && boardsOf(cards) > 1 && cards.boards ? cards.boards : null
+  const onBoard = (board: Card[]) => {
+    if (!cards || !myCards) return ''
+    const low = cards.game.hiLo ? bestLow(cards.game.variant, myCards, board) : null
+    return `${shortHand(bestHand(cards.game.variant, myCards, board))}${low ? `, ${shortLow(low)}` : ''}`
+  }
   const myHand =
     cards && myCards && mySeat && !mySeat.folded && cards.board.length >= boardNeed
       ? liveBoards
-        ? liveBoards.map((b, k) => `${boardTag(k)}: ${handOn(b)}`).join(' · ')
+        ? liveBoards.map((b, k) => `${boardTag(k)}: ${onBoard(b)}`).join(' · ')
         : handOn(cards.board)
       : null
   // «Мак по выбору» (#286): пока решаю — не «Показать» после раздачи, а кнопки паузы (muckView)
@@ -377,6 +384,40 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
     draw: draw ? { at: draw.at, button: draw.button } : null,
     canShuffle: isHost && !hand && !table.muckVote && !table.tournament && playing >= 2,
   }
+}
+
+// Рука коротко (#337) — у своих карт по каждому борду игры, где места на полные названия нет: «пара 8», «две пары», «тройка Q»,
+// «стрит», «флеш», «фулл-хаус», «каре 9», «стрит-флеш», «роял-флеш», «старшая A»
+const RANK_SHORT: Record<number, string> = { 14: 'A', 13: 'K', 12: 'Q', 11: 'J', 1: 'A' }
+const rankShort = (r: number) => RANK_SHORT[r] ?? String(r)
+
+export function shortHand(hand: Strength): string {
+  const top = hand.value[1]
+  switch (hand.category) {
+    case 'straightFlush':
+      return top === 14 ? 'роял-флеш' : 'стрит-флеш'
+    case 'quads':
+      return `каре ${rankShort(top)}`
+    case 'fullHouse':
+      return 'фулл-хаус'
+    case 'flush':
+      return 'флеш'
+    case 'straight':
+      return 'стрит'
+    case 'trips':
+      return `тройка ${rankShort(top)}`
+    case 'twoPair':
+      return 'две пары'
+    case 'pair':
+      return `пара ${rankShort(top)}`
+    case 'high':
+      return `старшая ${rankShort(top)}`
+  }
+}
+
+// Лоу коротко (#337): старшая карта лоу — «лоу 7» (туз — «лоу A» не бывает: туз в лоу младший)
+export function shortLow(low: LowResult): string {
+  return `лоу ${rankShort(low.value[0])}`
 }
 
 // Докрутка прошлой раздачи (#297): только между раздачами, у записи с одним бордом
