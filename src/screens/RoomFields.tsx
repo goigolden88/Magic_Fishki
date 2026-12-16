@@ -1,3 +1,13 @@
+import {
+  BOMB_BOARDS_CHOICES,
+  bombPotForm,
+  bombPotNote,
+  bombPotOf,
+  bombPotShown,
+  bombSettingsError,
+  roomBombPot,
+  type BombPotForm,
+} from '../calc/bombPot'
 import { parseChips } from '../calc/format'
 import type { Look } from '../calc/pokerLook'
 import { timeBankOf, turnSecondsOf } from '../calc/pokerTimer'
@@ -16,6 +26,7 @@ import {
   pickLimit,
   roomGameChoice,
   roomOwnGames,
+  roomSettings,
   type GameChoice,
   type QuickRoom,
   type RoomChoice,
@@ -25,7 +36,7 @@ import { formSettings, tournamentFormOf, type TournamentForm } from '../calc/tou
 import type { CardsMode } from '../poker/game'
 import { MIX_SHARE_DEFAULT, MIX_VOTE_MS, type MixShare } from '../poker/mix'
 import { RUN_VOTE_MS, type MaxRuns } from '../poker/runs'
-import { MUCK_VOTE_MS, type MuckMode } from '../poker/table'
+import { BOMB_BB_MAX, BOMB_BB_MIN, MUCK_VOTE_MS, type MuckMode } from '../poker/table'
 import { HudFields } from './Hud'
 import { LookFields } from './LookFields'
 import { TimerFields, timerForm, type TimerForm } from './TimerFields'
@@ -47,6 +58,7 @@ export type RoomForm = {
   mix: MixShare | null
   maxRuns: MaxRuns
   muck: MuckMode | null // вскрытие (#279): null — все открывают
+  bombPot: BombPotForm // бомб-пот (#339): только кэш с картами на телефонах
 }
 
 // Форма из уже разобранного выбора; stack — строкой (пусто — пока не прочитан закуп по умолчанию).
@@ -66,17 +78,34 @@ export function roomFormOf(room: QuickRoom, stack: string, players: number, own:
     mix: room.mix ?? null,
     maxRuns: room.maxRuns ?? 1,
     muck: room.muck ?? null,
+    bombPot: bombPotForm(room.bombPot),
   }
 }
 
 // Разбор формы — как у «Создать комнату»; что-то не годится — null (подсказки показывают поля).
-// Своей игры уже нет на телефоне (own) — холдем (#225)
+// Своей игры уже нет на телефоне (own) — холдем (#225). Бомб-пот (#339): поле не годится или стол откажет
+// (карт не хватит) — тоже null
 export function roomChoiceOf(form: RoomForm, own: OwnGame[]): RoomChoice | null {
+  const choice = choiceOf(form, own)
+  return choice && roomBombError(form, own) === null ? choice : null
+}
+
+// Строка под полями бомб-пота (#339): поле не годится или стол откажет — та же строка, что скажет стол
+// («Бомб-пот: не больше 3 бордов — карт не хватит на 9 игроков в омахе»); полей нет или всё годится — null
+export function roomBombError(form: RoomForm, own: OwnGame[]): string | null {
+  const bomb = roomBombPot(form.bombPot, form.cards, form.format.format)
+  if (!bomb.ok) return bomb.error
+  const choice = choiceOf(form, own)
+  return choice ? bombSettingsError(roomSettings(choice, own)) : null
+}
+
+function choiceOf(form: RoomForm, own: OwnGame[]): RoomChoice | null {
   const sb = parseChips(form.sb)
   const bb = parseChips(form.bb)
   const stack = parseChips(form.stack)
   const turn = turnSecondsOf(form.timer.choice, form.timer.text)
   const game = formSettings(form.format)
+  const bomb = roomBombPot(form.bombPot, form.cards, form.format.format)
   if (sb === null || bb === null || sb > bb || stack === null || !turn.ok || !game.ok) return null
   return {
     sb,
@@ -94,6 +123,7 @@ export function roomChoiceOf(form: RoomForm, own: OwnGame[]): RoomChoice | null 
     mix: form.mix,
     maxRuns: form.maxRuns,
     ...(form.muck ? { muck: form.muck } : {}),
+    ...(bomb.ok && bomb.bombPot ? { bombPot: bomb.bombPot } : {}),
   }
 }
 
@@ -161,6 +191,10 @@ export function RoomFields(props: { form: RoomForm; players: number; own: OwnGam
       )}
       {/* #279: «Вскрытие» — только карты на телефонах */}
       {cards === 'phones' && <MuckFields muck={form.muck} onChange={(muck) => set({ muck })} />}
+      {/* #339: бомб-пот — только кэш с картами на телефонах; турнир или живые — полей нет, в настройки не идёт */}
+      {bombPotShown(cards, form.format.format) && (
+        <BombPotFields form={form.bombPot} error={roomBombError(form, own)} onChange={(bombPot) => set({ bombPot })} />
+      )}
 
       {/* #75: стол на одном телефоне — без таймера и раздачи «сама»; запас времени (#223) — тоже только здесь */}
       <TimerFields form={form.timer} onChange={(timer) => set({ timer })} />
@@ -206,6 +240,64 @@ export function MuckFields({ muck, onChange }: { muck: MuckMode | null; onChange
             ? `Первым открывает последний, кто ставил или повышал; дальше по часовой. Чья рука хуже уже открытой, тот сам решает кнопками — показать или сбросить, ${MUCK_VOTE_MS / 1000} секунд; не решил — карты открываются. Взявший банк открыт всегда; олл-ин без торговли — открываются все.`
             : 'На вскрытии все, кто дошёл, открывают карты.'}
       </p>
+    </fieldset>
+  )
+}
+
+// «Бомб-пот» (#339, Р-126): галочка, под ней взнос в ББ, «сам каждые N раздач» (0 — только по кнопке ведущего)
+// и борды кнопками; подпись — что это такое. error — строка поля или стола (карт не хватит). У комнаты при создании
+// и в «Настройках стола» ведущего; только кэш с картами на телефонах
+export function BombPotFields(props: { form: BombPotForm; error: string | null; disabled?: boolean; onChange: (f: BombPotForm) => void }) {
+  const { form, error, disabled, onChange } = props
+  const set = (change: Partial<BombPotForm>) => onChange({ ...form, ...change })
+  const parsed = bombPotOf(form)
+  return (
+    <fieldset className="players-pick bomb-fields">
+      <legend className="muted">Бомб-пот</legend>
+      <label className="check">
+        <input type="checkbox" checked={form.on} disabled={disabled} onChange={(e) => set({ on: e.target.checked })} />
+        Бомб-пот за этим столом
+      </label>
+      {form.on && (
+        <>
+          <div className="draft-grid">
+            <label className="field">
+              Взнос, ББ
+              <input inputMode="numeric" pattern="[0-9 ]*" disabled={disabled} value={form.bb} onChange={(e) => set({ bb: e.target.value })} />
+            </label>
+            <label className="field">
+              Сам каждые N раздач
+              <input
+                inputMode="numeric"
+                pattern="[0-9 ]*"
+                disabled={disabled}
+                value={form.every}
+                onChange={(e) => set({ every: e.target.value })}
+              />
+            </label>
+          </div>
+          <p className="muted">
+            Взнос — от {BOMB_BB_MIN} до {BOMB_BB_MAX} ББ; 0 раздач — только по кнопке ведущего.
+          </p>
+          <p className="muted">Бордов</p>
+          <div className="row">
+            {BOMB_BOARDS_CHOICES.map((n) => (
+              <button
+                key={n}
+                type="button"
+                className={form.boards === n ? 'big primary grow' : 'big grow'}
+                aria-pressed={form.boards === n}
+                disabled={disabled}
+                onClick={() => set({ boards: n })}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          {parsed.ok && parsed.bombPot && <p className="muted">{bombPotNote(parsed.bombPot)}</p>}
+          {error && <p className="warn">{error}</p>}
+        </>
+      )}
     </fieldset>
   )
 }

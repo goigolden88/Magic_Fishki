@@ -343,6 +343,22 @@ describe('своя «Быстрая комната» (Р-62)', () => {
     expect(parseQuickRoom({ ...ROOM, format: { format: 'cash', ante: 0, straddle: 'да' } })).toBeNull()
   })
 
+  it('бомб-пот (#339): сохранили — прочли с ним, в комнату уходит; старая запись без поля — без бомб-пота; негодное — null', () => {
+    const room: QuickRoom = { ...ROOM, mix: null, bombPot: { bb: 3, every: 10, boards: 2 } }
+    expect(parseQuickRoom(JSON.parse(JSON.stringify(room)))).toEqual(room)
+    expect(quickRoomSettings(1000, room)).toMatchObject({ bombPot: { bb: 3, every: 10, boards: 2 } })
+    expect(createTable('h', 'H', quickRoomSettings(1000, room), 0).ok).toBe(true)
+    // Сохранённая до бомб-пота — поля нет
+    const { bombPot: _b, ...old } = room
+    expect(parseQuickRoom(JSON.parse(JSON.stringify(old)))).not.toHaveProperty('bombPot')
+    expect(quickRoomSettings(1000, parseQuickRoom(old))).not.toHaveProperty('bombPot')
+    // Живые карты или турнир — в комнату не уходит
+    expect(quickRoomSettings(1000, { ...room, cards: 'live' })).not.toHaveProperty('bombPot')
+    for (const bombPot of [{ bb: 0, every: 0, boards: 2 }, { bb: 2, every: -1, boards: 2 }, { bb: 2, every: 0, boards: 6 }, { bb: 2, every: 0 }, { bb: 2, every: 0, boards: 2, x: 1 }, 'да']) {
+      expect(parseQuickRoom({ ...room, bombPot })).toBeNull()
+    }
+  })
+
   it('форма из разобранного выбора: formSettings возвращает то же', () => {
     const cash = { format: 'cash' as const, ante: 5 }
     expect(formSettings(tournamentFormOf(cash, 4))).toEqual({ ok: true, settings: cash })

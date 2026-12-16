@@ -12,6 +12,7 @@ import { handFor, hiddenOwner, hiddenWinner, type HistoryHand } from '../poker/h
 import {
   bankOf,
   blindsNow,
+  bombDue,
   dealtNext,
   hiddenOf,
   HOST_TAKEOVER_MS,
@@ -19,6 +20,7 @@ import {
   waitingRebuy,
   type HandRecord, type HandResult, type TableState } from '../poker/table'
 import { allInOdds } from './allInOdds'
+import { BOMB_STREET, bombBadge, bombMoves } from './bombPot'
 import { coolerOf, type Cooler } from './cooler'
 import { preflopSpecial, riverSpecial, type SpecialHand } from './specialHand'
 import { handBlinds as tableBlinds, type SavedHand } from './evenings'
@@ -211,6 +213,13 @@ export type TableView = {
   // не было или раздача началась — null
   draw: { at: number; button: string } | null
   canShuffle: boolean // мне, ведущему: можно «Перемешать места» — между раздачами, турнир не начат, играют двое и больше
+  // Бомб-пот (#339, Р-126): в его раздаче — плашка над столом «Бомб-пот · все по 2 ББ · 2 борда»; иначе null
+  bomb: string | null
+  // Следующая раздача — бомб-пот (#339): ведущий отметил или пришёл черёд «каждые N»; строка у всех за столом
+  bombNext: boolean
+  // Мне, ведущему: кнопка «Бомб-пот в следующей раздаче» — бомб-пот у стола включён; true — отмечено ведущим.
+  // Не ведущий или бомб-пота у стола нет — null
+  bombMark: boolean | null
 }
 
 export const STAGE_LABELS: Record<Stage, string> = {
@@ -383,6 +392,9 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
     special: hand ? preflopOf(cards?.game, hand.stage === 'preflop' && mySeat && !mySeat.folded ? myCards : null, meId) : riverSpecial(table.lastHand, meId),
     draw: draw ? { at: draw.at, button: draw.button } : null,
     canShuffle: isHost && !hand && !table.muckVote && !table.tournament && playing >= 2,
+    bomb: hand?.bomb ? bombBadge(hand.bomb, hand.bb, cards ? boardsOf(cards) : 1) : null,
+    bombNext: bombDue(table) !== null,
+    bombMark: isHost && table.settings.bombPot && table.settings.format !== 'tournament' ? table.bombNext === true : null,
   }
 }
 
@@ -752,7 +764,7 @@ export function lastHandRecord(table: TableState): LastHandView | null {
         note,
       }
     }),
-    rounds: roundsOf(record.log, record.seats),
+    rounds: roundsOf(record.log, record.seats, record.bomb),
     odds: oddsLine(record),
     ...(runs ? { runs } : {}),
     ...(split ? { split } : {}),
@@ -786,10 +798,14 @@ function oddsLine(record: HandRecord): string | null {
   return `Шансы на ва-банке (${STAGE_LABELS[odds.street].toLowerCase()}): ${players}`
 }
 
-function roundsOf(log: HandLogEntry[], seats: { id: string; name: string }[]): LastHandView['rounds'] {
+// Бомб-пот (#339, bomb — взнос): вместо круга «Префлоп» — взнос «До флопа», как в «Истории»
+function roundsOf(log: HandLogEntry[], seats: { id: string; name: string }[], bomb?: number): LastHandView['rounds'] {
   const names = new Map(seats.map((s) => [s.id, s.name]))
   const rounds: LastHandView['rounds'] = []
+  const bombed = typeof bomb === 'number' && bomb > 0
+  if (bombed) rounds.push({ label: BOMB_STREET, moves: bombMoves(log, bomb, (id) => names.get(id) ?? 'Ушёл', (chips) => stackText(chips, null)) })
   for (const e of log) {
+    if (bombed && e.street === 'preflop') continue
     const label = STAGE_LABELS[e.street]
     if (rounds.at(-1)?.label !== label) rounds.push({ label, moves: [] })
     rounds[rounds.length - 1].moves.push(`${names.get(e.playerId) ?? 'Ушёл'}: ${moveText(e)}`)
@@ -811,6 +827,7 @@ export type HistoryItem = {
   more?: Card[][]
   mine: MyHandView | null
   cooler?: true // кулер (#262, coolerOf) — пометка «кулер» у номера; не кулер — поля нет
+  bomb?: true // бомб-пот (#339) — пометка «бомб-пот» у номера; обычная раздача — поля нет
 }
 
 // Улица раздачи из истории: её карты (общие к ней, с прошлых улиц), банк на начало (блайнды неизвестны — null), ходы
@@ -882,6 +899,7 @@ export function historyList(hands: SavedHand[]): HistoryItem[] {
         ...(runs && runs.length > 1 ? { more: runs.slice(1).map((r) => r.board) } : {}),
         mine: myHandOf(s),
         ...(coolerOf(h) ? { cooler: true as const } : {}),
+        ...(h.record?.bomb ? { bomb: true as const } : {}),
       }
     })
 }
@@ -920,7 +938,7 @@ export function historyHandView(s: SavedHand): HistoryHandView {
       won: h.payouts[x.id] ?? 0,
       note: muckNote(record, x.id),
     })),
-    rounds: roundsOf(log, seats),
+    rounds: roundsOf(log, seats, record?.bomb ?? h.live?.bomb),
     odds: record ? oddsLine(record) : null,
     ...(runs ? { runs } : {}),
     head: headOf(s),
@@ -936,7 +954,7 @@ export function historyHandView(s: SavedHand): HistoryHandView {
 }
 
 // Шапка: «Холдем, без лимита · блайнды 5/10, анте 1»; был страддл (#222) — «…, страддл 20» (из журнала);
-// в турнире — «Турнир · …»; блайнды неизвестны (живые карты в турнире) — без них
+// в турнире — «Турнир · …»; блайнды неизвестны (живые карты в турнире) — без них; бомб-пот (#339) — вместо блайндов
 function headOf(s: SavedHand): string {
   const record = s.hand.record
   const t = s.table
@@ -950,9 +968,12 @@ function headOf(s: SavedHand): string {
   const blinds = record ? { sb: record.sb, bb: record.bb, ante: record.ante ?? 0 } : t && !t.tournament ? t : null
   const log = record?.log ?? s.hand.live?.log ?? []
   const straddle = Array.isArray(log) ? log.find((e) => e.type === 'straddle') : undefined
+  // Бомб-пот (#339) — блайндов не было: «… · бомб-пот, взнос 20»
+  const bomb = record?.bomb ?? s.hand.live?.bomb
   const blindsText = blinds
     ? ` · блайнды ${formatNumber(blinds.sb)}/${formatNumber(blinds.bb)}${blinds.ante > 0 ? `, анте ${formatNumber(blinds.ante)}` : ''}${straddle ? `, страддл ${formatNumber(straddle.bet)}` : ''}`
     : ''
+  if (typeof bomb === 'number' && bomb > 0) return `${game} · бомб-пот, взнос ${formatNumber(bomb)}`
   return `${t?.tournament ? 'Турнир · ' : ''}${game}${blindsText}`
 }
 
@@ -1002,12 +1023,21 @@ function streetsFrom(
   // дальше (у прогонов — на первом борде), вскрытие или стол сейчас на нём (reached)
   const opened = boards ? boards[0].length : board.length
   const at0 = reached === 'showdown' ? streets.length : reached ? streets.indexOf(reached) : -1
+  // Бомб-пот (#339): круга «Префлоп» нет — вместо него взнос «До флопа»: «Бомб-пот: все по 20», олл-ины взносом
+  const bomb = h.record?.bomb ?? h.live?.bomb
   const out: HistoryStreet[] = []
   streets.forEach((street, i) => {
-    const moves = log.filter((e) => e.street === street).map((e) => `${names.get(e.playerId) ?? 'Ушёл'}: ${moveText(e, bb)}`)
+    const bombed = street === 'preflop' && typeof bomb === 'number' && bomb > 0
+    const moves = bombed
+      ? bombMoves(log, bomb, (id) => names.get(id) ?? 'Ушёл', (chips) => stackText(chips, bb))
+      : log.filter((e) => e.street === street).map((e) => `${names.get(e.playerId) ?? 'Ушёл'}: ${moveText(e, bb)}`)
     const at = boardAt[street]
     if (street !== 'preflop' && moves.length === 0 && (board.length < at || !streetOpen(streets, boardAt, i, opened, at0))) return
-    const label = noNewCards(streets, boardAt, i) ? `${STAGE_LABELS[street]} — ${NO_CARDS_STREET}` : STAGE_LABELS[street]
+    const label = bombed
+      ? BOMB_STREET
+      : noNewCards(streets, boardAt, i)
+        ? `${STAGE_LABELS[street]} — ${NO_CARDS_STREET}`
+        : STAGE_LABELS[street]
     const pot = money?.potAt[street] ?? null
     if (multi) out.push({ label, board: [], boards: multi.map((b) => b.slice(0, at)), pot, moves })
     else out.push({ label, board: board.slice(0, at), pot, moves })

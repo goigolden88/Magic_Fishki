@@ -1496,6 +1496,44 @@ button.table-info.rules-line {
   line-height: 1.35;
 }
 
+/* Бомб-пот (#339): плашка над столом всю раздачу — в потоке над столом, стол под ней ужимается и её не закрывает;
+   «Следующая раздача — бомб-пот» — там же, тоньше. Длинное переносится по словам */
+.bomb-badge,
+.bomb-next {
+  margin: 0 0 0.25rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 0.4rem;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.bomb-badge {
+  background: var(--danger);
+  color: var(--on-danger);
+  font-weight: 700;
+}
+
+.bomb-next {
+  border: 1px solid var(--red);
+  color: var(--red);
+  font-size: 0.85rem;
+}
+
+/* Поля бомб-пота (#339): подпись «Сам каждые N раздач» на узком телефоне — в две строки; поля ряда — на одной линии */
+.bomb-fields .draft-grid {
+  align-items: end;
+}
+
+/* «Бомб-пот» у раздачи в «Истории» (#339) — как «кулер» */
+.history-bomb {
+  padding: 0 0.35rem;
+  border: 1px solid var(--red);
+  border-radius: 0.35rem;
+  color: var(--red);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
 /* «Сервер: …» — комната не на постоянном сервере (#83); длинное имя переносится, а не уводит вбок */
 .server-line {
   margin: 0 0 0.25rem;
