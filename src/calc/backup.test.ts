@@ -582,8 +582,8 @@ describe('файл-копия формата 8: свои игры', () => {
   })
   const withGames = (games: OwnGame[]) => makeBackup([], SETTINGS, NOW, [], {}, {}, undefined, undefined, [], games)
 
-  it('формат 11 (#331); свои игры, и с открытыми картами, и хай/лоу с квалификатором, и с картой стола с руками, — в копии и читаются обратно без потерь', () => {
-    expect(BACKUP_FORMAT).toBe(11)
+  it('формат 12 (#333); свои игры, и с открытыми картами, и хай/лоу с квалификатором, и с картой стола с руками, и с фикс-лимитом, — в копии и читаются обратно без потерь', () => {
+    expect(BACKUP_FORMAT).toBe(12)
     const backup = withGames([
       ownGame('a'),
       ownGame('b', 'Шорт-5'),
@@ -591,10 +591,12 @@ describe('файл-копия формата 8: свои игры', () => {
       { ...ownGame('d', 'Омаха хай/лоу'), hole: 4, hiLo: true },
       { ...ownGame('e', 'Куршевель'), hole: 5, hiLo: true, lowMax: 9, preBoard: 1, board: [2, 1, 1] },
       { ...ownGame('f', 'Без квалиф.'), hole: 4, hiLo: true, lowMax: null },
+      { ...ownGame('g', 'Холдем фикс'), hole: 2, fromHand: 'any', limit: 'fixed' },
     ])
     const text = backupText(backup)
-    expect(JSON.parse(text).format).toBe(11)
-    expect(JSON.parse(text).ownGames).toHaveLength(6)
+    expect(JSON.parse(text).format).toBe(12)
+    expect(JSON.parse(text).ownGames).toHaveLength(7)
+    expect(JSON.parse(text).ownGames[6].limit).toBe('fixed')
     expect(JSON.parse(text).ownGames[2].up).toBe(1)
     expect(JSON.parse(text).ownGames[3].hiLo).toBe(true)
     expect(JSON.parse(text).ownGames[4]).toMatchObject({ lowMax: 9, preBoard: 1 })
@@ -602,9 +604,9 @@ describe('файл-копия формата 8: свои игры', () => {
     expect(parse(text)).toEqual({ ok: true, backup })
   })
 
-  it('копии форматов 8–10 со своими играми читаются как раньше', () => {
+  it('копии форматов 8–11 со своими играми читаются как раньше', () => {
     const backup = withGames([ownGame('a')])
-    for (const format of [8, 9, 10]) {
+    for (const format of [8, 9, 10, 11]) {
       const parsed = parse(JSON.stringify({ ...backup, format }))
       expect(parsed.ok && parsed.backup.ownGames).toEqual([ownGame('a')])
     }

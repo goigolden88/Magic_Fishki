@@ -223,7 +223,8 @@ describe('своя игра: отказы описания', () => {
 
   it('колода 40, лимит не тот, старшинство не то', () => {
     expect(bad({ deck: 40 })).toBe('„Своя омаха“: колода — 52 или 36 карт')
-    expect(bad({ limit: 'fixed' })).toBe('„Своя омаха“: лимит — без лимита или пот-лимит')
+    expect(bad({ limit: 'spread' })).toBe('„Своя омаха“: лимит — без лимита, пот-лимит или фикс-лимит')
+    expect(ownGameError({ ...OWN_OMAHA, limit: 'fixed' })).toBeNull()
     expect(bad({ order: 'lowball' })).toBe('„Своя омаха“: старшинство — обычное или как в шорт-деке')
   })
 
@@ -337,6 +338,17 @@ describe.each(MODES)('стол со своими играми (%s)', (_, rt) => 
     expect(done.lastHand?.record?.board).toHaveLength(5)
     expect(done.lastHand?.record?.game.rounds.map((r) => r.street)).toEqual(['preflop', 'flop', 'turn', 'river'])
     expect(Object.values(done.lastHand?.payouts ?? {}).reduce((a, b) => a + b, 0)).toBe(30)
+  })
+
+  it('фикс-лимит (#333): лимит раздачи — из описания своей игры; рейз — ровно размер круга', () => {
+    const game: OwnGame = { ...OWN_HOLDEM, id: 'own-fix', name: 'Холдем фикс', limit: 'fixed' }
+    const t = newTable(['p0', 'p1', 'p2'], own(game))
+    expect(limitFor(t.settings)).toBe('fixed')
+    const s = play(t, [start('p0', shuffle(deckFor(ownGameDef(game)), bytesOf(3)))], rt)
+    expect(s.hand?.limit).toBe('fixed')
+    // Блайнды 5/10, до флопа — малая ставка: рейз ровно до 20
+    expect(refuse(s, 'p0', { type: 'act', action: { type: 'raise', to: 50 } })).toBe('В фикс-лимите — ровно 20')
+    expect(play(s, [{ from: 'p0', msg: { type: 'act', action: { type: 'raise', to: 20 } } }], rt).hand?.currentBet).toBe(20)
   })
 
   it('карта стола с руками (#331, «Куршевель»): сдаётся после рук, видна всем до первого хода; торги и делёж — как прежде', () => {

@@ -84,7 +84,9 @@ export function ownGameError(x: unknown): string | null {
   }
   if (g.deck !== 52 && g.deck !== 36) return `${name}: колода — 52 или 36 карт`
   if (g.order !== 'standard' && g.order !== 'shortdeck') return `${name}: старшинство — обычное или как в шорт-деке`
-  if (g.limit !== 'nolimit' && g.limit !== 'pot') return `${name}: лимит — без лимита или пот-лимит`
+  if (g.limit !== 'nolimit' && g.limit !== 'pot' && g.limit !== 'fixed') {
+    return `${name}: лимит — без лимита, пот-лимит или фикс-лимит`
+  }
   if (g.hiLo !== undefined && typeof g.hiLo !== 'boolean') return `${name}: хай/лоу — да или нет`
   if (g.hiLo === true && g.deck !== 52) return HI_LO_DECK_ERROR
   if (g.lowMax !== undefined) {

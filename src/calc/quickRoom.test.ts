@@ -226,6 +226,9 @@ describe('своя «Быстрая комната» (Р-62)', () => {
     expect(s).not.toHaveProperty('limit')
     expect(createTable('h', 'H', s, 0).ok).toBe(true)
     expect(quickRoomLine(s)).toMatch(/^Омаха-7 пот-лимит · кэш · карты на телефонах · блайнды 25\/50 · стек 5.000 · ход 30 с$/)
+    // Фикс-лимит своей игры (#333) — словами из limitText
+    const fixed = quickRoomSettings(1000, room, [{ ...omaha7, limit: 'fixed' }])
+    expect(quickRoomLine(fixed)).toMatch(/^Омаха-7 фикс-лимит · /)
     // С «Миксом» — все свои, выбранная первой; места — по самой «тесной»
     expect(quickRoomSettings(1000, { ...room, mix: 'half' }, [mine, omaha7])).toMatchObject({ games: [omaha7, mine], maxSeats: 6, mix: true })
     expect(quickRoomSettings(1000, { ...ROOM, mix: 'half' }, [mine])).toMatchObject({ game: 'omaha', games: [mine], maxSeats: 9 })

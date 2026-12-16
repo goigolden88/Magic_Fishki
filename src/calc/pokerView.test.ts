@@ -4,7 +4,10 @@ import { finishedHand, handFor, keepHand, type HistoryHand } from '../poker/hist
 import { allin, award, call, check, fold, newTable, play, raise, stackedDeck, start, type Step } from '../poker/testing'
 import { hiddenOf, HOST_TAKEOVER_MS, onTime, viewFor, type TableState } from '../poker/table'
 import type { SavedHand } from './evenings'
+import { deckFor } from '../poker/game'
+import { ownGameDef, type OwnGame } from '../poker/ownGame'
 import {
+  actionsView,
   cardFace,
   defaultWinners,
   finalStacks,
@@ -24,6 +27,28 @@ const three = (stacks: Record<string, number> = {}) => newTable(['p0', 'p1', 'p2
 
 // Запись раздачи, как в копии на телефоне; без стола вечера — как записи до Р-54
 const savedOf = (hand: HistoryHand): SavedHand => ({ evening: 'e', code: null, startedAt: 0, number: hand.number, hand })
+
+describe('панель ставок при фикс-лимите (#333)', () => {
+  const game: OwnGame = { id: 'own-fix', name: 'Холдем фикс', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'fixed' }
+  const t = newTable(['p0', 'p1', 'p2'], { cards: 'phones', games: [game], game: game.id })
+
+  it('до флопа: одна сумма «Рейз до 20», без быстрых сумм; повышения по кругу — 30, 40, дальше рейза нет', () => {
+    let s = play(t, [start('p0', deckFor(ownGameDef(game)))], false)
+    const first = actionsView(s, 'p0')
+    expect(first).toMatchObject({ myTurn: true, call: 10, raise: { label: 'Рейз', min: 20, max: 20, quick: [] }, allIn: null })
+    expect(first?.fixed).toBe('Фикс-лимит: ещё 3 повышения')
+    s = play(s, [raise('p0', 20), raise('p1', 30), raise('p2', 40)], false)
+    const capped = actionsView(s, 'p0')
+    expect(capped?.raise).toBeNull()
+    expect(capped?.allIn).toBeNull()
+    expect(capped?.fixed).toBe('Потолок: повышать больше нельзя')
+  })
+
+  it('без лимита и пот-лимит — строки фикс-лимита нет', () => {
+    const s = play(three(), [start('p0')], false)
+    expect(actionsView(s, 'p0')?.fixed).toBeUndefined()
+  })
+})
 
 describe('экран стола', () => {
   it('префлоп: кнопка, блайнды, банк, чей ход; кнопки хода — у того, чей ход', () => {

@@ -8,8 +8,11 @@ import {
   fromHandAllowed,
   fromHandChoices,
   hiLoHint,
+  limitText,
   lowChoiceOf,
+  OWN_FIXED_HINT,
   OWN_GAME_NEW,
+  OWN_LIMIT_LABELS,
   OWN_LOW_LABELS,
   OWN_PRESETS,
   ownFormError,
@@ -166,6 +169,18 @@ describe('форма своей игры (#225)', () => {
     expect(ownGameLine({ ...OMAHA6, hole: 2, deck: 36, order: 'standard' })).toContain('колода 36, обычное старшинство')
     expect(ownGameLine({ ...OMAHA6, order: 'shortdeck' })).toContain('старшинство как в шорт-деке')
     expect(ownSeatsLine(OMAHA6)).toBe('За столом — до 7 игроков')
+  })
+
+  it('фикс-лимит (#333): третья кнопка «Лимит», слова — «фикс-лимит», описание проходит проверку', () => {
+    expect(OWN_LIMIT_LABELS.map(([l]) => l)).toEqual(['nolimit', 'pot', 'fixed'])
+    expect(OWN_LIMIT_LABELS[2][1]).toBe('Фикс-лимит')
+    expect(limitText('fixed')).toBe('фикс-лимит')
+    expect(limitText('pot')).toBe('пот-лимит')
+    expect(limitText('nolimit')).toBe('без лимита')
+    const form = { ...OWN_GAME_NEW, name: 'Холдем фикс', limit: 'fixed' as const }
+    expect(ownFormError(form)).toBeNull()
+    expect(ownGameLine(form)).toBe('2 карты, любые из руки · стол 3-1-1 · фикс-лимит · до 10 игроков')
+    expect(OWN_FIXED_HINT).toContain('5/10')
   })
 
   it('«из них открытых» (#226): кнопки 0…карт − 1; меньше карт — открытых меньше; 0 — без поля; строка с открытыми', () => {

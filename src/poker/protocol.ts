@@ -55,7 +55,9 @@ import type { AutoStart, CardBack, Felt, MuckMode, Settings, TableState } from '
 //      свой BB), поля игрока sitOutBB, outAt, waitBB, postBB; турнир — отошедшего сдают, ход за него сразу
 // 33 — свои игры (#331, Р-121): в описании (settings.games) — квалификатор лоу (lowMax) и карта стола с руками
 //      (preBoard); в описании раздачи — порог лоу в варианте (game.variant.lowMax) и карта стола в круге preflop
-export const PROTOCOL_VERSION = 33
+// 34 — фикс-лимит (#333, Р-123): у своей игры limit 'fixed', у раздачи hand.limit 'fixed' и счёт полных ставок
+//      круга (hand.raises)
+export const PROTOCOL_VERSION = 34
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 

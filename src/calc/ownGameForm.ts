@@ -99,7 +99,11 @@ export const OWN_ORDER_LABELS: [OwnOrder, string][] = [
 export const OWN_LIMIT_LABELS: [Limit, string][] = [
   ['nolimit', 'Без лимита'],
   ['pot', 'Пот-лимит'],
+  ['fixed', 'Фикс-лимит'],
 ]
+
+// Подпись под «Лимит» в редакторе при фикс-лимите (#333) — пример на блайндах 5/10
+export const OWN_FIXED_HINT = 'Блайнды 5/10: ставки по 10 на первых кругах, по 20 на последних; за круг — ставка и три повышения.'
 
 // id для проверки формы, пока игра не сохранена
 const DRAFT_ID: OwnGameId = 'own-draft'
@@ -286,9 +290,12 @@ export function hiLoText(low: OwnLowChoice): string {
   return low === 8 ? 'хай/лоу' : low === null ? 'хай/лоу без квалиф.' : `хай/лоу ${low}`
 }
 
+// Лимит словами — везде, где он пишется у игры: строка игры, блайнды за столом, «История», «Быстрая комната»
 export function limitText(limit: Limit): string {
-  return limit === 'pot' ? 'пот-лимит' : 'без лимита'
+  return LIMIT_WORDS[limit]
 }
+
+const LIMIT_WORDS: Record<Limit, string> = { nolimit: 'без лимита', pot: 'пот-лимит', fixed: 'фикс-лимит' }
 
 // Строка игры в списке и в форме комнаты: «5 карт, ровно 2 из руки · стол 3-1-1 · пот-лимит · до 9 игроков»;
 // с открытыми — «3 карты (1 открытая), любые из руки · …»; колода 36 и старшинство — только если они не обычные;

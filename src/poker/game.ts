@@ -61,8 +61,9 @@ export const SHORT_DECK_GAME: GameDef = {
 export const GAMES = { holdem: HOLDEM_GAME, omaha: OMAHA_GAME, shortdeck: SHORT_DECK_GAME } as const
 export type GameId = keyof typeof GAMES
 
-// Предел ставки: без лимита или пот-лимит — рейз не больше банка (#80)
-export type Limit = 'nolimit' | 'pot'
+// Предел ставки: без лимита, пот-лимит — рейз не больше банка (#80), или фикс-лимит (#333, Р-123) — ставка и рейз
+// ровно BB на первой половине кругов торгов и 2 BB на остальных, за круг — ставка и три повышения
+export type Limit = 'nolimit' | 'pot' | 'fixed'
 
 // Карты раздачи. На сервере — все; в виде для телефона (viewFor) колоды нет, а чужие
 // закрытые — null (рубашка)

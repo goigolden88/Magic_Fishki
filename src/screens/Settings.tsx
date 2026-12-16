@@ -40,6 +40,7 @@ import {
   lowChoiceOf,
   OWN_DECK_LABELS,
   OWN_GAME_NEW,
+  OWN_FIXED_HINT,
   OWN_LIMIT_LABELS,
   OWN_LOW_LABELS,
   OWN_ORDER_LABELS,
@@ -1225,6 +1226,7 @@ function OwnGameEditor(props: {
             </Pick>
           ))}
         </div>
+        {form.limit === 'fixed' && <p className="muted">{OWN_FIXED_HINT}</p>}
       </fieldset>
 
       <fieldset className="players-pick">

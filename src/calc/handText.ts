@@ -11,7 +11,8 @@ import { eveningName, type SavedHand } from './evenings'
 import { withLow } from './hiLoView'
 
 const GAME_NAMES: Record<GameId, string> = { holdem: "Hold'em", omaha: 'Omaha', shortdeck: "6+ Hold'em" }
-const LIMIT_NAMES: Record<Limit, string> = { nolimit: 'No Limit', pot: 'Pot Limit' }
+// Фикс-лимит (#333) — как у PokerStars: «Hold'em Limit»
+const LIMIT_NAMES: Record<Limit, string> = { nolimit: 'No Limit', pot: 'Pot Limit', fixed: 'Limit' }
 
 const STREETS: Street[] = ['preflop', 'flop', 'turn', 'river']
 const BOARD_AT: Record<Street, number> = { preflop: 0, flop: 3, turn: 4, river: 5 } // карт на столе к улице
@@ -110,9 +111,12 @@ export function handText(saved: SavedHand): string {
 
   // Хай/лоу (#227) — имя игры, как у покер-румов: «Omaha Hi/Lo» (ровно 2 из руки), иначе «Hold'em Hi/Lo»
   const gameName = record?.game.hiLo ? `${record.game.variant?.fromHand === 2 ? 'Omaha' : "Hold'em"} Hi/Lo` : (ownName ?? GAME_NAMES[game])
+  // В скобках — блайнды; у фикс-лимита (#333) — ставки «малая/большая» (BB/2 BB), как у покер-румов: по блайндам
+  // трекер прочёл бы лимит вдвое меньше
+  const stakes = blinds ? (limit === 'fixed' ? `${blinds.bb}/${2 * blinds.bb}` : `${blinds.sb}/${blinds.bb}`) : null
   const lines: string[] = []
   lines.push(
-    `PokerStars Hand #${handId(saved)}: ${gameName} ${LIMIT_NAMES[limit]}${blinds ? ` (${blinds.sb}/${blinds.bb})` : ''} - ${dateText(saved.startedAt)}`,
+    `PokerStars Hand #${handId(saved)}: ${gameName} ${LIMIT_NAMES[limit]}${stakes ? ` (${stakes})` : ''} - ${dateText(saved.startedAt)}`,
   )
   lines.push(`Table '${eveningName({ id: saved.evening, code: saved.code, startedAt: saved.startedAt })}' ${t?.maxSeats ?? 9}-max Seat #${button + 1} is the button`)
   seats.forEach((s, i) => lines.push(`Seat ${i + 1}: ${s.name} (${s.chips} in chips)`))

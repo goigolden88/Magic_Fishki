@@ -5,6 +5,7 @@ import type { CardsMode, GameId, Limit } from '../poker/game'
 import { isMixShare, type MixShare } from '../poker/mix'
 import { isOwnGameId, OWN_GAMES_MAX, seatsFor, type OwnGame, type TableGameId } from '../poker/ownGame'
 import { isMaxRuns, type MaxRuns } from '../poker/runs'
+import { limitText } from './ownGameForm'
 import {
   CARD_BACKS,
   DEFAULT_SETTINGS,
@@ -262,7 +263,7 @@ export function quickRoomLine(s: Partial<Settings>): string {
   const own = isOwnGameId(s.game) ? s.games?.find((g) => g.id === s.game) : undefined
   const name = own?.name ?? GAME_CHOICES.find(([id]) => id === (s.game ?? 'holdem'))?.[1] ?? 'Холдем'
   const limit = own ? own.limit : s.game === 'omaha' ? (s.limit ?? 'pot') : null
-  const game = limit ? `${name} ${limit === 'nolimit' ? 'без лимита' : 'пот-лимит'}` : name
+  const game = limit ? `${name} ${limitText(limit)}` : name
   return [
     game,
     s.format === 'tournament' ? 'турнир' : 'кэш',

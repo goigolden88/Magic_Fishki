@@ -1,4 +1,4 @@
-// Одна раздача кэш-игры: блайнды, очередь хода, ставки (без лимита или пот-лимит, #80), улицы, банки.
+// Одна раздача кэш-игры: блайнды, очередь хода, ставки (без лимита, пот-лимит, #80, или фикс-лимит, #333), улицы, банки.
 // Карты живые — силу руки движок не знает: после торгов раздача ждёт, пока ведущий
 // отметит победителя каждого банка (awardPots). Карты на телефонах (cards) — сдаются
 // по описанию игры перед каждым кругом торгов; банки после торгов раздаёт table.ts.
@@ -55,6 +55,29 @@ export type Hand = {
   cards?: HandCards // карты на телефонах; нет — живые карты (и у раздач до этапа 2)
   limit?: Limit // предел ставки (#80); у раздач до него поля нет — без лимита
   straddle?: number // страддл этой раздачи (#222), 2 ББ; не было (и у раздач до него) — поля нет
+  // Фикс-лимит (#333): полных ставок на этом круге — ставка и повышения, в потолок (FIXED_CAP); до флопа BB — первая,
+  // страддл — вторая; неполный олл-ин не считается. Сброс в nextStreet. Только у раздачи с фикс-лимитом
+  raises?: number
+}
+
+// Фикс-лимит (#333, Р-123): за круг — ставка и три повышения; вдвоём — без потолка
+export const FIXED_CAP = 4
+
+// Размер ставки круга в фикс-лимите: круги с номером (от 0) меньше ⌊R/2⌋ — малая ставка (BB), остальные — большая
+// (2 BB); R — число кругов торгов игры
+export function fixedBet(bb: number, round: number, rounds: number): number {
+  return round < Math.floor(rounds / 2) ? bb : 2 * bb
+}
+
+// Размер ставки нынешнего круга раздачи: круги — по описанию игры, живые карты — четыре улицы холдема
+export function fixedSize(hand: Hand): number {
+  const streets = streetsOf(hand)
+  return fixedBet(hand.bb, Math.max(0, streets.indexOf(hand.stage as Street)), streets.length)
+}
+
+// Потолок достигнут: ставка и три повышения сделаны, а не сбросивших больше двух. Не фикс-лимит — false
+export function fixedCapped(hand: Hand): boolean {
+  return hand.limit === 'fixed' && (hand.raises ?? 0) >= FIXED_CAP && hand.seats.filter((s) => !s.folded).length !== 2
 }
 
 export type StartSeat = { id: string; chips: number }
@@ -102,6 +125,7 @@ export function startHand(
     log: [],
   }
   if (limit !== 'nolimit') hand.limit = limit
+  if (limit === 'fixed') hand.raises = 1 // BB — ставка круга
   if (ante > 0) {
     hand.ante = ante
     // Анте — только в банк: вложено за раздачу, но не ставка круга (иначе засчитается в колл
@@ -131,7 +155,8 @@ export function startHand(
   }
   // Страддл — следующий за ББ (втроём — кнопка): ставка круга и полное повышение — 2 ББ, минимальный
   // рейз — ещё на 2 ББ. Он не ходил, поэтому круг до флопа закрывается на нём: может чек или рейз.
-  // Поставил BB вслепую (#323) — доставляет до 2 ББ
+  // Поставил BB вслепую (#323) — доставляет до 2 ББ. В фикс-лимите страддл — первое повышение, рейз после него —
+  // на размер круга (до 3 ББ)
   const utgIndex = (bbIndex + 1) % n
   const utg = hand.seats[utgIndex]
   const amount = 2 * bb
@@ -140,7 +165,8 @@ export function startHand(
     hand.straddle = amount
     hand.currentBet = amount
     hand.fullBet = amount
-    hand.minRaise = amount
+    hand.minRaise = limit === 'fixed' ? fixedSize(hand) : amount
+    if (limit === 'fixed') hand.raises = 2
     hand.log.push({ street: 'preflop', playerId: utg.id, type: 'straddle', bet: amount, allIn: utg.allIn })
     proceed(hand, (utgIndex + 1) % n)
     return hand
@@ -259,17 +285,37 @@ function raise(hand: Hand, seat: HandSeat, to: number): string | null {
   if (to <= hand.currentBet) return `Ставка должна быть больше ${hand.currentBet}`
   // Неполный олл-ин-рейз не переоткрывает торги тем, кто уже ходил
   if (seat.acted && seat.actedAt >= hand.fullBet) return 'Неполный олл-ин не открывает торги: можно уравнять или сбросить'
-  if (to - hand.currentBet < hand.minRaise && to < max) return `Минимум — до ${hand.currentBet + hand.minRaise}`
-  const cap = potLimit(hand, seat)
-  if (cap !== null && to > cap) return `Не больше банка: ${cap}`
+  if (hand.limit === 'fixed') {
+    const error = fixedError(hand, to, max)
+    if (error) return error
+  } else {
+    if (to - hand.currentBet < hand.minRaise && to < max) return `Минимум — до ${hand.currentBet + hand.minRaise}`
+    const cap = potLimit(hand, seat)
+    if (cap !== null && to > cap) return `Не больше банка: ${cap}`
+  }
   put(seat, to - seat.bet)
   // Полное повышение — и когда неполные олл-ины вместе набрали полный
   if (to - hand.fullBet >= hand.minRaise) {
     hand.minRaise = Math.max(hand.minRaise, to - hand.currentBet)
     hand.fullBet = to
+    if (hand.raises !== undefined) hand.raises++
   }
   hand.currentBet = to
   return null
+}
+
+// Фикс-лимит (#333): ставка и повышение — ровно до последней полной ставки плюс размер круга (после неполного
+// олл-ина — «доставить до полной»); олл-ин меньше — можно; потолок — ставка и три повышения, вдвоём — без потолка
+function fixedError(hand: Hand, to: number, max: number): string | null {
+  if (fixedCapped(hand)) return 'Потолок: повышать больше нельзя — можно уравнять или сбросить'
+  const target = fixedTarget(hand)
+  if (to === target || (to === max && max < target)) return null
+  return `В фикс-лимите — ровно ${Math.min(target, max)}`
+}
+
+// До какой ставки круга — ставка или повышение в фикс-лимите
+export function fixedTarget(hand: Hand): number {
+  return hand.fullBet + fixedSize(hand)
 }
 
 // Пот-лимит (#80): до какой ставки улицы игрок может поднять — «пот»: колл, а сверху весь банк
@@ -315,9 +361,13 @@ function proceed(hand: Hand, from: number): void {
   }
 }
 
+// Круги торгов — по описанию игры у раздачи; живые карты — четыре улицы холдема
+function streetsOf(hand: Hand): Street[] {
+  return hand.cards ? hand.cards.game.rounds.map((r) => r.street) : STREETS
+}
+
 function nextStreet(hand: Hand): void {
-  // Круги торгов — по описанию игры у раздачи; живые карты — четыре улицы холдема
-  const streets = hand.cards ? hand.cards.game.rounds.map((r) => r.street) : STREETS
+  const streets = streetsOf(hand)
   const next = streets.indexOf(hand.stage as Street) + 1
   // Последний круг закрыт или ставить больше некому (остальные олл-ин) — живые карты дилер
   // досдаст вживую, на телефонах — досдаёт table.ts
@@ -330,7 +380,9 @@ function nextStreet(hand: Hand): void {
     s.actedAt = 0
   }
   hand.currentBet = 0
-  hand.minRaise = hand.bb
+  // Фикс-лимит (#333): рейз — на размер круга, счёт полных ставок — заново
+  hand.minRaise = hand.limit === 'fixed' ? fixedSize(hand) : hand.bb
+  if (hand.limit === 'fixed') hand.raises = 0
   hand.fullBet = 0
   proceed(hand, (hand.button + 1) % hand.seats.length)
 }
