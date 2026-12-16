@@ -6,6 +6,7 @@ import type { Card } from '../poker/cards'
 import type { HandCards, Reveal } from '../poker/game'
 import { picking, type HandLogEntry, type Street } from '../poker/hand'
 import { hiddenOf, type HandRecord, type TableState } from '../poker/table'
+import { afterRoundText } from './ownGameForm'
 
 // Можно открыть сейчас: мой ход в такой игре, не пауза выбора, есть закрытые. closed — номера моих закрытых карт
 // (по порядку сдачи), open — открытых (их помечают у моих карт); null — открыть по желанию нельзя (ход чужой,
@@ -50,8 +51,8 @@ export function recordReveals(record: HandRecord | undefined): RevealSource | nu
   return { reveals: record.reveals, cardOf: (id, i) => record.shown[id]?.[i] ?? hidden[id]?.[i] ?? null }
 }
 
-// Круг в родительном: «После префлопа открыли…»
-const AFTER: Record<Street, string> = { preflop: 'префлопа', flop: 'флопа', turn: 'тёрна', river: 'ривера' }
+// Номер круга торгов улицы (1 — префлоп) — для «После префлопа открыли…» теми же словами, что в редакторе
+const ROUND_OF: Record<Street, number> = { preflop: 1, flop: 2, turn: 3, river: 4 }
 
 // Ходы круга street словами вперемешку с открытиями (#341): открывший по желанию — «Аня открыл K♠» на своём месте
 // среди ходов (перед ходом с номером at в журнале); обязательное открытие после круга — одной строкой в его конце:
@@ -81,6 +82,10 @@ export function streetMoves(
   })
   flush(Infinity)
   const forced = reveals.filter((r) => typeof r.at !== 'number')
-  if (forced.length > 0) out.push(`После ${AFTER[street]} открыли: ${forced.map((r) => `${nameOf(r.playerId)} ${cardsOf(r)}`).join(', ')}`)
+  if (forced.length > 0) out.push(`${capital(afterRoundText(ROUND_OF[street]))} открыли:${forced.map((r) => `${nameOf(r.playerId)} ${cardsOf(r)}`).join(', ')}`)
   return out
+}
+
+function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }

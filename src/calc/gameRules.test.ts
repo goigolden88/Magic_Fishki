@@ -164,6 +164,18 @@ describe('правила игры за столом (#277)', () => {
     expect(gameRules(own({ name: 'Один борд' }))?.lines).toEqual(['За столом — до 10 игроков'])
   })
 
+  it('своя с открытием своих карт (#341, Р-127): строки обоих полей — словами редактора; поля независимы', () => {
+    const forced = 'После префлопа каждый открывает 1 карту — выбирает сам за 10 секунд, не выбрал — первая по порядку'
+    const free = 'В свой ход до действия можно открыть любые свои закрытые — всем и навсегда'
+    expect(gameRules(own({ name: 'Холдем с открытием', reveal: { after: 1, count: 1 }, flipAny: true }))?.lines).toEqual([
+      forced,
+      free,
+      'За столом — до 10 игроков',
+    ])
+    expect(gameRules(own({ name: 'Только обязательно', reveal: { after: 1, count: 1 } }))?.lines).toEqual([forced, 'За столом — до 10 игроков'])
+    expect(gameRules(own({ name: 'Только по желанию', flipAny: true }))?.lines).toEqual([free, 'За столом — до 10 игроков'])
+  })
+
   it('своя с фикс-лимитом (#333): строка о ставках по BB стола; в турнире — словами «BB» и «2 BB»', () => {
     expect(gameRules(own({ name: 'Холдем фикс', limit: 'fixed' }))?.lines).toEqual([RULE_FIXED(10), 'За столом — до 10 игроков'])
     expect(RULE_FIXED(10)).toBe(

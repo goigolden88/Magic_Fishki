@@ -9,8 +9,10 @@ import {
   limitText,
   lowChoiceOf,
   openText,
+  OWN_FLIP_ANY_HINT,
   ownPresetOf,
   ownSeatsLine,
+  revealHint,
   type OwnLowChoice,
 } from './ownGameForm'
 import { bombPotRule } from './bombPot'
@@ -101,6 +103,9 @@ function ownRules(game: OwnGame, bb: number | null): string[] {
   if (game.limit === 'pot') lines.push(RULE_POT)
   if (game.limit === 'fixed') lines.push(RULE_FIXED(bb))
   if (game.hiLo) lines.push(hiLoRule(lowChoiceOf(game)))
+  // Открыть свои карты (#341, Р-127) — теми же словами, что подписи в редакторе
+  if (game.reveal) lines.push(revealHint(game.reveal))
+  if (game.flipAny) lines.push(OWN_FLIP_ANY_HINT)
   lines.push(ownSeatsLine(game))
   return lines
 }

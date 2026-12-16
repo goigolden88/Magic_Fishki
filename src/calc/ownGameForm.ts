@@ -1,6 +1,7 @@
 // Редактор своей игры (#225, Р-85): «Настройки» → «Свои игры». Поля — кнопками, кроме названия; описание
 // проверяет ownGameError (#224) — та же проверка, что у сервера комнат. Здесь — разбор формы, подписи и список
 import { pluralForm } from './format'
+import { cardsText, PICK_MS } from '../poker/cardPick'
 import type { Limit } from '../poker/game'
 import {
   boardsOfOwn,
@@ -139,14 +140,16 @@ export function ownGameOf(form: OwnGameForm, id: OwnGameId): OwnGame {
 }
 
 // Под каким полем строка ошибки: остальные поля — кнопками, неверными они не бывают
-export type OwnField = 'name' | 'fromHand' | 'board' | 'boards'
+export type OwnField = 'name' | 'fromHand' | 'board' | 'boards' | 'reveal'
 
 // Почему «Сохранить» неактивна: строка ownGameError и поле, под которым её показать; всё верно — null.
-// С одним бордом ошибки нет — дело в бордах (#337: карт на всех не хватает)
+// С одним бордом ошибки нет — дело в бордах (#337: карт на всех не хватает); без обязательного открытия нет —
+// дело в нём (#341: кругов или закрытых карт стало меньше)
 export function ownFormError(form: OwnGameForm): { field: OwnField; text: string } | null {
   const text = ownGameError(ownGameOf(form, DRAFT_ID))
   if (text === null) return null
   if (ownGameError(ownGameOf({ ...OWN_GAME_NEW, name: form.name }, DRAFT_ID)) !== null) return { field: 'name', text }
+  if (form.reveal && ownGameError(ownGameOf(withRevealAfter(form, null), DRAFT_ID)) === null) return { field: 'reveal', text }
   if (boardsOfOwn(form) > 1 && ownGameError(ownGameOf(withBoards(form, 1), DRAFT_ID)) === null) {
     return { field: 'boards', text }
   }
@@ -305,6 +308,66 @@ export function boardsText(boards: number): string {
   return `${boards} ${pluralForm(boards, 'борд', 'борда', 'бордов')}`
 }
 
+// «Открыть свои карты» (#341, Р-127): обязательно — «Нет» или после круга торгов 1…кругов − 1 (кругов торгов —
+// круги стола и префлоп), по 1…закрытых карт; по желанию — галочка. Поля независимы, можно вместе
+export function revealAfterChoices(form: Pick<OwnGameForm, 'board'>): number[] {
+  return Array.from({ length: form.board.length }, (_, i) => i + 1)
+}
+
+export function revealCountChoices(form: Pick<OwnGameForm, 'hole' | 'up'>): number[] {
+  return Array.from({ length: form.hole - upOf(form) }, (_, i) => i + 1)
+}
+
+// Кнопка круга: «1» и под ней «префлоп» — круг торгов, после которого открывают
+export function revealAfterSub(after: number): string {
+  return STAGE_NAMES[after - 1] ?? ''
+}
+
+// Обязательно: null — «Нет» (без поля); круг — с прежним числом карт (нет — 1)
+export function withRevealAfter(form: OwnGameForm, after: number | null): OwnGameForm {
+  const { reveal, ...rest } = form
+  return after === null ? rest : { ...rest, reveal: { after, count: reveal?.count ?? 1 } }
+}
+
+export function withRevealCount(form: OwnGameForm, count: number): OwnGameForm {
+  return form.reveal ? { ...form, reveal: { ...form.reveal, count } } : form
+}
+
+// По желанию: галочка снята — без поля
+export function withFlipAny(form: OwnGameForm, on: boolean): OwnGameForm {
+  const { flipAny: _f, ...rest } = form
+  return on ? { ...rest, flipAny: true } : rest
+}
+
+// Круг торгов в родительном — «после префлопа», «после флопа»: по номеру круга (1 — префлоп)
+const STAGE_NAMES = ['префлоп', 'флоп', 'тёрн', 'ривер']
+const STAGE_AFTER = ['префлопа', 'флопа', 'тёрна', 'ривера']
+
+export function afterRoundText(after: number): string {
+  return `после ${STAGE_AFTER[after - 1] ?? `круга ${after}`}`
+}
+
+// Подпись обязательного открытия — в редакторе и в правилах за столом: «После флопа каждый открывает 1 карту —
+// выбирает сам за 10 секунд, не выбрал — первая по порядку»
+export function revealHint(reveal: NonNullable<OwnGameForm['reveal']>): string {
+  const first = reveal.count === 1 ? 'первая' : 'первые'
+  return `${capital(afterRoundText(reveal.after))} каждый открывает ${cardsText(reveal.count)} — выбирает сам за ${PICK_MS / 1000} секунд, не выбрал — ${first} по порядку`
+}
+
+// Подпись «по желанию» — в редакторе и в правилах за столом
+export const OWN_FLIP_ANY_HINT = 'В свой ход до действия можно открыть любые свои закрытые — всем и навсегда'
+
+// В строке игры: «открыть 1 после флопа», «открыть по желанию»
+export function revealText(reveal: NonNullable<OwnGameForm['reveal']>): string {
+  return `открыть ${reveal.count} ${afterRoundText(reveal.after)}`
+}
+
+export const FLIP_ANY_TEXT = 'открыть по желанию'
+
+function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
 // «За столом — до 6 игроков» (seatsFor): игроки × карты на руках + карты стола × борды — не больше колоды
 export function ownSeatsLine(form: OwnGameForm): string {
   return `За столом — до ${seatsFor(ownGameOf(form, DRAFT_ID))} игроков`
@@ -345,7 +408,7 @@ const LIMIT_WORDS: Record<Limit, string> = { nolimit: 'без лимита', pot
 // с открытыми — «3 карты (1 открытая), любые из руки · …»; колода 36 и старшинство — только если они не обычные;
 // хай/лоу (#227) — «… · пот-лимит · хай/лоу · до 9 игроков»; квалификатор не «8» (#331) — «хай/лоу 9»,
 // «хай/лоу без квалиф.»; карта стола с руками (#331) — «стол 2-1-1 · 1 карта стола с руками»; бордов больше
-// одного (#337) — «стол 3-1-1 · 2 борда»
+// одного (#337) — «стол 3-1-1 · 2 борда»; открыть свои (#341) — в конце: «… · открыть 1 после флопа · открыть по желанию»
 export function ownGameLine(form: OwnGameForm): string {
   const up = upOf(form)
   const open = up > 0 ? ` (${openText(up)})` : ''
@@ -367,6 +430,8 @@ export function ownGameLine(form: OwnGameForm): string {
     limitText(form.limit),
     ...(form.hiLo ? [hiLoText(lowChoiceOf(form))] : []),
     `до ${seatsFor(ownGameOf(form, DRAFT_ID))} игроков`,
+    ...(form.reveal ? [revealText(form.reveal)] : []),
+    ...(form.flipAny ? [FLIP_ANY_TEXT] : []),
   ].join(' · ')
 }
 

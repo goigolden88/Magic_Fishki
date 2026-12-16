@@ -76,6 +76,7 @@ import { mixView, type MixView } from '../calc/pokerMix'
 import { boardTag, runView, type RunView } from '../calc/pokerRuns'
 import { muckView, type MuckView } from '../calc/pokerMuck'
 import { pickView, togglePick, type PickView } from '../calc/pokerPick'
+import { flipConfirm, flipView, type FlipView } from '../calc/pokerFlip'
 import { runsText } from '../calc/quickRoom'
 import { gameFromTable, gameFromTournament } from '../calc/pokerGame'
 import { deckOf, faceOf, lookClass, lookOf, suitClass } from '../calc/pokerLook'
@@ -411,6 +412,7 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
   const runs = runView(table, me, room.serverNow()) // «Сколько раз прогнать» (#167) — вместо полосы «Ждём хода»
   const muck = muckView(table, me, room.serverNow()) // «Мак по выбору» (#286) — пауза после раздачи, над кнопками ведущего
   const pick = pickView(table, me, room.serverNow()) // шаг выбора карт (#340) — пауза между кругами, вместо «Ждём хода»
+  const flip = flipView(table, me) // открыть по желанию (#341) — в свой ход над панелью хода
   // Копия раздач (#114) — со своими картами каждой раздачи (Р-54): к ответу истории они уже запомнены,
   // до записи раздачи — и на устройстве (#239): перезагрузка посреди раздачи их не теряет
   const evening = roomEvening(code, table, me)
@@ -511,6 +513,15 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
           </p>
         )}
 
+        {dock === 'turn' && v.actions && autoMove === null && flip && v.myCards && (
+          <FlipDock
+            key={`${v.handNumber}-${flip.closed.join()}`}
+            flip={flip}
+            cards={v.myCards}
+            online={room.online}
+            onFlip={(cards) => room.send({ type: 'show', cards })}
+          />
+        )}
         {dock === 'turn' && v.actions && autoMove === null && (
           // Свой ход и новый минимум — сумма снова с минимума
           <ActionsCard
@@ -732,6 +743,55 @@ export function MuckDock(props: { muck: MuckView; online: boolean; onAnswer: (sh
         </button>
       </div>
       <p className="muted dock-note">Соперники ваших карт не видели · не ответите — карты откроются</p>
+    </section>
+  )
+}
+
+// Открыть по желанию (#341, Р-127) — в свой ход над панелью хода: «Открыть карту»; касание — мои карты (закрытые —
+// кнопками), касание карты — подтверждение «Открыть K♠ всем? Обратно не закрыть» → карта открыта всем, ход — мой.
+// Открытые у меня помечены, как открытые по описанию (seen)
+export function FlipDock(props: { flip: FlipView; cards: Card[]; online: boolean; onFlip: (cards: number[]) => void }) {
+  const { flip, cards, online, onFlip } = props
+  const [choosing, setChoosing] = useState(false)
+  if (!choosing) {
+    return (
+      <section className="dock flip-dock">
+        <div className="dock-row">
+          <button type="button" className="big grow" disabled={!online} onClick={() => setChoosing(true)}>
+            Открыть карту
+          </button>
+        </div>
+      </section>
+    )
+  }
+  return (
+    <section className="dock pick-dock flip-dock">
+      <p className="dock-title">Какую карту открыть всем?</p>
+      <div className="pick-cards">
+        {cards.map((c, i) => {
+          const closed = flip.closed.includes(i)
+          return (
+            <button
+              key={c}
+              type="button"
+              className="pick-card"
+              disabled={!online || !closed}
+              onClick={() => {
+                if (!confirm(flipConfirm(c))) return
+                onFlip([i])
+                setChoosing(false)
+              }}
+            >
+              <PlayingCard card={c} size="mid" seen={!closed} />
+            </button>
+          )
+        })}
+      </div>
+      <div className="dock-row">
+        <button type="button" className="big grow" onClick={() => setChoosing(false)}>
+          Не открывать
+        </button>
+      </div>
     </section>
   )
 }
