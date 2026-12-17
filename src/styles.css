@@ -3968,6 +3968,42 @@ button.pick-card.on {
   min-width: 0;
 }
 
+/* Сделка турнира (#360): «Согласен», «Нет» и «Отменить» — одним рядом и на 320 px, как «Микс» */
+.deal-row {
+  align-items: center;
+}
+
+.deal-each {
+  margin: 0 0 0.3rem;
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+
+.deal-row button.big {
+  padding: 0 0.5rem;
+}
+
+.deal-row .dock-note {
+  margin: 0;
+  min-width: 0;
+}
+
+/* Подтверждение сделки в карточке турнира: вопрос с суммами и «Предложить» / «Нет» */
+.deal-ask {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.deal-ask p {
+  margin: 0;
+}
+
+.deal-shares {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
 /* Быстрые суммы — один ряд, подпись над числом */
 /* Свои быстрые ставки (Р-62) — до семи кнопок с «Мин» и олл-ином: не влезают в ряд — переносятся */
 .quick-row {

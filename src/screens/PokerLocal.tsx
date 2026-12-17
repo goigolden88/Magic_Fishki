@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { formatChips, formatNumber, parseChips } from '../calc/format'
 import {
   actFor,
+  dealForAll,
   hostDo,
   localTableView,
   pendingRebuy,
@@ -278,7 +279,15 @@ function LocalTableCard(props: {
         </div>
 
         <div className="table-below">
-          {t && <TournamentPanel view={t} onEnd={() => apply((s, now) => hostDo(s, { type: 'endTournament' }, now))} />}
+          {/* «Сделка за всех» (#360): ведущий соглашается за каждого одним подтверждением — полосы голосования нет */}
+          {t && (
+            <TournamentPanel
+              view={t}
+              onEnd={() => apply((s, now) => hostDo(s, { type: 'endTournament' }, now))}
+              onDeal={() => apply((s, now) => dealForAll(s, now))}
+              dealForAll
+            />
+          )}
           {/* Перерыв по расписанию (#357) — полоса, как в комнате; раздачи «сама» здесь нет — начинает ведущий */}
           {v.paused && onBreak && <p className="card warn">{pauseNote(v, 'off')}</p>}
           <PotList view={v} />
