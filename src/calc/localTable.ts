@@ -92,6 +92,11 @@ export function tournamentRebuyFor(table: TableState, playerId: string, now: num
   return send(table, playerId, { type: 'tournamentRebuy' }, now)
 }
 
+// «Аддон» турнира (#358): на одном телефоне ведущий жмёт за игрока с фишками в перерыв — от имени игрока
+export function tournamentAddonFor(table: TableState, playerId: string, now: number): Result {
+  return send(table, playerId, { type: 'tournamentAddon' }, now)
+}
+
 // Докуп, одобренный во время раздачи: ляжет в стек после неё
 export function pendingRebuy(table: TableState, playerId: string): number {
   return table.approvedRebuys.filter((r) => r.playerId === playerId).reduce((sum, r) => sum + r.amount, 0)

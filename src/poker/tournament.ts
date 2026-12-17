@@ -19,9 +19,14 @@ export type TournamentSettings = {
   // Перерыв по расписанию (#357, Р-129): каждые every минут игры — перерыв на minutes минут. Нет поля — без него
   // (у столов и быстрых комнат до него поля нет)
   breaks?: BreakSettings
+  // Аддон (#358, Р-129): в «Перерыв» каждый с фишками один раз докупает chips фишек за price рублей, деньги — в фонд.
+  // Нет поля — без аддона (у столов и быстрых комнат до него поля нет)
+  addon?: AddonSettings
 }
 
 export type BreakSettings = { every: number; minutes: number }
+
+export type AddonSettings = { price: number; chips: number }
 
 export type Level = { sb: number; bb: number; ante: number }
 
@@ -209,18 +214,35 @@ export function prizeAmounts(pool: number, prizes: number[]): number[] {
   return amounts
 }
 
-// Бай-инов у игрока: вход и ребаи (ребай турнира — запись rebuy в журнале фишек)
+// Бай-инов у игрока: вход и ребаи (ребай турнира — запись rebuy в журнале фишек). Аддон — не бай-ин: он в paid
 export function buyIns(table: TableState, playerId: string): number {
   const entered = table.tournament?.entrants.includes(playerId) ? 1 : 0
   return entered + table.chipLog.filter((e) => e.kind === 'rebuy' && e.playerId === playerId).length
 }
 
-// Призовой фонд, ₽: все бай-ины; до старта — по одному с каждого за столом
+// Аддон (#358): игрок его уже брал — запись addon в журнале фишек
+export function addonTaken(table: TableState, playerId: string): boolean {
+  return table.chipLog.some((e) => e.kind === 'addon' && e.playerId === playerId)
+}
+
+// Аддоны, ₽: цены из журнала фишек — всех игроков или одного
+function addonsPaid(table: TableState, playerId?: string): number {
+  let sum = 0
+  for (const e of table.chipLog) if (e.kind === 'addon' && (playerId === undefined || e.playerId === playerId)) sum += e.price
+  return sum
+}
+
+// Сколько заплатил игрок, ₽ (#358): бай-ины входа и ребаев плюс цена его аддона
+export function paid(table: TableState, t: TournamentSettings, playerId: string): number {
+  return buyIns(table, playerId) * t.buyIn + addonsPaid(table, playerId)
+}
+
+// Призовой фонд, ₽: все бай-ины и аддоны; до старта — по одному бай-ину с каждого за столом
 export function prizePool(table: TableState, t: TournamentSettings): number {
   const clock = table.tournament
   if (!clock) return table.players.length * t.buyIn
   const rebuys = table.chipLog.filter((e) => e.kind === 'rebuy').length
-  return (clock.entrants.length + rebuys) * t.buyIn
+  return (clock.entrants.length + rebuys) * t.buyIn + addonsPaid(table)
 }
 
 export function prizesError(prizes: unknown): string | null {
@@ -254,12 +276,19 @@ export function tournamentError(t: unknown): string | null {
   if (t.breaks !== undefined && !breaksOk(t.breaks)) {
     return `Перерыв — каждые ${BREAK_EVERY_MIN}–${BREAK_EVERY_MAX} минут игры, длиной ${BREAK_MIN_MINUTES}–${BREAK_MAX_MINUTES} минут`
   }
+  if (t.addon !== undefined && !addonOk(t.addon)) return ADDON_ERROR
   if (t.prizes !== null) return prizesError(t.prizes)
   return null
 }
 
+export const ADDON_ERROR = 'Аддон — цена в рублях и фишки — целые больше нуля'
+
 function breaksOk(b: unknown): boolean {
   return isRecord(b) && isIntIn(b.every, BREAK_EVERY_MIN, BREAK_EVERY_MAX) && isIntIn(b.minutes, BREAK_MIN_MINUTES, BREAK_MAX_MINUTES)
+}
+
+function addonOk(a: unknown): boolean {
+  return isRecord(a) && isPositiveInt(a.price) && isPositiveInt(a.chips)
 }
 
 function isIntIn(x: unknown, min: number, max: number): boolean {

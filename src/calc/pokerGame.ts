@@ -3,7 +3,7 @@
 // Правка стека записей не даёт — если фишки не сошлись, игра показывает расхождение, как ручная
 import type { Entry, Game, Player } from '../model'
 import type { TableState } from '../poker/table'
-import { buyIns, prizeAmounts, prizePool, standings } from '../poker/tournament'
+import { addonTaken, buyIns, paid, prizeAmounts, prizePool, standings } from '../poker/tournament'
 import { balance, playerTotals } from './totals'
 
 export type TableGameInput = {
@@ -89,7 +89,8 @@ export function gameFromTable(table: TableState, input: TableGameInput, makeId: 
 export const TOURNAMENT_RATE = 1
 
 // Итог турнира (#78, Р-28) → обычная игра той же моделью: каждый бай-ин — «Закуп» (вход — при
-// «Начать турнир») или «Докуп» (ребай), приз — «Выход»; у каждого итог = приз − все его бай-ины.
+// «Начать турнир») или «Докуп» (ребай), аддон (#358) — «Докуп» на его цену, приз — «Выход»; у каждого
+// итог = приз − всё заплаченное.
 // Призы делят весь фонд — игра в ноль. Пишет телефон ведущего, когда турнир окончен
 export function gameFromTournament(table: TableState, input: Omit<TableGameInput, 'rate'>, makeId: () => string): Game {
   const id = makeId()
@@ -123,7 +124,11 @@ export function gameFromTournament(table: TableState, input: Omit<TableGameInput
       const at = Math.max(clock.startedAt, satAt.get(tableId) ?? clock.startedAt)
       add(tableId, 'buyin', t.buyIn, new Date(at).toISOString())
     }
-    for (const e of table.chipLog) if (e.kind === 'rebuy') add(e.playerId, 'rebuy', t.buyIn, new Date(e.at).toISOString())
+    // Ребай — «Докуп» на бай-ин; аддон (#358) — «Докуп» на его цену, в минуту аддона
+    for (const e of table.chipLog) {
+      if (e.kind === 'rebuy') add(e.playerId, 'rebuy', t.buyIn, new Date(e.at).toISOString())
+      else if (e.kind === 'addon') add(e.playerId, 'rebuy', e.price, new Date(e.at).toISOString())
+    }
     const prizes = prizeAmounts(prizePool(table, t), clock.prizes)
     standings(table).forEach((s, i) => add(s.playerId, 'cashout', prizes[i] ?? 0, input.now))
   }
@@ -141,8 +146,17 @@ export function gameFromTournament(table: TableState, input: Omit<TableGameInput
   }
 }
 
-// Итог турнира на экране: место, имя, бай-инов, приз и итог в рублях (приз − бай-ины)
-export function tournamentResults(table: TableState): { place: number; name: string; buyIns: number; prize: number; net: number }[] {
+export type TournamentResult = {
+  place: number
+  name: string
+  buyIns: number // вход и ребаи — для подписи
+  addon: boolean // брал аддон (#358)
+  prize: number // ₽
+  net: number // ₽: приз − всё заплаченное (бай-ины и аддон)
+}
+
+// Итог турнира на экране: место, имя, бай-инов, аддон, приз и итог в рублях (приз − всё заплаченное)
+export function tournamentResults(table: TableState): TournamentResult[] {
   const t = table.settings.tournament
   const clock = table.tournament
   if (!t || !clock) return []
@@ -151,8 +165,14 @@ export function tournamentResults(table: TableState): { place: number; name: str
   for (const p of table.players) names.set(p.id, p.name)
   const prizes = prizeAmounts(prizePool(table, t), clock.prizes)
   return standings(table).map((s, i) => {
-    const n = buyIns(table, s.playerId)
     const prize = prizes[i] ?? 0
-    return { place: s.place, name: names.get(s.playerId) ?? LEFT_NAME, buyIns: n, prize, net: prize - n * t.buyIn }
+    return {
+      place: s.place,
+      name: names.get(s.playerId) ?? LEFT_NAME,
+      buyIns: buyIns(table, s.playerId),
+      addon: addonTaken(table, s.playerId),
+      prize,
+      net: prize - paid(table, t, s.playerId),
+    }
   })
 }

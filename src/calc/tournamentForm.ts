@@ -34,6 +34,9 @@ export type TournamentForm = {
   breaks: boolean // перерыв по расписанию (#357)
   breakEvery: string // каждые столько минут игры
   breakMinutes: string // длина перерыва, минут
+  addon: boolean // аддон (#358) — разовая докупка в перерыв
+  addonPrice: string // ₽; включили — сначала бай-ин (withAddon)
+  addonChips: string // фишек за аддон; включили — сначала стартовый стек
   prizesOwn: boolean // свои проценты призов; нет — по числу игроков
   prizes: string[] // свои проценты по местам
 }
@@ -62,6 +65,9 @@ export function tournamentForm(players: number): TournamentForm {
     breaks: false,
     breakEvery: String(BREAK_FORM_DEFAULT.every),
     breakMinutes: String(BREAK_FORM_DEFAULT.minutes),
+    addon: false,
+    addonPrice: '',
+    addonChips: '',
     prizesOwn: false,
     prizes: defaultPrizes(players).map(String),
   }
@@ -88,8 +94,21 @@ export function tournamentFormOf(s: FormatSettings, players: number): Tournament
     lateReg: lateRegLevels(t) > 0,
     lateRegLevels: String(lateRegLevels(t) || 1),
     ...(t.breaks ? { breaks: true, breakEvery: String(t.breaks.every), breakMinutes: String(t.breaks.minutes) } : {}),
+    ...(t.addon ? { addon: true, addonPrice: String(t.addon.price), addonChips: String(t.addon.chips) } : {}),
     prizesOwn: t.prizes !== null,
     prizes: (t.prizes ?? defaultPrizes(players)).map(String),
+  }
+}
+
+// Галочка «Аддон» (#358): включили — пустые поля берут бай-ин формы и стартовый стек стола (stack — как набран);
+// набранное раньше остаётся. Выключили — поля как были: включат снова — те же
+export function withAddon(form: TournamentForm, on: boolean, stack: string): TournamentForm {
+  if (!on) return { ...form, addon: false }
+  return {
+    ...form,
+    addon: true,
+    addonPrice: form.addonPrice.trim() === '' ? form.buyIn : form.addonPrice,
+    addonChips: form.addonChips.trim() === '' ? stack : form.addonChips,
   }
 }
 
@@ -117,6 +136,8 @@ export function formSettings(form: TournamentForm): { ok: true; settings: Format
     // Перерыв по расписанию (#357) — полем только когда включён: без него настройки — как до него; пустое поле —
     // ноль, вне пределов — та же ошибка словами, что у стола
     ...(form.breaks ? { breaks: { every: wholeOf(form.breakEvery) ?? NaN, minutes: wholeOf(form.breakMinutes) ?? NaN } } : {}),
+    // Аддон (#358) — так же: полем только когда включён; пустое поле — ноль, и та же ошибка словами, что у стола
+    ...(form.addon ? { addon: { price: wholeOf(form.addonPrice) ?? NaN, chips: wholeOf(form.addonChips) ?? NaN } } : {}),
   }
   if (form.rebuy && tournament.rebuyLevels === 0) return { ok: false, error: 'Ребай — до конца уровня от 1' }
   if (form.lateReg && tournament.lateRegLevels === 0) return { ok: false, error: 'Поздняя регистрация — до конца уровня от 1' }

@@ -919,7 +919,7 @@ function NewLocalCard({ onCancel }: { onCancel: () => void }) {
         tournament={format.format === 'tournament'}
       />
       {/* #78: те же кэш с анте и турнир, что у комнаты */}
-      <FormatFields form={format} players={players.length} onChange={setFormat} />
+      <FormatFields form={format} players={players.length} stack={stackText} onChange={setFormat} />
       {!game.ok && <p className="warn">{game.error}</p>}
 
       {/* #80: игра и лимит — карты живые, лимит считает программа */}

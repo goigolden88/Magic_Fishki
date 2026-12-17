@@ -33,6 +33,7 @@ import { isMaxRuns, RUN_VOTE_MS, runCount, runVoteDone, type MaxRuns, type RunVo
 import { drawSeats, isSeatDeck, SHUFFLE_BETWEEN, SHUFFLE_NO_DECK, SHUFFLE_TOURNAMENT, type SeatDraw } from './seatDraw'
 import {
   addBusts,
+  addonTaken,
   beginBreak,
   BREAK_MORE_MS,
   breakUntil,
@@ -47,6 +48,7 @@ import {
   rebuyOpen,
   resumeClock,
   tournamentError,
+  type AddonSettings,
   type Bust,
   type Level,
   type TournamentSettings,
@@ -241,6 +243,8 @@ export type ChipLogEntry =
   | { kind: 'rebuy'; playerId: string; by: string; from: number; to: number; at: number }
   | { kind: 'rebuyDeclined'; playerId: string; by: string; amount: number; at: number }
   | { kind: 'set'; playerId: string; by: string; from: number; to: number; at: number }
+  // Аддон турнира (#358, Р-129): стек from → to (+ фишки аддона), цена — рубли в призовой фонд
+  | { kind: 'addon'; playerId: string; by: string; from: number; to: number; price: number; at: number }
   // Ушёл со стола с остатком; имя и постоянный — чтобы назвать ушедшего в итоге вечера (у записей до #60 их нет)
   | { kind: 'leave'; playerId: string; by: string; chips: number; at: number; name?: string; regularId?: string | null }
 
@@ -739,6 +743,8 @@ function apply(state: TableState, from: string, msg: ClientBody, now: number, de
       return state.paused ? 'Перерыв — сначала «Продолжить»' : start(state, deck, now)
     case 'tournamentRebuy':
       return tournamentRebuy(state, me, now)
+    case 'tournamentAddon':
+      return tournamentAddon(state, me, now)
     case 'endTournament':
       return isHost ? endTournament(state, now) : hostOnly
     case 'act':
@@ -1101,6 +1107,33 @@ function tournamentRebuy(state: TableState, me: TablePlayer, now: number): strin
   const chips = state.settings.startingStack
   state.chipLog.push({ kind: 'rebuy', playerId: me.id, by: me.id, from: me.chips, to: chips, at: now })
   me.chips = chips
+  me.buyIn += chips
+  return null
+}
+
+// Аддон турнира (#358, Р-129): почему игроку сейчас нельзя — словами; можно — null. Окно — любой «Перерыв»
+// (ручной и по расписанию — оба ставят paused), между раздачами, раз на игрока с фишками
+export function addonRefusal(state: TableState, playerId: string): string | null {
+  const t = state.settings.tournament
+  const clock = state.tournament
+  if (state.settings.format !== 'tournament' || !t) return 'Аддон — только в турнире'
+  if (!clock) return 'Турнир ещё не начат'
+  if (clock.endedAt !== null) return 'Турнир окончен'
+  if (!t.addon) return 'В этом турнире без аддона'
+  if (!state.paused) return 'Аддон — в перерыв'
+  if (state.hand) return 'Аддон — после раздачи'
+  if (clock.out.some((b) => b.playerId === playerId)) return 'Аддон — когда у вас есть фишки'
+  if (addonTaken(state, playerId)) return 'Аддон уже взят'
+  return null
+}
+
+// «Аддон»: сам игрок (на одном телефоне — ведущий за него); стек += фишки аддона, цена — в журнал фишек
+function tournamentAddon(state: TableState, me: TablePlayer, now: number): string | null {
+  const refusal = addonRefusal(state, me.id)
+  if (refusal) return refusal
+  const { price, chips } = (state.settings.tournament as TournamentSettings).addon as AddonSettings
+  state.chipLog.push({ kind: 'addon', playerId: me.id, by: me.id, from: me.chips, to: me.chips + chips, price, at: now })
+  me.chips += chips
   me.buyIn += chips
   return null
 }

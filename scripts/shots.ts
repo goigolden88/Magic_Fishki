@@ -3525,9 +3525,80 @@ async function breakDockFits(d: Device): Promise<void> {
   if (bad.length > 0) throw new Error(`ряд перерыва не по содержимому:\n${bad.join('\n')}`)
 }
 
+// npm run shots -- addon (#358): аддон турнира на 390 px. Форма «Турнир» стола на этом телефоне с галочкой «Аддон»
+// и полями (09r); стол на этом телефоне в перерыв по расписанию (тот же, что у «Перерыва», с аддоном 500 ₽ за 2 000
+// фишек; одна «Аддон» уже нажата) — строки игроков с «Аддон: Имя — +2 000» (09s) и карточка турнира с «Аддон — сейчас,
+// пока перерыв» (09t); замер кнопок аддона — на 320, 360 и 390 px
+async function addonOnly(cdp: Cdp): Promise<void> {
+  const size = SIZES[0]
+  console.log(`Аддон, ${size.width} × ${size.height}`)
+  const d = await Device.open(cdp, size)
+  await themeOnly(d)
+  await screen('Аддон', size, async () => {
+    await d.goto('#/poker')
+    await d.waitText('Войти по ссылке')
+    await d.click('Открыть стол')
+    await d.waitText('Ведущий ходит за каждого')
+    for (const name of GUESTS.slice(0, 2)) {
+      await d.type('input[aria-label="Имя гостя"]', name)
+      await sleep(100)
+      await d.click('Добавить')
+      await sleep(100)
+    }
+    await d.waitText('За столом: 2')
+    await d.click('Турнир')
+    await d.waitText('Аддон — разовая докупка в перерыв')
+    await d.click('Аддон — разовая докупка в перерыв')
+    await d.waitText('Фишек за аддон')
+    await d.eval<boolean>(`(() => { [...document.querySelectorAll('label.check')].find((l) => l.innerText.startsWith('Аддон'))?.scrollIntoView({ block: 'center' }); return true })()`)
+    await d.shot('09r-addon-forma', false)
+    const text = await breakTable({ addon: { price: 500, chips: 2000 } }, ['p1'])
+    await d.eval(`(localStorage.setItem('fishki.poker.local', ${JSON.stringify(text)}), true)`)
+    await d.goto('#/poker/local')
+    await d.reload()
+    await d.waitText('Аддон — сейчас, пока перерыв')
+    await d.waitText('Аддон: Аня')
+    await addonFits(d)
+    await d.eval<boolean>(`(() => { [...document.querySelectorAll('button.rebuy')].find((b) => b.innerText.startsWith('Аддон:'))?.closest('ul')?.scrollIntoView({ block: 'center' }); return true })()`)
+    await d.shot('09s-addon-stol', false)
+    await d.eval<boolean>(`(() => { document.querySelector('section.tournament')?.scrollIntoView({ block: 'start' }); return true })()`)
+    await d.shot('09t-addon-karta', false)
+  })
+}
+
+// Кнопки «Аддон: Имя — +…» (#358) в строках игроков: надпись внутри, не за краем окна, от 44 px, прокрутки вбок нет;
+// на 320, 360 и 390 px — иначе сбой с шириной окна
+async function addonFits(d: Device): Promise<void> {
+  const widths = CHOICE_WIDTHS.filter((w) => w < 600)
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const all = [...document.querySelectorAll('button')].filter((b) => b.innerText.startsWith('Аддон:') && b.offsetParent !== null)
+      if (all.length === 0) return ['нет кнопок «Аддон: …»']
+      for (const b of all) {
+        const box = b.getBoundingClientRect()
+        const label = b.innerText.trim()
+        if (b.scrollWidth > b.clientWidth) bad.push('«' + label + '» вылезает: ' + b.scrollWidth + ' из ' + b.clientWidth + ' px')
+        if (box.right > innerWidth + 0.5 || box.left < -0.5) bad.push('«' + label + '» за краем окна')
+        if (box.height < 44) bad.push('«' + label + '» ниже 44 px: ' + Math.round(box.height))
+      }
+      const side = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (side > 0) bad.push('прокрутка вбок: ' + side + ' px')
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  console.log(`  кнопки «Аддон: …»: замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`кнопки аддона не по содержимому:\n${bad.join('\n')}`)
+}
+
 // Стол на этом телефоне (LocalTable строкой) в перерыве по расписанию: турнир троих начат 31 минуту назад, уровень —
-// 10 минут, каждые 30 минут игры — перерыв на 5; раздача 1 сыграна, перерыв начался минуту назад
-async function breakTable(): Promise<string> {
+// 10 минут, каждые 30 минут игры — перерыв на 5; раздача 1 сыграна, перерыв начался минуту назад.
+// extra — ещё настройки турнира (аддон, #358); addons — кто уже взял аддон в этот перерыв
+async function breakTable(extra: Record<string, unknown> = {}, addons: string[] = []): Promise<string> {
   const load = async (file: string) =>
     (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
   const table = await load('table.ts')
@@ -3535,7 +3606,7 @@ async function breakTable(): Promise<string> {
   const { PROTOCOL_VERSION } = await load('protocol.ts')
   const MIN = 60_000
   const t0 = Date.now() - 31 * MIN
-  const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 500, levelMinutes: 10, breaks: { every: 30, minutes: 5 } }
+  const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 500, levelMinutes: 10, breaks: { every: 30, minutes: 5 }, ...extra }
   const settings = { sb: 10, bb: 20, startingStack: 1000, maxSeats: 6, felt: 'green', format: 'tournament', tournament }
   const created = table.createTable('host', 'Аня', settings, t0)
   if (!created.ok) throw new Error(created.error)
@@ -3553,7 +3624,9 @@ async function breakTable(): Promise<string> {
   if (state.hand) send('host', { type: 'award', winners: state.hand.pots.map((p: { eligible: string[] }) => [p.eligible[0]]) }, t0 + MIN)
   const paused = table.breakTick(state, t0 + 30 * MIN)
   if (!paused?.tournament?.breakUntil) throw new Error('перерыв по расписанию не начался')
-  return JSON.stringify({ id: 'shots-break', table: paused, gameId: null, history: [] })
+  state = paused
+  for (const id of addons) send(id, { type: 'tournamentAddon' }, t0 + 30 * MIN)
+  return JSON.stringify({ id: 'shots-break', table: state, gameId: null, history: [] })
 }
 
 // История раздач (#239): стол с ботами на «Перерыве» после раздачи, где я сбросил, — список за столом
@@ -4103,7 +4176,9 @@ async function main(): Promise<void> {
     const onlyBomb = process.argv.includes('bomb') // npm run shots -- bomb: бомб-пот (#339)
     const onlyPick = process.argv.includes('otkryt') // npm run shots -- otkryt: выбор карт для открытия (#340)
     const onlyBreak = process.argv.includes('pereryv') // npm run shots -- pereryv: перерыв по расписанию турнира (#357)
+    const onlyAddon = process.argv.includes('addon') // npm run shots -- addon: аддон турнира (#358)
     const part =
+      onlyAddon ||
       onlyBreak ||
       onlyPick ||
       onlyBomb ||
@@ -4138,6 +4213,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyAddon) await addonOnly(cdp)
     if (onlyBreak) await breakOnly(cdp)
     if (onlyPick) await pickOnly(cdp)
     if (onlyBomb) await bombOnly(cdp)
@@ -4199,6 +4275,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await bombOnly(cdp)
     if (!onlyTable && !uchet && !part) await pickOnly(cdp)
     if (!onlyTable && !uchet && !part) await breakOnly(cdp)
+    if (!onlyTable && !uchet && !part) await addonOnly(cdp)
     if (!process.env.SHOTS_THEME && !onlyTable && !uchet && !part) {
       for (const other of ['club', 'day'] as const) for (const size of SIZES) await themeScenario(cdp, size, other)
     }

@@ -4,9 +4,9 @@ import { handle, type TableState } from '../poker/table'
 import { allin, award, fold, newTable, play, start } from '../poker/testing'
 import { DEFAULT_TOURNAMENT } from '../poker/tournament'
 import { formatNumber } from './format'
-import { startLocalTable, tournamentRebuyFor } from './localTable'
+import { startLocalTable, tournamentAddonFor, tournamentRebuyFor } from './localTable'
 import { clockText, tableView } from './pokerView'
-import { formSettings, levelText, prizeRuleText, prizesSum, tournamentForm, tournamentFormOf } from './tournamentForm'
+import { formSettings, levelText, prizeRuleText, prizesSum, tournamentForm, tournamentFormOf, withAddon } from './tournamentForm'
 
 const MIN = 60_000
 
@@ -54,6 +54,29 @@ describe('форма «Кэш» / «Турнир»', () => {
     expect(formSettings({ ...form, breakEvery: '' }).ok).toBe(true)
     // Своя быстрая комната до #357 — без поля: выключен
     expect(tournamentFormOf({ format: 'tournament', tournament: DEFAULT_TOURNAMENT }, 4)).toMatchObject({ breaks: false, breakEvery: '60' })
+  })
+
+  it('аддон (#358): сначала выключен; галочка берёт бай-ин и стек; в настройки и обратно; пустое поле — ошибка', () => {
+    const form = { ...tournamentForm(4), format: 'tournament' as const, buyIn: '700' }
+    expect(form).toMatchObject({ addon: false })
+    const off = formSettings(form)
+    expect(off.ok && 'addon' in off.settings.tournament!).toBe(false)
+    // Галочка: пустые поля — бай-ин формы и стартовый стек стола; набранное раньше остаётся
+    const on = withAddon(form, true, '2 000')
+    expect(on).toMatchObject({ addon: true, addonPrice: '700', addonChips: '2 000' })
+    expect(withAddon({ ...form, addonPrice: '300', addonChips: '1500' }, true, '2000')).toMatchObject({ addonPrice: '300', addonChips: '1500' })
+    expect(withAddon(on, false, '2000')).toMatchObject({ addon: false, addonPrice: '700', addonChips: '2 000' })
+    const settings = formSettings(on)
+    expect(settings).toMatchObject({ ok: true, settings: { tournament: { addon: { price: 700, chips: 2000 } } } })
+    expect(settings.ok && tournamentFormOf(settings.settings, 4)).toMatchObject({ addon: true, addonPrice: '700', addonChips: '2000' })
+    const error = { ok: false, error: 'Аддон — цена в рублях и фишки — целые больше нуля' }
+    expect(formSettings({ ...on, addonPrice: '' })).toEqual(error)
+    expect(formSettings({ ...on, addonChips: '' })).toEqual(error)
+    expect(formSettings({ ...on, addonChips: '0' })).toEqual(error)
+    expect(formSettings({ ...on, addonPrice: '2,5' })).toEqual(error)
+    // Выключен — поля не проверяются; своя быстрая комната до #358 — без поля: выключен
+    expect(formSettings({ ...form, addonPrice: '' }).ok).toBe(true)
+    expect(tournamentFormOf({ format: 'tournament', tournament: DEFAULT_TOURNAMENT }, 4)).toMatchObject({ addon: false })
   })
 
   it('подписи: уровень и правило призов', () => {
@@ -117,5 +140,26 @@ describe('турнир на экране', () => {
     const rebuy = tournamentRebuyFor(s, a, MIN)
     expect(rebuy.ok && rebuy.state.players.find((p) => p.id === a)?.chips).toBe(100)
     expect(handle(s, a, { v: PROTOCOL_VERSION, type: 'tournamentRebuy' }, 10 * MIN).ok).toBe(false)
+  })
+
+  it('на одном телефоне: аддон за игрока в перерыв (#358)', () => {
+    let n = 0
+    const tournament = { ...cup.tournament, addon: { price: 300, chips: 200 } }
+    const r = startLocalTable(
+      [
+        { name: 'Аня', regularId: null },
+        { name: 'Боря', regularId: null },
+      ],
+      { sb: 10, bb: 20, startingStack: 100, felt: 'green', format: 'tournament', tournament },
+      0,
+      () => `id${n++}`,
+    )
+    if (!r.ok) throw new Error(r.error)
+    const [h, a] = r.local.table.players.map((p) => p.id)
+    let s = play(r.local.table, [start(h), fold(h)], false)
+    s = play(s, [award(h, [[a]]), { from: h, msg: { type: 'pause', paused: true } }], false)
+    const done = tournamentAddonFor(s, a, MIN)
+    expect(done.ok && done.state.players.find((p) => p.id === a)?.chips).toBe(310)
+    expect(done.ok && tournamentAddonFor(done.state, a, MIN)).toEqual({ ok: false, error: 'Аддон уже взят' })
   })
 })

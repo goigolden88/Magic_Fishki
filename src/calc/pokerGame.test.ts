@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { Game } from '../model'
 import { allin, award, call, fold, newTable, play, raise, start, type Step } from '../poker/testing'
 import { createTable, type TableState } from '../poker/table'
-import { gameFromTable, LEFT_NAME } from './pokerGame'
+import { DEFAULT_TOURNAMENT } from '../poker/tournament'
+import { gameFromTable, gameFromTournament, LEFT_NAME, tournamentResults } from './pokerGame'
 import { balance, playerTotals } from './totals'
 import { transfers } from './transfers'
 
@@ -186,5 +187,53 @@ describe('итог стола → игра в историю', () => {
     const copy = structuredClone(s)
     toGame(s)
     expect(s).toEqual(copy)
+  })
+})
+
+describe('итог турнира с аддоном (#358) → игра', () => {
+  const MIN = 60_000
+  const at = (step: Step, now: number): Step => ({ ...step, now })
+  const pause = (paused: boolean, now: number): Step => at({ from: 'h', msg: { type: 'pause', paused } }, now)
+  const addon = (from: string, now: number): Step => ({ from, msg: { type: 'tournamentAddon' }, now })
+
+  // Трое, бай-ин 500 ₽, стек 1000, аддон — 300 ₽ за 1000 фишек. Раздача 1: все сбросили до большого блайнда b;
+  // перерыв — аддон берут h и a; раздача 2: все олл-ин, h накрывает всех и берёт всё — турнир окончен
+  function played(): TableState {
+    const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 500, addon: { price: 300, chips: 1000 } }
+    let s = newTable(['h', 'a', 'b'], { sb: 10, bb: 20, startingStack: 1000, format: 'tournament', tournament })
+    s = play(s, [start('h'), fold('h'), fold('a'), award('h', [['b']], MIN)], false)
+    s = play(s, [pause(true, 2 * MIN), addon('h', 3 * MIN), addon('a', 4 * MIN), pause(false, 5 * MIN), at(start('h'), 5 * MIN)], false)
+    while (s.hand && s.hand.stage !== 'showdown') s = play(s, [allin(s.hand.seats[s.hand.toAct].id)], false)
+    const hand = s.hand!
+    return play(s, [award('h', hand.pots.map((p) => (p.eligible.includes('h') ? ['h'] : [p.eligible[0]])), 6 * MIN)], false)
+  }
+
+  it('аддон — «Докуп» на его цену в минуту аддона; итог = приз − всё заплаченное; игра сходится', () => {
+    const s = played()
+    expect(s.tournament?.endedAt).toBe(6 * MIN)
+    // Фонд: 3 входа по 500 ₽ и 2 аддона по 300 ₽ — всё первому
+    const results = tournamentResults(s)
+    expect(results.map((r) => [r.name, r.prize, r.net, r.addon])).toEqual([
+      ['H', 2100, 1300, true],
+      ['A', 0, -800, true],
+      ['B', 0, -500, false],
+    ])
+    expect(results.reduce((sum, r) => sum + r.net, 0)).toBe(0)
+    let n = 0
+    const g = gameFromTournament(s, { name: 'Турнир', date: '2026-12-17', now: NOW }, () => `id${n++}`)
+    expect(g.closed).toBe(true)
+    expect(balance(totals(g)).ok).toBe(true)
+    expect(rows(g)).toEqual([
+      ['H', 'buyin', 500],
+      ['A', 'buyin', 500],
+      ['B', 'buyin', 500],
+      ['H', 'rebuy', 300],
+      ['A', 'rebuy', 300],
+      ['H', 'cashout', 2100],
+    ])
+    expect(g.entries.filter((e) => e.kind === 'rebuy').map((e) => e.at)).toEqual([
+      new Date(3 * MIN).toISOString(),
+      new Date(4 * MIN).toISOString(),
+    ])
   })
 })
