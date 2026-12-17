@@ -18,6 +18,7 @@ import {
   HOST_TAKEOVER_MS,
   returnOwesBB,
   waitingRebuy,
+  type AutoStart,
   type HandRecord, type HandResult, type TableState } from '../poker/table'
 import { allInOdds } from './allInOdds'
 import { BOMB_STREET, bombBadge, bombMoves } from './bombPot'
@@ -122,6 +123,7 @@ export type TournamentView = {
   breaks: BreakSettings | null
   breakLeft: number | null // мс до следующего перерыва по расписанию, пока часы идут; иначе null
   breakUntil: number | null // идёт перерыв по расписанию — когда кончится (время сервера); иначе null
+  breakEndLeft: number | null // идёт перерыв по расписанию — мс до его конца (отсчёт в карточке); иначе null
   buyIn: number // ₽
   pool: number // призовой фонд, ₽: все бай-ины
   prizes: { place: number; pct: number; amount: number }[] // до начала — по нынешнему числу игроков
@@ -470,6 +472,7 @@ export function tournamentView(table: TableState, meId: string, now: number): To
   const open = clock !== null && rebuyOpen(t, clock, now)
   const ended = typeof clock?.endedAt === 'number'
   const waiting = waitingRebuy(table, now)
+  const brk = clock ? breakUntil(clock) : null
   return {
     started: clock !== null,
     ended,
@@ -480,7 +483,8 @@ export function tournamentView(table: TableState, meId: string, now: number): To
     stopped: typeof clock?.pausedAt === 'number' && !ended,
     breaks: t.breaks ?? null,
     breakLeft: clock ? breakLeft(t, clock, now) : null,
-    breakUntil: clock ? breakUntil(clock) : null,
+    breakUntil: brk,
+    breakEndLeft: brk === null ? null : Math.max(0, brk - now),
     buyIn: t.buyIn,
     pool,
     prizes: pcts.map((pct, i) => ({ place: i + 1, pct, amount: amounts[i] })),
@@ -531,6 +535,22 @@ export function countsView(c: HudCounts): HudView | null {
     // Итог — в сотых ББ: на 100 раздач — итог / раздачи
     bb100: c.netHands ? formatTenths((c.net ?? 0) / c.netHands, true) : null,
   }
+}
+
+// Полоса перерыва под столом. Перерыв по расписанию (#357) — до какого времени и что после: раздача «сама»
+// включена — начнётся сама, нет — по кнопке ведущего
+export function pauseNote(v: TableView, autoStart: AutoStart): string {
+  const playing = v.stage !== null ? 'раздача доигрывается без таймера, ' : ''
+  const until = v.tournament?.breakUntil ?? null
+  if (until === null) return `Перерыв: ${playing}новая не начнётся, пока ведущий не нажмёт «Продолжить»`
+  const after = autoStart !== 'off' ? 'новая раздача начнётся сама' : 'новую раздачу начнёт ведущий'
+  return `Перерыв до ${dayTimeText(until)}: ${playing}${after}`
+}
+
+// Время суток «21:15» по часам телефона — конец перерыва по расписанию (#357)
+export function dayTimeText(at: number): string {
+  const d = new Date(at)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
 // Отсчёт «мм:сс» с округлением секунд вверх; час и больше — минуты всё равно числом: «75:00»

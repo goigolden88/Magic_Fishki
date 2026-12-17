@@ -18,10 +18,10 @@ import { localEvening, savedHands, type SavedHand } from '../calc/evenings'
 import { gameFromTable, gameFromTournament } from '../calc/pokerGame'
 import { dockOf, waitLine } from '../calc/pokerLayout'
 import { lookClass, lookOf } from '../calc/pokerLook'
-import { tournamentView, type TableView } from '../calc/pokerView'
+import { pauseNote, tournamentView, type TableView } from '../calc/pokerView'
 import { formatDate, today } from '../dates'
 import { DEFAULT_QUICK_AMOUNTS, type Regular } from '../model'
-import { closeRebuyWait, type Result, type TableState } from '../poker/table'
+import { breakTick, closeRebuyWait, type Result, type TableState } from '../poker/table'
 import { getSettings, saveGame, saveHands } from '../store/db'
 import { ulid } from '../ulid'
 import { openGameYear } from './openYears'
@@ -247,15 +247,19 @@ function LocalTableCard(props: {
     return () => clearInterval(id)
   }, [clockRuns])
 
-  // Ждали ребай, а он закрылся по часам (#94) — турнир окончен, как по будильнику сервера
+  // Ждали ребай, а он закрылся по часам (#94) — турнир окончен; подошёл срок перерыва по расписанию (#357) — он
+  // начался или кончился: как по будильнику сервера
   useEffect(() => {
     if (!clockRuns) return
-    const closed = closeRebuyWait(table, Date.now())
-    if (closed) apply(() => ({ ok: true, state: closed }))
+    const now = Date.now()
+    const next = closeRebuyWait(table, now) ?? breakTick(table, now)
+    if (next) apply(() => ({ ok: true, state: next }))
   })
 
   const dock = dockOf(v)
   const pause = () => apply((s, now) => hostDo(s, { type: 'pause', paused: !v.paused }, now))
+  const breakMore = () => apply((s, now) => hostDo(s, { type: 'breakMore' }, now))
+  const onBreak = t !== null && t.breakUntil !== null
   // «Перемешать места» (#316): сервера нет — колоду тасует этот телефон
   const shuffleSeats = () => apply((s, now) => shuffleSeatsNow(s, now))
 
@@ -274,6 +278,8 @@ function LocalTableCard(props: {
 
         <div className="table-below">
           {t && <TournamentPanel view={t} onEnd={() => apply((s, now) => hostDo(s, { type: 'endTournament' }, now))} />}
+          {/* Перерыв по расписанию (#357) — полоса, как в комнате; раздачи «сама» здесь нет — начинает ведущий */}
+          {v.paused && onBreak && <p className="card warn">{pauseNote(v, 'off')}</p>}
           <PotList view={v} />
           <LastHand table={table} view={v} />
 
@@ -301,6 +307,11 @@ function LocalTableCard(props: {
             {hand && t?.started && !t.ended && (
               <button type="button" className={v.paused ? 'big primary wide' : 'big wide'} onClick={pause}>
                 {v.paused ? 'Продолжить' : 'Перерыв'}
+              </button>
+            )}
+            {hand && t?.started && !t.ended && onBreak && (
+              <button type="button" className="big wide" onClick={breakMore}>
+                +5 минут
               </button>
             )}
             {hand && hand.stage === 'showdown' && (
@@ -380,6 +391,7 @@ function LocalTableCard(props: {
             onStart={() => apply((s, now) => hostDo(s, { type: 'start' }, now))}
             onPause={pause}
             onShuffle={shuffleSeats}
+            onMore={breakMore}
           />
         )}
       </div>
