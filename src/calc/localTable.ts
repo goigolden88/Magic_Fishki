@@ -97,6 +97,20 @@ export function tournamentAddonFor(table: TableState, playerId: string, now: num
   return send(table, playerId, { type: 'tournamentAddon' }, now)
 }
 
+// «Сделка за всех» (#359): на одном телефоне ведущий предлагает сделку и отвечает «да» от имени каждого её участника —
+// одним вызовом; сделка состоялась — турнир окончен. Не вышло — стол как был
+export function dealForAll(table: TableState, now: number): Result {
+  const proposed = hostDo(table, { type: 'dealPropose' }, now)
+  if (!proposed.ok) return proposed
+  let r: Result = proposed
+  for (const id of proposed.state.dealVote?.players ?? []) {
+    if (!r.ok || !r.state.dealVote) break
+    if (Object.hasOwn(r.state.dealVote.answers, id)) continue
+    r = send(r.state, id, { type: 'dealVote', yes: true }, now)
+  }
+  return r
+}
+
 // Докуп, одобренный во время раздачи: ляжет в стек после неё
 export function pendingRebuy(table: TableState, playerId: string): number {
   return table.approvedRebuys.filter((r) => r.playerId === playerId).reduce((sum, r) => sum + r.amount, 0)

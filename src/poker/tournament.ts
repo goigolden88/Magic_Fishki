@@ -46,7 +46,13 @@ export type TournamentState = {
   // (нет поля или null — не идёт). У столов до него полей нет
   breaks?: number
   breakUntil?: number | null
+  // Сделка (#359, Р-129): оставшиеся с фишками поделили призы поровну — турнир окончен в at. Нет поля — сделки
+  // не было (у столов до неё его нет)
+  deal?: Deal
 }
+
+// Сделка: players — с фишками, по стеку сверху (как standings); amounts — их доли, ₽, тем же порядком
+export type Deal = { at: number; players: string[]; amounts: number[] }
 
 export const LEVEL_COUNT = 20 // уровней в расписании; после последнего блайнды не растут
 
@@ -212,6 +218,40 @@ export function prizeAmounts(pool: number, prizes: number[]): number[] {
   const amounts = prizes.map((p) => Math.floor((pool * p) / 100))
   if (amounts.length > 0) amounts[0] += pool - amounts.reduce((sum, a) => sum + a, 0)
   return amounts
+}
+
+// Доли сделки по столу сейчас (#359, Р-129): k с фишками (по standings — по стеку сверху) делят поровну сумму
+// призов мест 1…k (призовых мест меньше k — весь фонд); рубль, что не делится, — по одному сверху по стеку.
+// Турнир не начат или с фишками меньше двоих — null
+export function dealShares(table: TableState): { players: string[]; amounts: number[] } | null {
+  const t = table.settings.tournament
+  const clock = table.tournament
+  if (!t || !clock) return null
+  const players = standings(table)
+    .filter((s) => !s.out)
+    .map((s) => s.playerId)
+  const k = players.length
+  if (k < 2) return null
+  const sum = prizeAmounts(prizePool(table, t), clock.prizes)
+    .slice(0, k)
+    .reduce((a, b) => a + b, 0)
+  const base = Math.floor(sum / k)
+  const rest = sum - base * k
+  return { players, amounts: players.map((_, i) => base + (i < rest ? 1 : 0)) }
+}
+
+// Приз по местам, ₽ (#359) — по порядку standings; одна на итог, учёт и экран. Была сделка — участникам их доли,
+// выбывшим — призы их мест, как без сделки; без неё — призы мест. Турнир не начат — []
+export function payouts(table: TableState): number[] {
+  const t = table.settings.tournament
+  const clock = table.tournament
+  if (!t || !clock) return []
+  const prizes = prizeAmounts(prizePool(table, t), clock.prizes)
+  const deal = clock.deal
+  return standings(table).map((s, i) => {
+    const k = deal ? deal.players.indexOf(s.playerId) : -1
+    return deal && k !== -1 ? deal.amounts[k] : (prizes[i] ?? 0)
+  })
 }
 
 // Бай-инов у игрока: вход и ребаи (ребай турнира — запись rebuy в журнале фишек). Аддон — не бай-ин: он в paid

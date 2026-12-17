@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { TableState } from '../poker/table'
+import { DEFAULT_TOURNAMENT } from '../poker/tournament'
 import {
   actFor,
+  dealForAll,
   hostDo,
   LOCAL_MAX_SEATS,
   localStartError,
@@ -44,6 +46,24 @@ function ok(r: { ok: true; state: TableState } | { ok: false; error: string }): 
 const nameOf = (t: TableState, id: string | null) => t.players.find((p) => p.id === id)?.name ?? null
 
 describe('стол на одном телефоне', () => {
+  it('«сделка за всех» (#359): ведущий предлагает и отвечает «да» за каждого — турнир окончен одним вызовом', () => {
+    const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 100 }
+    const r = startLocalTable(PLAYERS, { sb: 5, bb: 10, startingStack: 1000, format: 'tournament', tournament }, 0, counter())
+    if (!r.ok) throw new Error(r.error)
+    // До начала турнира — нельзя, стол как был
+    expect(dealForAll(r.local.table, 0)).toEqual({ ok: false, error: 'Турнир ещё не начат' })
+    // Раздача 1: все сбросили до большого блайнда — он берёт банк
+    let t = ok(hostDo(r.local.table, { type: 'start' }, 0))
+    while (toActId(t)) t = ok(actFor(t, { type: 'fold' }, 0))
+    if (t.hand) t = ok(hostDo(t, { type: 'award', winners: t.hand.pots.map((p) => p.eligible) }, 0))
+    const done = ok(dealForAll(t, 1000))
+    // Фонд 300 ₽, призовое место одно — трое делят его поровну
+    expect(done.dealVote).toBeNull()
+    expect(done.tournament?.endedAt).toBe(1000)
+    expect(done.tournament?.deal?.amounts).toEqual([100, 100, 100])
+    expect(done.tournament?.deal?.players).toHaveLength(3)
+  })
+
   it('новый стол: все по порядку, ведущий — первый, мест — с запасом на новых', () => {
     const local = start()
     const t = local.table

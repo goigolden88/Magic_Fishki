@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Game } from '../model'
 import { allin, award, call, fold, newTable, play, raise, start, type Step } from '../poker/testing'
+import type { ClientBody } from '../poker/protocol'
 import { createTable, type TableState } from '../poker/table'
 import { DEFAULT_TOURNAMENT } from '../poker/tournament'
 import { gameFromTable, gameFromTournament, LEFT_NAME, tournamentResults } from './pokerGame'
@@ -234,6 +235,52 @@ describe('итог турнира с аддоном (#358) → игра', () => 
     expect(g.entries.filter((e) => e.kind === 'rebuy').map((e) => e.at)).toEqual([
       new Date(3 * MIN).toISOString(),
       new Date(4 * MIN).toISOString(),
+    ])
+  })
+})
+
+describe('итог турнира со сделкой (#359) → игра', () => {
+  const MIN = 60_000
+  const step = (from: string, msg: ClientBody, now: number): Step => ({ from, msg, now })
+
+  // Четверо, бай-ин 250 ₽ (фонд 1000), призы 40/30/20/10; c со 100 фишками выбывает в раздаче 1, затем сделка
+  // b, h и a: каждому по 300 ₽ (сумма мест 1…3), c — приз 4-го места
+  function played(): TableState {
+    const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 250, prizes: [40, 30, 20, 10] }
+    const base = structuredClone(newTable(['h', 'a', 'b', 'c'], { sb: 10, bb: 20, startingStack: 1000, format: 'tournament', tournament }))
+    base.players.find((p) => p.id === 'c')!.chips = 100
+    const s = play(base, [start('h'), allin('c'), fold('h'), fold('a'), call('b')], false)
+    return play(
+      s,
+      [
+        award('h', s.hand!.pots.map(() => ['b']), MIN),
+        step('a', { type: 'dealPropose' }, 2 * MIN),
+        step('b', { type: 'dealVote', yes: true }, 2 * MIN),
+        step('h', { type: 'dealVote', yes: true }, 2 * MIN),
+      ],
+      false,
+    )
+  }
+
+  it('участникам — доли, выбывшему — приз места; итог и игра сходятся в ноль', () => {
+    const s = played()
+    expect(s.tournament?.endedAt).toBe(2 * MIN)
+    const results = tournamentResults(s)
+    expect(results.map((r) => [r.place, r.name, r.prize, r.net, r.deal])).toEqual([
+      [1, 'B', 300, 50, true],
+      [2, 'H', 300, 50, true],
+      [3, 'A', 300, 50, true],
+      [4, 'C', 100, -150, false],
+    ])
+    expect(results.reduce((sum, r) => sum + r.net, 0)).toBe(0)
+    const g = gameFromTournament(s, { name: 'Турнир', date: '2026-12-17', now: NOW }, ids())
+    expect(g.closed).toBe(true)
+    expect(balance(totals(g)).ok).toBe(true)
+    expect(rows(g).filter(([, kind]) => kind === 'cashout')).toEqual([
+      ['B', 'cashout', 300],
+      ['H', 'cashout', 300],
+      ['A', 'cashout', 300],
+      ['C', 'cashout', 100],
     ])
   })
 })

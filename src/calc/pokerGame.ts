@@ -3,7 +3,7 @@
 // Правка стека записей не даёт — если фишки не сошлись, игра показывает расхождение, как ручная
 import type { Entry, Game, Player } from '../model'
 import type { TableState } from '../poker/table'
-import { addonTaken, buyIns, paid, prizeAmounts, prizePool, standings } from '../poker/tournament'
+import { addonTaken, buyIns, paid, payouts, standings } from '../poker/tournament'
 import { balance, playerTotals } from './totals'
 
 export type TableGameInput = {
@@ -129,7 +129,8 @@ export function gameFromTournament(table: TableState, input: Omit<TableGameInput
       if (e.kind === 'rebuy') add(e.playerId, 'rebuy', t.buyIn, new Date(e.at).toISOString())
       else if (e.kind === 'addon') add(e.playerId, 'rebuy', e.price, new Date(e.at).toISOString())
     }
-    const prizes = prizeAmounts(prizePool(table, t), clock.prizes)
+    // Приз — по местам, со сделкой (#359) — доли её участников (payouts)
+    const prizes = payouts(table)
     standings(table).forEach((s, i) => add(s.playerId, 'cashout', prizes[i] ?? 0, input.now))
   }
 
@@ -153,9 +154,11 @@ export type TournamentResult = {
   addon: boolean // брал аддон (#358)
   prize: number // ₽
   net: number // ₽: приз − всё заплаченное (бай-ины и аддон)
+  deal: boolean // участник сделки (#359): приз — доля, а не приз места
 }
 
-// Итог турнира на экране: место, имя, бай-инов, аддон, приз и итог в рублях (приз − всё заплаченное)
+// Итог турнира на экране: место, имя, бай-инов, аддон, приз (со сделкой — доля, payouts), участник сделки и итог
+// в рублях (приз − всё заплаченное)
 export function tournamentResults(table: TableState): TournamentResult[] {
   const t = table.settings.tournament
   const clock = table.tournament
@@ -163,7 +166,8 @@ export function tournamentResults(table: TableState): TournamentResult[] {
   const names = new Map<string, string>()
   for (const e of table.chipLog) if (e.kind === 'leave') names.set(e.playerId, e.name ?? LEFT_NAME)
   for (const p of table.players) names.set(p.id, p.name)
-  const prizes = prizeAmounts(prizePool(table, t), clock.prizes)
+  const prizes = payouts(table)
+  const dealers = new Set(clock.deal?.players ?? [])
   return standings(table).map((s, i) => {
     const prize = prizes[i] ?? 0
     return {
@@ -171,6 +175,7 @@ export function tournamentResults(table: TableState): TournamentResult[] {
       name: names.get(s.playerId) ?? LEFT_NAME,
       buyIns: buyIns(table, s.playerId),
       addon: addonTaken(table, s.playerId),
+      deal: dealers.has(s.playerId),
       prize,
       net: prize - paid(table, t, s.playerId),
     }

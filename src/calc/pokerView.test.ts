@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { bestHand, bestLow, HOLDEM, SHORT_DECK } from '../poker/cards'
 import { finishedHand, handFor, keepHand, type HistoryHand } from '../poker/history'
 import { allin, award, call, check, fold, newTable, play, raise, stackedDeck, start, type Step } from '../poker/testing'
+import type { ClientBody } from '../poker/protocol'
 import { hiddenOf, HOST_TAKEOVER_MS, onTime, viewFor, type TableState } from '../poker/table'
 import type { SavedHand } from './evenings'
 import { stackText } from './format'
@@ -26,10 +27,74 @@ import {
   shortLow,
   tableView,
   toggleWinner,
+  tournamentView,
   winnersReady,
 } from './pokerView'
 
 const three = (stacks: Record<string, number> = {}) => newTable(['p0', 'p1', 'p2'], {}, stacks)
+
+describe('сделка поровну на экране турнира (#359)', () => {
+  const MIN = 60_000
+  const T = 2 * MIN
+  const step = (from: string, msg: ClientBody, now = T): Step => ({ from, msg, now })
+  // Четверо, фонд 1000 ₽, призы 50/30/20; c со 100 фишками выбыл в раздаче 1 — с фишками B 1110, H 1000, A 990
+  function threeLeft(): TableState {
+    const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 250, levelMinutes: 10, prizes: [50, 30, 20] }
+    const base = structuredClone(newTable(['h', 'a', 'b', 'c'], { sb: 10, bb: 20, startingStack: 1000, format: 'tournament', tournament }))
+    base.players.find((p) => p.id === 'c')!.chips = 100
+    const s = play(base, [start('h'), allin('c'), fold('h'), fold('a'), call('b')], false)
+    return play(s, [award('h', s.hand!.pots.map(() => ['b']), MIN)], false)
+  }
+  const shares = [
+    { id: 'b', name: 'B', amount: 334 },
+    { id: 'h', name: 'H', amount: 333 },
+    { id: 'a', name: 'A', amount: 333 },
+  ]
+
+  it('можно предложить — игроку с фишками и ведущему; предпросмотр — доли каждому', () => {
+    const s = threeLeft()
+    expect(tournamentView(s, 'a', T)?.deal).toEqual({ canPropose: true, preview: { k: 3, shares }, vote: null, result: null })
+    expect(tournamentView(s, 'c', T)?.deal).toMatchObject({ canPropose: false, preview: { k: 3 } })
+    // До начала турнира — ни кнопки, ни долей
+    expect(tournamentView(newTable(['h', 'a'], { format: 'tournament', tournament: DEFAULT_TOURNAMENT }), 'h', 0)?.deal).toEqual({
+      canPropose: false,
+      preview: null,
+      vote: null,
+      result: null,
+    })
+  })
+
+  it('голосование: кто предложил, доли, секунды, мой ответ, кого ждём', () => {
+    const s = play(threeLeft(), [step('b', { type: 'dealPropose' }), step('h', { type: 'dealVote', yes: true })], false)
+    const mine = tournamentView(s, 'b', T + 10_500)?.deal
+    expect(mine).toEqual({
+      canPropose: false,
+      preview: null,
+      vote: { by: 'B', mine: true, shares, left: 50, answer: true, canAnswer: true, canCancel: true, waiting: ['A'] },
+      result: null,
+    })
+    expect(tournamentView(s, 'a', T)?.deal.vote).toMatchObject({ mine: false, answer: null, canAnswer: true, canCancel: false, left: 60 })
+    expect(tournamentView(s, 'c', T)?.deal.vote).toMatchObject({ canAnswer: false, canCancel: false })
+  })
+
+  it('итог: отказ — чей или «не ответили»; сделка состоялась — по сколько, места и призы — по долям', () => {
+    const base = play(threeLeft(), [step('b', { type: 'dealPropose' })], false)
+    const no = play(base, [step('a', { type: 'dealVote', yes: false })], false)
+    expect(tournamentView(no, 'h', T)?.deal).toMatchObject({ canPropose: true, vote: null, result: { done: false, refusedBy: 'A' } })
+    const silent = onTime(base, T + 60_000)!
+    expect(tournamentView(silent, 'h', T + 60_000)?.deal.result).toEqual({ done: false, refusedBy: null })
+    const done = play(base, [step('a', { type: 'dealVote', yes: true }), step('h', { type: 'dealVote', yes: true })], false)
+    const v = tournamentView(done, 'h', T)!
+    expect(v.ended).toBe(true)
+    expect(v.deal).toEqual({ canPropose: false, preview: null, vote: null, result: { done: true, shares } })
+    expect(v.results.map((r) => [r.name, r.prize])).toEqual([
+      ['B', 334],
+      ['H', 333],
+      ['A', 333],
+      ['C', 0],
+    ])
+  })
+})
 
 // Запись раздачи, как в копии на телефоне; без стола вечера — как записи до Р-54
 const savedOf = (hand: HistoryHand): SavedHand => ({ evening: 'e', code: null, startedAt: 0, number: hand.number, hand })

@@ -78,7 +78,11 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 // 42 — аддон турнира (#358, Р-129): настройка settings.tournament.addon (цена price, ₽, и фишки chips), сообщение
 //      игрока tournamentAddon (в «Перерыв», между раздачами, раз на игрока с фишками), запись addon в журнале фишек
 //      (стек from → to и цена price) — фонд в рублях с аддонами
-export const PROTOCOL_VERSION = 42
+// 43 — сделка поровну в турнире (#359, Р-129): сообщения dealPropose (игрок с фишками или ведущий, между раздачами),
+//      dealVote (участник — «да» или «нет») и dealCancel (предложивший или ведущий); поля стола dealVote (идущее
+//      голосование: участники, доли, срок, ответы) и dealResult (отказ — чей или не ответили), поле часов
+//      tournament.deal (сделка состоялась: участники и доли, ₽)
+export const PROTOCOL_VERSION = 43
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 
@@ -165,6 +169,11 @@ export type ClientBody =
   | { type: 'mixPropose'; game: TableGameId }
   | { type: 'mixVote'; yes: boolean }
   | { type: 'mixCancel' }
+  // Сделка в турнире (#359): игрок с фишками или ведущий между раздачами предлагает поделить призы поровну;
+  // участник — «да» (yes) или «нет»; предложивший или ведущий отменяет
+  | { type: 'dealPropose' }
+  | { type: 'dealVote'; yes: boolean }
+  | { type: 'dealCancel' }
   // «Прогнать несколько раз» (#167): дошедший до вскрытия олл-ин — сколько раз прогнать, 1…runVote.max
   | { type: 'runChoice'; times: number }
   // «Мак по выбору» (#286): решающий на паузе muckVote — «Показать» (show: true) или «Сбросить»; один раз
