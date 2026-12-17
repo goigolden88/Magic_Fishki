@@ -2405,7 +2405,7 @@ function MyCard({ room, table, view: v, amounts }: { room: Room; table: TableSta
   if (!me) return null
   const t = v.tournament
   if (t) {
-    // Турнир (#78): докупов нет; выбыл, а ребай открыт — «Ребай» сам, без одобрения ведущего
+    // Турнир (#78): докупов нет; выбыл, а ребай открыт — «Ребай» сам, без одобрения ведущего; в перерыв — «Аддон» (#358)
     return (
       <section className="card">
         <h2>Мои фишки</h2>
@@ -2415,6 +2415,13 @@ function MyCard({ room, table, view: v, amounts }: { room: Room; table: TableSta
             Ребай за {formatRub(t.buyIn * 100)} — стек {formatNumber(startingStack)}
           </button>
         )}
+        {/* Аддон (#358): в перерыв между раздачами, у кого есть фишки, один раз */}
+        {t.canAddon && t.addon && (
+          <button type="button" className="big rebuy wide" disabled={!room.online} onClick={() => room.send({ type: 'tournamentAddon' })}>
+            Аддон за {formatRub(t.addon.price * 100)} — +{formatNumber(t.addon.chips)} фишек
+          </button>
+        )}
+        {t.addonTaken && <p className="muted">Аддон взят</p>}
         {me.place !== null && !t.ended && !t.canRebuy && <p className="muted">Вы выбыли: {me.place} место</p>}
         {/* Турнир (#323): отошедшего сдают — блайнды и анте идут, карты сбрасываются сами */}
         {me.sittingOut && <p className="muted">Вы отошли: блайнды и анте идут, карты сбрасываются сами</p>}

@@ -1,7 +1,7 @@
-import { formatRub } from '../calc/format'
+import { formatNumber, formatRub } from '../calc/format'
 import { BREAK_MORE_LABEL, clockText, dayTimeText, type TournamentView } from '../calc/pokerView'
 import { tournamentResults } from '../calc/pokerGame'
-import { levelText, prizeRuleText, prizesSum, SCHEME_LABELS, type TournamentForm } from '../calc/tournamentForm'
+import { levelText, prizeRuleText, prizesSum, SCHEME_LABELS, withAddon, type TournamentForm } from '../calc/tournamentForm'
 import type { TableState } from '../poker/table'
 import {
   BREAK_EVERY_MAX,
@@ -19,8 +19,10 @@ const rub = (n: number) => formatRub(n * 100)
 
 type Change = (form: TournamentForm) => void
 
-// players — сколько за столом сейчас (у комнаты — отмеченных): по нему призы по умолчанию
-export function FormatFields({ form, players, onChange }: { form: TournamentForm; players: number; onChange: Change }) {
+// players — сколько за столом сейчас (у комнаты — отмеченных): по нему призы по умолчанию.
+// stack — стартовый стек, как набран: им галочка «Аддон» заполняет пустое поле фишек (#358)
+export function FormatFields(props: { form: TournamentForm; players: number; stack: string; onChange: Change }) {
+  const { form, players, stack, onChange } = props
   return (
     <fieldset className="players-pick">
       <legend className="muted">Игра</legend>
@@ -59,15 +61,25 @@ export function FormatFields({ form, players, onChange }: { form: TournamentForm
           )}
         </>
       ) : (
-        <TournamentFields form={form} players={players} onChange={onChange} />
+        <TournamentFields form={form} players={players} stack={stack} onChange={onChange} />
       )}
     </fieldset>
   )
 }
 
-function TournamentFields({ form, players, onChange }: { form: TournamentForm; players: number; onChange: Change }) {
+function TournamentFields({ form, players, stack, onChange }: { form: TournamentForm; players: number; stack: string; onChange: Change }) {
   const field = (
-    key: 'buyIn' | 'growth' | 'minutes' | 'antePct' | 'rebuyLevels' | 'lateRegLevels' | 'breakEvery' | 'breakMinutes',
+    key:
+      | 'buyIn'
+      | 'growth'
+      | 'minutes'
+      | 'antePct'
+      | 'rebuyLevels'
+      | 'lateRegLevels'
+      | 'breakEvery'
+      | 'breakMinutes'
+      | 'addonPrice'
+      | 'addonChips',
     label: string,
   ) => (
     <label className="field">
@@ -114,6 +126,18 @@ function TournamentFields({ form, players, onChange }: { form: TournamentForm; p
         Поздняя регистрация — опоздавший садится со стартовым стеком за бай-ин
       </label>
       {form.lateReg && field('lateRegLevels', `До конца уровня (1–${LEVEL_COUNT})`)}
+      {/* #358: аддон — в любой перерыв каждый с фишками один раз докупает пачку фишек, деньги — в фонд */}
+      <label className="check">
+        <input type="checkbox" checked={form.addon} onChange={(e) => onChange(withAddon(form, e.target.checked, stack))} />
+        Аддон — разовая докупка в перерыв
+      </label>
+      {form.addon && (
+        <div className="draft-grid">
+          {field('addonPrice', 'Аддон, ₽')}
+          {field('addonChips', 'Фишек за аддон')}
+        </div>
+      )}
+      {form.addon && <p className="muted">В перерыв между раздачами каждый, у кого есть фишки, может один раз. Деньги — в призовой фонд.</p>}
       {/* #357: перерыв по расписанию — как ручной «Перерыв», но сам начинается и сам кончается */}
       <label className="check">
         <input type="checkbox" checked={form.breaks} onChange={(e) => onChange({ ...form, breaks: e.target.checked })} />
@@ -285,6 +309,13 @@ export function TournamentPanel({ view: t, onEnd }: { view: TournamentView; onEn
               {t.lateRegOpen || !t.started ? `Регистрация — до конца уровня ${t.lateRegLevels}` : 'Регистрация закрыта'}
             </p>
           )}
+          {/* Аддон (#358): цена и фишки; в перерыв — окно открыто */}
+          {t.addon && (
+            <p className="muted">
+              Аддон: {rub(t.addon.price)} — +{formatNumber(t.addon.chips)} фишек, в перерыв
+            </p>
+          )}
+          {t.addon && t.started && t.stopped && <p className="warn">Аддон — сейчас, пока перерыв</p>}
         </>
       )}
       <p className="muted">
@@ -295,7 +326,7 @@ export function TournamentPanel({ view: t, onEnd }: { view: TournamentView; onEn
   )
 }
 
-// Итог турнира: место, имя, приз и итог против бай-инов — у ведущего перед записью и в конце комнаты
+// Итог турнира: место, имя, приз и итог против заплаченного (бай-ины и аддон) — у ведущего перед записью и в конце комнаты
 export function TournamentResults({ table }: { table: TableState }) {
   const rows = tournamentResults(table)
   if (rows.length === 0) return null
@@ -309,6 +340,7 @@ export function TournamentResults({ table }: { table: TableState }) {
               <td>
                 {r.name}
                 {r.buyIns > 1 && <span className="muted"> · бай-инов {r.buyIns}</span>}
+                {r.addon && <span className="muted"> · аддон</span>}
               </td>
               <td className="num">{r.prize > 0 ? rub(r.prize) : ''}</td>
               <td className={r.net > 0 ? 'num plus' : r.net < 0 ? 'num minus' : 'num'}>{formatRub(r.net * 100, true)}</td>
@@ -316,7 +348,7 @@ export function TournamentResults({ table }: { table: TableState }) {
           ))}
         </tbody>
       </table>
-      <p className="muted">Место, приз и итог: приз минус все бай-ины</p>
+      <p className="muted">Место, приз и итог: приз минус всё заплаченное</p>
     </>
   )
 }

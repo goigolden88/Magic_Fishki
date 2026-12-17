@@ -10,6 +10,7 @@ import {
   seatPlayer,
   shuffleSeatsNow,
   toActId,
+  tournamentAddonFor,
   tournamentRebuyFor,
   withTable,
   type LocalTable,
@@ -428,9 +429,11 @@ function PlayerList({ table, view: v, amounts, apply }: { table: TableState; vie
       {players.map((p) => {
         const pending = pendingRebuy(table, p.id)
         const seat = v.seats.find((s) => s.id === p.id)
-        // Турнир (#78): стек не правится, докупов нет; выбыл, а ребай открыт — «Ребай» за игрока
+        // Турнир (#78): стек не правится, докупов нет; выбыл, а ребай открыт — «Ребай» за игрока;
+        // в перерыв у кого есть фишки и аддона не брал — «Аддон» за игрока (#358)
         if (t) {
-          const canRebuy = tournamentView(table, p.id, now)?.canRebuy ?? false
+          const mine = tournamentView(table, p.id, now)
+          const canRebuy = mine?.canRebuy ?? false
           return (
             <li key={p.id}>
               <button type="button" className="player-toggle" aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? null : p.id)}>
@@ -444,6 +447,15 @@ function PlayerList({ table, view: v, amounts, apply }: { table: TableState; vie
                   onClick={() => apply((s, at) => tournamentRebuyFor(s, p.id, at))}
                 >
                   Ребай: {p.name} — стек {formatNumber(startingStack)}
+                </button>
+              )}
+              {mine?.canAddon && t.addon && (
+                <button
+                  type="button"
+                  className="big rebuy wide"
+                  onClick={() => apply((s, at) => tournamentAddonFor(s, p.id, at))}
+                >
+                  Аддон: {p.name} — +{formatNumber(t.addon.chips)}
                 </button>
               )}
               {open === p.id && (

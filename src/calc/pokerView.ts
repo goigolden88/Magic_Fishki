@@ -10,6 +10,7 @@ import { HUD_FEW_HANDS, type HudCounts } from '../poker/hud'
 import { buildPots } from '../poker/pots'
 import { handFor, hiddenOwner, hiddenWinner, type HistoryHand } from '../poker/history'
 import {
+  addonRefusal,
   bankOf,
   blindsNow,
   bombDue,
@@ -33,6 +34,7 @@ import { boardTag, gameBoards, runBoards, type RunBoardView } from './pokerRuns'
 import { MUCK_DECIDING_NOTE, muckDeciding } from './pokerMuck'
 import { handReveals, recordReveals, streetMoves, type RevealSource } from './pokerFlip'
 import {
+  addonTaken,
   breakLeft,
   BREAK_MORE_MS,
   breakUntil,
@@ -46,6 +48,7 @@ import {
   rebuyLeft,
   rebuyOpen,
   standings,
+  type AddonSettings,
   type BreakSettings,
   type Level,
 } from '../poker/tournament'
@@ -126,7 +129,10 @@ export type TournamentView = {
   breakUntil: number | null // идёт перерыв по расписанию — когда кончится (время сервера); иначе null
   breakEndLeft: number | null // идёт перерыв по расписанию — мс до его конца (отсчёт в карточке); иначе null
   buyIn: number // ₽
-  pool: number // призовой фонд, ₽: все бай-ины
+  pool: number // призовой фонд, ₽: все бай-ины и аддоны
+  addon: AddonSettings | null // аддон (#358): цена, ₽, и фишки — или null, без него
+  canAddon: boolean // мне — «Аддон» сейчас: перерыв, раздачи нет, у меня фишки, ещё не брал
+  addonTaken: boolean // я уже брал аддон
   prizes: { place: number; pct: number; amount: number }[] // до начала — по нынешнему числу игроков
   prizesOwn: boolean // ведущий задал свои проценты
   rebuyLevels: number // ребай до конца этого уровня; 0 — без ребая
@@ -488,6 +494,9 @@ export function tournamentView(table: TableState, meId: string, now: number): To
     breakEndLeft: brk === null ? null : Math.max(0, brk - now),
     buyIn: t.buyIn,
     pool,
+    addon: t.addon ?? null,
+    canAddon: table.players.some((p) => p.id === meId) && addonRefusal(table, meId) === null,
+    addonTaken: addonTaken(table, meId),
     prizes: pcts.map((pct, i) => ({ place: i + 1, pct, amount: amounts[i] })),
     prizesOwn: t.prizes !== null,
     rebuyLevels: t.rebuyLevels,

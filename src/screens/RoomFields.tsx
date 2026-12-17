@@ -145,7 +145,7 @@ export function RoomFields(props: { form: RoomForm; players: number; own: OwnGam
         tournament={form.format.format === 'tournament'}
       />
       {/* #78: кэш с анте или турнир; призы по умолчанию — по отмеченным, гостей до входа не видно */}
-      <FormatFields form={form.format} players={players} onChange={(format) => set({ format })} />
+      <FormatFields form={form.format} players={players} stack={form.stack} onChange={(format) => set({ format })} />
       {!game.ok && <p className="warn">{game.error}</p>}
 
       {/* Р-23: стол на одном телефоне — только живые, выбора там нет */}

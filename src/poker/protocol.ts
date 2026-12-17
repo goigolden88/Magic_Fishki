@@ -75,7 +75,10 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 // 41 — перерыв по расписанию (#357, Р-129): настройка турнира settings.tournament.breaks (каждые every минут игры —
 //      перерыв на minutes минут), поля часов tournament.breaks (сколько перерывов по расписанию началось) и
 //      tournament.breakUntil (идёт перерыв — до этого мгновения); сообщение ведущего «+5 минут» (breakMore)
-export const PROTOCOL_VERSION = 41
+// 42 — аддон турнира (#358, Р-129): настройка settings.tournament.addon (цена price, ₽, и фишки chips), сообщение
+//      игрока tournamentAddon (в «Перерыв», между раздачами, раз на игрока с фишками), запись addon в журнале фишек
+//      (стек from → to и цена price) — фонд в рублях с аддонами
+export const PROTOCOL_VERSION = 42
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 
@@ -134,6 +137,7 @@ export type ClientBody =
   | { type: 'pause'; paused: boolean }
   | { type: 'breakMore' } // ведущий (#357): перерыв по расписанию — ещё на BREAK_MORE_MS
   | { type: 'tournamentRebuy' } // выбывший в турнире: ребай за бай-ин, стек — стартовый
+  | { type: 'tournamentAddon' } // игрок с фишками в турнире (#358): аддон в «Перерыв», между раздачами, один раз
   | { type: 'endTournament' } // ведущий: «Закончить турнир», пока с фишками один и ждём ребая
   // ведущий, между раздачами: время на ход (null — без таймера), запас времени (#223, null — нет), раздача «сама»,
   // анте кэша, призы турнира до его начала (null — по числу игроков), кому виден HUD и ход раздачи по касанию
