@@ -34,6 +34,7 @@ import { MUCK_DECIDING_NOTE, muckDeciding } from './pokerMuck'
 import { handReveals, recordReveals, streetMoves, type RevealSource } from './pokerFlip'
 import {
   breakLeft,
+  BREAK_MORE_MS,
   breakUntil,
   buildLevels,
   clockAt,
@@ -536,6 +537,9 @@ export function countsView(c: HudCounts): HudView | null {
     bb100: c.netHands ? formatTenths((c.net ?? 0) / c.netHands, true) : null,
   }
 }
+
+// Кнопка ведущего «+5 минут» (#357) — продлить перерыв по расписанию
+export const BREAK_MORE_LABEL = `+${BREAK_MORE_MS / 60_000} минут`
 
 // Полоса перерыва под столом. Перерыв по расписанию (#357) — до какого времени и что после: раздача «сама»
 // включена — начнётся сама, нет — по кнопке ведущего

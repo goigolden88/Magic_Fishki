@@ -1,5 +1,5 @@
 import { formatRub } from '../calc/format'
-import { clockText, dayTimeText, type TournamentView } from '../calc/pokerView'
+import { BREAK_MORE_LABEL, clockText, dayTimeText, type TournamentView } from '../calc/pokerView'
 import { tournamentResults } from '../calc/pokerGame'
 import { levelText, prizeRuleText, prizesSum, SCHEME_LABELS, type TournamentForm } from '../calc/tournamentForm'
 import type { TableState } from '../poker/table'
@@ -128,7 +128,7 @@ function TournamentFields({ form, players, onChange }: { form: TournamentForm; p
       {form.breaks && (
         <p className="muted">
           Каждые {BREAK_EVERY_MIN}–{BREAK_EVERY_MAX} минут игры, длиной {BREAK_MIN_MINUTES}–{BREAK_MAX_MINUTES} минут. Ведущий может
-          закончить перерыв раньше — «Продолжить» — или продлить: «+5 минут».
+          закончить перерыв раньше — «Продолжить» — или продлить: «{BREAK_MORE_LABEL}».
         </p>
       )}
       <PrizeFields

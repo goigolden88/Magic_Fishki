@@ -18,7 +18,7 @@ import { localEvening, savedHands, type SavedHand } from '../calc/evenings'
 import { gameFromTable, gameFromTournament } from '../calc/pokerGame'
 import { dockOf, waitLine } from '../calc/pokerLayout'
 import { lookClass, lookOf } from '../calc/pokerLook'
-import { pauseNote, tournamentView, type TableView } from '../calc/pokerView'
+import { BREAK_MORE_LABEL, pauseNote, tournamentView, type TableView } from '../calc/pokerView'
 import { formatDate, today } from '../dates'
 import { DEFAULT_QUICK_AMOUNTS, type Regular } from '../model'
 import { breakTick, closeRebuyWait, type Result, type TableState } from '../poker/table'
@@ -311,7 +311,7 @@ function LocalTableCard(props: {
             )}
             {hand && t?.started && !t.ended && onBreak && (
               <button type="button" className="big wide" onClick={breakMore}>
-                +5 минут
+                {BREAK_MORE_LABEL}
               </button>
             )}
             {hand && hand.stage === 'showdown' && (

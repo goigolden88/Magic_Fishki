@@ -37,6 +37,7 @@ import {
 } from '../calc/pokerLayout'
 import { NO_CONNECTION, roomLink, ROOM_CLOSED, serverHost, UPDATE_APP, versionText, type Seat } from '../calc/pokerLink'
 import {
+  BREAK_MORE_LABEL,
   cardFace,
   defaultWinners,
   finalStacks,
@@ -629,7 +630,7 @@ export function HostDock(props: {
         )}
         {pause && onMore && t?.breakUntil != null && (
           <button type="button" className="big" onClick={onMore}>
-            +5 минут
+            {BREAK_MORE_LABEL}
           </button>
         )}
       </div>
@@ -2617,7 +2618,7 @@ function HostCard(props: {
       {/* Перерыв по расписанию (#357) начался во время раздачи — «+5 минут» рядом с «Продолжить» */}
       {hand && v.tournament?.breakUntil != null && (
         <button type="button" className="big wide" onClick={() => room.send({ type: 'breakMore' })}>
-          +5 минут
+          {BREAK_MORE_LABEL}
         </button>
       )}
       {/* Бомб-пот (#339): во время раздачи — на следующую; между раздачами кнопка внизу экрана (HostDock) */}
