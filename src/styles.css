@@ -1524,6 +1524,11 @@ button.table-info.rules-line {
   align-items: end;
 }
 
+/* Перерыв по расписанию (#357): подписи разной длины — поля по нижнему краю, на одной линии */
+.draft-grid.break-fields {
+  align-items: end;
+}
+
 /* «Бомб-пот» у раздачи в «Истории» (#339) — как «кулер» */
 .history-bomb {
   padding: 0 0.35rem;

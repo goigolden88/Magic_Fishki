@@ -120,7 +120,7 @@ function TournamentFields({ form, players, onChange }: { form: TournamentForm; p
         Перерыв по расписанию — часы уровней стоят, раздачи нет
       </label>
       {form.breaks && (
-        <div className="draft-grid">
+        <div className="draft-grid break-fields">
           {field('breakEvery', 'Каждые, мин игры')}
           {field('breakMinutes', 'Длина, мин')}
         </div>

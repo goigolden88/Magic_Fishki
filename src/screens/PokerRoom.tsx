@@ -628,7 +628,7 @@ export function HostDock(props: {
           </button>
         )}
         {pause && onMore && t?.breakUntil != null && (
-          <button type="button" className="big grow" onClick={onMore}>
+          <button type="button" className="big" onClick={onMore}>
             +5 минут
           </button>
         )}
