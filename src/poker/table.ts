@@ -39,6 +39,7 @@ import {
   breakUntil,
   buildLevels,
   clockAt,
+  dealShares,
   defaultPrizes,
   lateRegLevels,
   lateRegOpen,
@@ -369,7 +370,23 @@ export type TableState = {
   seatDraw?: SeatDraw | null
   // Бомб-пот (#338): ведущий сказал «в следующей раздаче» (bombNext) — снимается, когда раздача началась. Нет — поля нет
   bombNext?: true
+  // Сделка в турнире (#359, Р-129): идущее голосование и итог отказа — до начала следующей раздачи; состоялась —
+  // tournament.deal. У столов до неё полей нет — нет
+  dealVote?: DealVote | null
+  dealResult?: DealResult | null
 }
+
+// Голосование за сделку (#359): by — предложивший; players и amounts — участники (с фишками, по стеку сверху) и их
+// доли, ₽; deadline — срок; answers — ответы участников (предложивший с фишками — сразу «да»)
+export type DealVote = { by: string; players: string[]; amounts: number[]; deadline: number; answers: Record<string, boolean> }
+
+// Сделки нет: refusedBy — кто сказал «Нет»; null — не ответили в срок
+export type DealResult = { refusedBy: string | null }
+
+export const DEAL_VOTE_MS = 60_000 // срок ответов на сделку
+
+// Отказ начать раздачу и предложить игру «Микса», пока идёт голосование за сделку
+export const DEAL_WAIT = 'Идёт сделка — дождитесь ответов'
 
 // Срок хода: ход — номер раздачи и число ходов в ней (log), чтобы будильник не принял старый срок за новый.
 // bank (#223) — время на ход вышло и идёт запас: чей и с какого мгновения (deadline — его конец); нет поля — идёт время на ход
@@ -418,6 +435,7 @@ export function handle(state: TableState, from: string, message: unknown, now: n
   const error = apply(next, from, message as ClientBody, now, deck) ?? advance(next, now)
   if (error) return { ok: false, error }
   closeVote(next, now)
+  closeDeal(next, now)
   closeMuck(next, now)
   endWait(next, now)
   rearm(next, now)
@@ -433,11 +451,18 @@ function advance(state: TableState, now: number): string | null {
 
 // Ближайший срок стола — истечение хода, раздача «сама», закрытие ребая, пока его ждут (#94), или
 // конец голосования «Микса» (#166), выбора «сколько раз прогнать» (#167), паузы «Мак по выбору» (#286) или паузы
-// выбора карт (#340), начало и конец перерыва по расписанию (#357); нет — null. По нему сервер ставит будильник
+// выбора карт (#340), начало и конец перерыва по расписанию (#357), срок ответов на сделку (#359); нет — null.
+// По нему сервер ставит будильник
 export function nextDeadline(state: TableState): number | null {
   const t = state.settings.tournament
   const rebuyCloses = t && state.tournament && alone(state) ? rebuyClosesAt(t, state.tournament) : null
-  const votes = [state.mixVote?.deadline, state.runVote?.deadline, state.muckVote?.deadline, state.cardPick?.deadline]
+  const votes = [
+    state.mixVote?.deadline,
+    state.runVote?.deadline,
+    state.muckVote?.deadline,
+    state.cardPick?.deadline,
+    state.dealVote?.deadline,
+  ]
   const times = [state.turn?.deadline, state.nextHandAt, rebuyCloses, breakDeadline(state), ...votes].filter(
     (x): x is number => typeof x === 'number',
   )
@@ -480,6 +505,15 @@ export function onTime(state: TableState, now: number, deck?: Card[]): TableStat
   if (vote && now >= vote.deadline) {
     const next = structuredClone(state)
     closeVote(next, now)
+    rearm(next, now)
+    clock(next, now)
+    return next
+  }
+  // Сделка (#359): срок вышел, а ответили «да» не все — сделки нет («не ответили»), раздача «сама» взводится заново
+  const deal = state.dealVote
+  if (deal && now >= deal.deadline) {
+    const next = structuredClone(state)
+    closeDeal(next, now)
     rearm(next, now)
     clock(next, now)
     return next
@@ -642,8 +676,8 @@ function refillBanks(state: TableState, handNumber: number): void {
 
 // Раздача «сама» — через паузу из настроек; выкл, перерыв, идёт раздача, раздач ещё не было,
 // турнир окончен или ждёт ребая, играть некому (кэш — с фишками и не пропускают меньше двоих; турнир, #323 —
-// с фишками меньше двоих или все отошли), идёт голосование «Микса» (#166) или пауза «Мак по выбору» (#286: ждёт
-// её конца) — нет
+// с фишками меньше двоих или все отошли), идёт голосование «Микса» (#166), за сделку (#359) или пауза «Мак по выбору»
+// (#286: ждёт её конца) — нет
 function armNext(state: TableState, now: number): void {
   const mode = state.settings.autoStart ?? 'off'
   state.nextHandAt = mode !== 'off' && autoReady(state) ? now + AUTO_START_MS[mode] : null
@@ -653,7 +687,7 @@ function autoReady(state: TableState): boolean {
   const ended = typeof state.tournament?.endedAt === 'number'
   const playing = dealtNext(state)
   const someone = playing.some((p) => !p.sittingOut)
-  const voting = Boolean(state.mixVote) || Boolean(state.muckVote)
+  const voting = Boolean(state.mixVote) || Boolean(state.muckVote) || Boolean(state.dealVote)
   return !state.hand && !state.paused && !voting && state.handCount > 0 && !ended && !alone(state) && playing.length >= 2 && someone
 }
 
@@ -739,6 +773,7 @@ function apply(state: TableState, from: string, msg: ClientBody, now: number, de
     case 'start':
       if (!isHost) return hostOnly
       if (state.mixVote) return 'Идёт голосование за игру — дождитесь итога или нажмите «Без смены»'
+      if (state.dealVote) return DEAL_WAIT
       if (state.muckVote) return MUCK_WAIT
       return state.paused ? 'Перерыв — сначала «Продолжить»' : start(state, deck, now)
     case 'tournamentRebuy':
@@ -807,6 +842,12 @@ function apply(state: TableState, from: string, msg: ClientBody, now: number, de
       return voteGame(state, me, msg.yes)
     case 'mixCancel':
       return isHost ? cancelVote(state) : hostOnly
+    case 'dealPropose':
+      return proposeDeal(state, me, now)
+    case 'dealVote':
+      return voteDeal(state, me, msg.yes)
+    case 'dealCancel':
+      return cancelDeal(state, from)
     case 'runChoice':
       return chooseRuns(state, from, msg.times)
     case 'muck':
@@ -962,6 +1003,7 @@ function shuffleSeats(state: TableState, deck: Card[] | undefined, now: number):
 function start(state: TableState, deck: Card[] | undefined, now: number): string | null {
   if (state.hand) return 'Раздача ещё идёт'
   if (typeof state.tournament?.endedAt === 'number') return 'Турнир окончен'
+  if (state.dealVote) return DEAL_WAIT
   // Бомб-пот (#338): «Отойду перед своим BB» и «Жду свой BB» в нём не срабатывают — ждут обычной раздачи
   const bomb = bombDue(state)
   const { playing, leaving, joining } = whoPlays(state, bomb !== null)
@@ -994,6 +1036,8 @@ function start(state: TableState, deck: Card[] | undefined, now: number): string
     else button = before
   }
   if (state.seatDraw) state.seatDraw = null
+  // Итог отказа от сделки (#359) — до начала следующей раздачи
+  if (state.dealResult) state.dealResult = null
   // Кэш (#323): отметившие «Отойду перед своим BB», кому он выпал, — встали, не сыграв эту; дождавшиеся своего BB — в игре
   for (const p of leaving) goOut(state, p)
   for (const p of joining) comeBack(p)
@@ -1187,6 +1231,102 @@ function endTournament(state: TableState, now: number): string | null {
   clock.endedAt = now
   state.nextHandAt = null
   return null
+}
+
+// Сделка (#359, Р-129): почему игроку сейчас нельзя её предложить; можно — null. Между раздачами (и в «Перерыв»),
+// с фишками двое и больше, поздняя регистрация закрыта, ребай закрыт или каждый с фишками уже делал ребай
+export function dealProposeError(state: TableState, playerId: string, now: number): string | null {
+  const t = state.settings.tournament
+  const clock = state.tournament
+  if (state.settings.format !== 'tournament' || !t) return 'Сделка — только в турнире'
+  if (!clock) return 'Турнир ещё не начат'
+  if (clock.endedAt !== null) return 'Турнир окончен'
+  if (state.hand) return 'Сделка — между раздачами'
+  const shares = dealShares(state)
+  if (!shares) return 'Сделка — когда с фишками двое и больше'
+  if (lateRegOpen(t, clock, now)) return 'Сделка — когда закрыта поздняя регистрация'
+  // Ребай открыт — сделка, только если каждый с фишками уже докупался ребаем (человек 17.12); выбывшие её не держат
+  if (rebuyOpen(t, clock, now) && !shares.players.every((id) => rebuyDone(state, id))) {
+    return 'Сделка — когда закрыт ребай или каждый из оставшихся уже делал ребай'
+  }
+  if (!shares.players.includes(playerId) && playerId !== state.hostId) return 'Сделку предлагает игрок с фишками или ведущий'
+  if (state.dealVote) return 'Сделка уже обсуждается'
+  if (state.mixVote) return 'Идёт голосование за игру'
+  return null
+}
+
+// Игрок уже делал ребай — запись rebuy в журнале фишек
+function rebuyDone(state: TableState, playerId: string): boolean {
+  return state.chipLog.some((e) => e.kind === 'rebuy' && e.playerId === playerId)
+}
+
+// Предложить сделку: доли — по столу сейчас (dealShares); предложивший с фишками — сразу «да», ведущий без фишек —
+// только предлагает. Прошлый отказ снимается
+function proposeDeal(state: TableState, me: TablePlayer, now: number): string | null {
+  const error = dealProposeError(state, me.id, now)
+  if (error) return error
+  const { players, amounts } = dealShares(state) as NonNullable<ReturnType<typeof dealShares>>
+  const answers: Record<string, boolean> = players.includes(me.id) ? { [me.id]: true } : {}
+  state.dealVote = { by: me.id, players, amounts, deadline: now + DEAL_VOTE_MS, answers }
+  state.dealResult = null
+  return null
+}
+
+// «Да» (yes) или «Нет» участника сделки; до итога ответ можно сменить
+function voteDeal(state: TableState, me: TablePlayer, yes: unknown): string | null {
+  const vote = state.dealVote
+  if (!vote) return 'Сделки сейчас нет'
+  if (!vote.players.includes(me.id)) return 'Вы в этой сделке не участвуете'
+  if (typeof yes !== 'boolean') return 'Неизвестное сообщение — обновите приложение'
+  vote.answers[me.id] = yes
+  return null
+}
+
+// Отменить сделку — предложивший или ведущий; итога нет
+function cancelDeal(state: TableState, from: string): string | null {
+  const vote = state.dealVote
+  if (!vote) return 'Сделки сейчас нет'
+  if (from !== vote.by && from !== state.hostId) return 'Отменить сделку может предложивший или ведущий'
+  state.dealVote = null
+  return null
+}
+
+// Итог голосования за сделку после любой перемены и по сроку. Изменилось то, что делят (ушёл участник — remove,
+// выбывший вернулся ребаем, аддон сдвинул фонд или стеки), — голосование снято без итога. Чьё-то «Нет» — сделки нет
+// сразу; все «да» — сделка: tournament.deal, турнир окончен сейчас, раздачи «сама» нет; срок вышел — сделки нет,
+// «не ответили»
+function closeDeal(state: TableState, now: number): void {
+  const vote = state.dealVote
+  if (!vote) return
+  const clock = state.tournament
+  if (!clock || clock.endedAt !== null || !sameShares(vote, dealShares(state))) {
+    state.dealVote = null
+    return
+  }
+  const refused = vote.players.find((id) => vote.answers[id] === false)
+  if (refused !== undefined) {
+    state.dealVote = null
+    state.dealResult = { refusedBy: refused }
+    return
+  }
+  if (vote.players.every((id) => vote.answers[id] === true)) {
+    clock.deal = { at: now, players: [...vote.players], amounts: [...vote.amounts] }
+    clock.endedAt = now
+    // Шёл перерыв по расписанию — его конец уже не нужен будильнику
+    if (typeof clock.breakUntil === 'number') clock.breakUntil = null
+    state.nextHandAt = null
+    state.dealVote = null
+    return
+  }
+  if (now >= vote.deadline) {
+    state.dealVote = null
+    state.dealResult = { refusedBy: null }
+  }
+}
+
+function sameShares(vote: DealVote, shares: ReturnType<typeof dealShares>): boolean {
+  if (!shares || shares.players.length !== vote.players.length) return false
+  return shares.players.every((id, i) => id === vote.players[i] && shares.amounts[i] === vote.amounts[i])
 }
 
 function skip(state: TableState): string | null {
@@ -1664,6 +1804,7 @@ export function mixProposeError(state: TableState, playerId: string): string | n
   if (state.handCount === 0) return 'Игру предлагают после раздачи'
   if (typeof state.tournament?.endedAt === 'number') return 'Турнир окончен'
   if (state.mixVote) return 'Голосование уже идёт'
+  if (state.dealVote) return DEAL_WAIT
   if (state.mixResult?.after === state.handCount) return 'Игру уже выбирали — следующий батон предложит после раздачи'
   if (mixProposer(state) !== playerId) return 'Игру предлагает батон прошлой раздачи'
   return null
@@ -1855,7 +1996,8 @@ function remove(state: TableState, by: string, playerId: string, now: number): s
   state.approvedRebuys = state.approvedRebuys.filter((r) => r.playerId !== playerId)
   if (state.hud) delete state.hud[playerId]
   if (state.timeBank) delete state.timeBank[playerId]
-  // Турнир: ушёл — выбыл сразу, место — по моменту ухода, его фишки из игры уходят
+  // Турнир: ушёл — выбыл сразу, место — по моменту ухода, его фишки из игры уходят. Ушёл участник сделки (#359) —
+  // доли другие: голосование снимает closeDeal
   const clock = state.tournament
   if (clock && !clock.out.some((b) => b.playerId === playerId)) {
     settleTournament(state, [{ playerId, hand: state.handCount, chips }], now)

@@ -14,6 +14,7 @@ import {
   bankOf,
   blindsNow,
   bombDue,
+  dealProposeError,
   dealtNext,
   hiddenOf,
   HOST_TAKEOVER_MS,
@@ -40,9 +41,11 @@ import {
   breakUntil,
   buildLevels,
   clockAt,
+  dealShares,
   defaultPrizes,
   lateRegLevels,
   lateRegOpen,
+  payouts,
   prizeAmounts,
   prizePool,
   rebuyLeft,
@@ -144,6 +147,32 @@ export type TournamentView = {
   waitLeft: number | null // ждём ребай — мс до его закрытия по часам; не закроется сам — null
   canEnd: boolean // мне, ведущему: «Закончить турнир» — пока ждём ребай
   results: { place: number; id: string; name: string; out: boolean; prize: number }[] // места по порядку
+  deal: DealView // сделка поровну (#359)
+}
+
+// Доля участника сделки, ₽
+export type DealShare = { id: string; name: string; amount: number }
+
+// Сделка поровну на экране (#359, Р-129)
+export type DealView = {
+  canPropose: boolean // мне — «Предложить сделку» сейчас
+  // Если поделить сейчас: k с фишками и доля каждого, по стеку сверху; турнир не идёт, с фишками меньше двоих,
+  // идёт голосование или сделка уже была — null
+  preview: { k: number; shares: DealShare[] } | null
+  // Идёт голосование: кто предложил (mine — я), доли, секунд осталось, мой ответ (null — нет), могу ли отвечать
+  // (я участник), могу ли отменить (предложивший или ведущий), кого ждём
+  vote: {
+    by: string
+    mine: boolean
+    shares: DealShare[]
+    left: number
+    answer: boolean | null
+    canAnswer: boolean
+    canCancel: boolean
+    waiting: string[]
+  } | null
+  // Итог: сделка состоялась — доли; сделки нет — кто отказался (null — не ответили в срок). Нечего сказать — null
+  result: { done: true; shares: DealShare[] } | { done: false; refusedBy: string | null } | null
 }
 
 export type PotView = { label: string; amount: number; eligible: { id: string; name: string }[] }
@@ -480,6 +509,7 @@ export function tournamentView(table: TableState, meId: string, now: number): To
   const ended = typeof clock?.endedAt === 'number'
   const waiting = waitingRebuy(table, now)
   const brk = clock ? breakUntil(clock) : null
+  const won = payouts(table)
   return {
     started: clock !== null,
     ended,
@@ -513,9 +543,42 @@ export function tournamentView(table: TableState, meId: string, now: number): To
           id: s.playerId,
           name: names.get(s.playerId) ?? 'Ушёл',
           out: s.out,
-          prize: ended ? (amounts[i] ?? 0) : 0,
+          prize: ended ? (won[i] ?? 0) : 0,
         }))
       : [],
+    deal: dealView(table, meId, now, (id) => names.get(id) ?? 'Ушёл'),
+  }
+}
+
+// Сделка на экране (#359): можно ли мне предложить, предпросмотр долей, идущее голосование и итог
+function dealView(table: TableState, meId: string, now: number, nameOf: (id: string) => string): DealView {
+  const shares = (players: string[], amounts: number[]): DealShare[] =>
+    players.map((id, i) => ({ id, name: nameOf(id), amount: amounts[i] }))
+  const clock = table.tournament
+  const vote = table.dealVote ?? null
+  const done = clock?.deal
+  const seated = table.players.some((p) => p.id === meId)
+  const split = !vote && !done && typeof clock?.endedAt !== 'number' ? dealShares(table) : null
+  return {
+    canPropose: seated && dealProposeError(table, meId, now) === null,
+    preview: split ? { k: split.players.length, shares: shares(split.players, split.amounts) } : null,
+    vote: vote
+      ? {
+          by: nameOf(vote.by),
+          mine: vote.by === meId,
+          shares: shares(vote.players, vote.amounts),
+          left: Math.max(0, Math.ceil((vote.deadline - now) / 1000)),
+          answer: Object.hasOwn(vote.answers, meId) ? vote.answers[meId] : null,
+          canAnswer: vote.players.includes(meId),
+          canCancel: meId === vote.by || meId === table.hostId,
+          waiting: vote.players.filter((id) => !Object.hasOwn(vote.answers, id)).map(nameOf),
+        }
+      : null,
+    result: done
+      ? { done: true, shares: shares(done.players, done.amounts) }
+      : table.dealResult
+        ? { done: false, refusedBy: table.dealResult.refusedBy === null ? null : nameOf(table.dealResult.refusedBy) }
+        : null,
   }
 }
 
