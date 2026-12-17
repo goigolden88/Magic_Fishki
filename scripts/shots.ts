@@ -3595,6 +3595,165 @@ async function addonFits(d: Device): Promise<void> {
   if (bad.length > 0) throw new Error(`кнопки аддона не по содержимому:\n${bad.join('\n')}`)
 }
 
+// npm run shots -- sdelka (#360): сделка турнира. Турнир четверых без ребая и поздней регистрации, призы 40/30/20/10,
+// бай-ин 500 ₽: в первой раздаче Гоша пошёл олл-ин, Вера уравняла и взяла банк — Гоша выбыл четвёртым (приз 200 ₽),
+// трое делят 1 800 ₽. Комната (я — Борис; соединение подменено, как у «Отойти»), на 390 и 1366: Аня предложила
+// сделку — полоса с «Согласен» / «Нет» у меня (09v), замер полосы на 320, 360 и 390; все согласились — карточка
+// турнира «Турнир окончен — сделка» (09w). Стол на этом телефоне, на 390: «Сделка за всех» — подтверждение с суммами
+// (09x), «Сделка» — «Места и призы» с «· сделка» (09y)
+async function dealOnly(cdp: Cdp): Promise<void> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const { DEFAULT_TOURNAMENT } = await load('tournament.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 500, levelMinutes: 15, prizes: [40, 30, 20, 10] }
+  const build = (settings: Record<string, unknown>, steps: (send: (from: string, body: Record<string, unknown>) => void) => void) => {
+    const base = { sb: 10, bb: 20, startingStack: 1000, maxSeats: 6, felt: 'green', format: 'tournament', tournament }
+    const created = table.createTable('host', 'Аня', { ...base, ...settings }, now)
+    if (!created.ok) throw new Error(created.error)
+    let state = created.state
+    const send = (from: string, body: Record<string, unknown>) => {
+      const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now)
+      if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+      state = r.state
+    }
+    send('me', { type: 'sit', name: 'Борис' })
+    send('vera', { type: 'sit', name: 'Вера' })
+    send('gosha', { type: 'sit', name: 'Гоша' })
+    send('host', { type: 'start' })
+    for (let i = 0; i < 12 && state.hand && state.hand.toAct !== -1; i++) {
+      const hand = state.hand
+      const seat = hand.seats[hand.toAct]
+      const facing = seat.bet < hand.currentBet
+      const action = seat.id === 'gosha' ? { type: 'allin' } : seat.id === 'vera' ? { type: facing ? 'call' : 'check' } : { type: facing ? 'fold' : 'check' }
+      send(seat.id, { type: 'act', action })
+    }
+    const hand = state.hand
+    if (hand) {
+      send('host', {
+        type: 'award',
+        winners: hand.pots.map((p: { eligible: string[] }) => [p.eligible.includes('vera') ? 'vera' : p.eligible[0]]),
+      })
+    }
+    if (!state.tournament?.out.some((b: { playerId: string }) => b.playerId === 'gosha')) throw new Error('Гоша не выбыл')
+    steps(send)
+    return state
+  }
+  const room = { cards: 'live', autoStart: 'off' }
+  const cases = [
+    {
+      file: '09v-sdelka-golos',
+      title: 'голосование за сделку',
+      wait: 'Согласен',
+      view: table.viewFor(
+        build(room, (send) => send('host', { type: 'dealPropose' })),
+        'me',
+      ),
+    },
+    {
+      file: '09w-sdelka-itog',
+      title: 'итог со сделкой',
+      wait: 'Турнир окончен — сделка',
+      view: table.viewFor(
+        build(room, (send) => {
+          send('host', { type: 'dealPropose' })
+          send('me', { type: 'dealVote', yes: true })
+          send('vera', { type: 'dealVote', yes: true })
+        }),
+        'me',
+      ),
+    },
+  ]
+  for (const size of SIZES.slice(0, 2)) {
+    for (const c of cases) {
+      console.log(`Сделка, ${c.title}, ${size.width} × ${size.height}`)
+      const d = await Device.open(cdp, size)
+      await themeOnly(d)
+      await screen(`Комната: ${c.title}`, size, async () => {
+        await d.goto('#/poker')
+        await d.waitText('Войти по ссылке')
+        await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), true)`)
+        await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(c.view)}), true`)
+        await d.goto(`#/poker/${SHOW_CODE}`)
+        await d.waitText(c.wait)
+        if (c.file === '09v-sdelka-golos') {
+          if (size.width < 600) await dealDockFits(d)
+        } else {
+          await d.eval<boolean>(`(() => { document.querySelector('section.tournament')?.scrollIntoView({ block: 'start' }); return true })()`)
+        }
+        await d.shot(c.file, false)
+      })
+    }
+  }
+  const size = SIZES[0]
+  console.log(`Сделка за всех, ${size.width} × ${size.height}`)
+  const d = await Device.open(cdp, size)
+  await themeOnly(d)
+  await screen('Сделка за всех', size, async () => {
+    const local = JSON.stringify({ id: 'shots-deal', table: build({}, () => undefined), gameId: null, history: [] })
+    await d.goto('#/poker')
+    await d.waitText('Войти по ссылке')
+    await d.eval(`(localStorage.setItem('fishki.poker.local', ${JSON.stringify(local)}), true)`)
+    await d.goto('#/poker/local')
+    await d.reload()
+    await d.waitText('Сделка за всех')
+    await d.click('Сделка за всех')
+    await d.waitText('Турнир закончится сейчас')
+    await d.eval<boolean>(`(() => { document.querySelector('.deal-ask')?.scrollIntoView({ block: 'center' }); return true })()`)
+    await d.shot('09x-sdelka-za-vseh', false)
+    await d.click('Сделка')
+    await d.waitText('Места и призы')
+    await d.eval<boolean>(`(() => { [...document.querySelectorAll('h2')].find((h) => h.innerText === 'Места и призы')?.scrollIntoView({ block: 'start' }); return true })()`)
+    await d.shot('09y-sdelka-mesta', false)
+  })
+}
+
+// Полоса сделки (#360) у участника: «Согласен», «Нет» — одним рядом одной высоты от 44 px, надписи внутри, не за
+// краем окна; строки «… предлагает сделку · N с» и «по … каждому из k» на 390 px — каждая в одну строку; прокрутки
+// вбок нет. На 320, 360 и 390 px
+async function dealDockFits(d: Device): Promise<void> {
+  const widths = CHOICE_WIDTHS.filter((w) => w < 600)
+  const bad: string[] = []
+  for (const width of widths) {
+    await d.setWidth(width) // каждый раз: окно своего размера после 360 само на 390 не вернётся
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const dock = document.querySelector('.deal-dock')
+      if (!dock || dock.offsetParent === null) return ['нет полосы сделки']
+      for (const title of dock.querySelectorAll('.dock-title, .deal-each')) {
+        const lines = Math.round(title.getBoundingClientRect().height / parseFloat(getComputedStyle(title).lineHeight))
+        if (${width} < 390 || lines <= 1) continue
+        title.style.whiteSpace = 'nowrap'
+        const need = title.scrollWidth
+        title.style.whiteSpace = ''
+        bad.push('строка «' + title.innerText + '» — в ' + lines + ' строки: нужно ' + need + ' px, есть ' + title.clientWidth)
+      }
+      const all = [...dock.querySelectorAll('button')].filter((b) => b.offsetParent !== null)
+      if (all.length < 2) bad.push('нет кнопок «Согласен» / «Нет»')
+      const tops = new Set(all.map((b) => Math.round(b.getBoundingClientRect().top)))
+      const heights = new Set(all.map((b) => Math.round(b.getBoundingClientRect().height)))
+      if (tops.size > 1) bad.push('кнопки — не одним рядом')
+      if (heights.size > 1) bad.push('кнопки разной высоты: ' + [...heights].join(', '))
+      for (const b of all) {
+        const box = b.getBoundingClientRect()
+        const label = b.innerText.trim()
+        if (b.scrollWidth > b.clientWidth) bad.push('«' + label + '» вылезает: ' + b.scrollWidth + ' из ' + b.clientWidth + ' px')
+        if (box.right > innerWidth + 0.5 || box.left < -0.5) bad.push('«' + label + '» за краем окна')
+        if (box.height < 44) bad.push('«' + label + '» ниже 44 px: ' + Math.round(box.height))
+      }
+      const side = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (side > 0) bad.push('прокрутка вбок: ' + side + ' px')
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  await d.setWidth()
+  console.log(`  полоса сделки: замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`полоса сделки не по содержимому:\n${bad.join('\n')}`)
+}
+
 // Стол на этом телефоне (LocalTable строкой) в перерыве по расписанию: турнир троих начат 31 минуту назад, уровень —
 // 10 минут, каждые 30 минут игры — перерыв на 5; раздача 1 сыграна, перерыв начался минуту назад.
 // extra — ещё настройки турнира (аддон, #358); addons — кто уже взял аддон в этот перерыв
@@ -4177,7 +4336,9 @@ async function main(): Promise<void> {
     const onlyPick = process.argv.includes('otkryt') // npm run shots -- otkryt: выбор карт для открытия (#340)
     const onlyBreak = process.argv.includes('pereryv') // npm run shots -- pereryv: перерыв по расписанию турнира (#357)
     const onlyAddon = process.argv.includes('addon') // npm run shots -- addon: аддон турнира (#358)
+    const onlyDeal = process.argv.includes('sdelka') // npm run shots -- sdelka: сделка турнира (#360)
     const part =
+      onlyDeal ||
       onlyAddon ||
       onlyBreak ||
       onlyPick ||
@@ -4213,6 +4374,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyDeal) await dealOnly(cdp)
     if (onlyAddon) await addonOnly(cdp)
     if (onlyBreak) await breakOnly(cdp)
     if (onlyPick) await pickOnly(cdp)
@@ -4276,6 +4438,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await pickOnly(cdp)
     if (!onlyTable && !uchet && !part) await breakOnly(cdp)
     if (!onlyTable && !uchet && !part) await addonOnly(cdp)
+    if (!onlyTable && !uchet && !part) await dealOnly(cdp)
     if (!process.env.SHOTS_THEME && !onlyTable && !uchet && !part) {
       for (const other of ['club', 'day'] as const) for (const size of SIZES) await themeScenario(cdp, size, other)
     }

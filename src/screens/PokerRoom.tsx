@@ -748,8 +748,12 @@ function DealDock(props: { deal: DealView; online: boolean; onSend: (body: Clien
   const answer = (yes: boolean) => onSend({ type: 'dealVote', yes })
   return (
     <section className="dock deal-dock">
+      {/* Двумя строками: одной на 390 px не влезает (нужно ~450 px из ~316) — кто и отсчёт, ниже — сколько каждому */}
       <p className="dock-title">
-        {vote.by} предлагает сделку: {dealEachText(vote.shares)} каждому из {vote.shares.length} · {vote.left} с
+        {vote.by} предлагает сделку · {vote.left} с
+      </p>
+      <p className="deal-each">
+        {dealEachText(vote.shares)} каждому из {vote.shares.length}
       </p>
       <div className="dock-row deal-row">
         {vote.canAnswer ? (

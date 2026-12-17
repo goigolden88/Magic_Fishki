@@ -3973,6 +3973,12 @@ button.pick-card.on {
   align-items: center;
 }
 
+.deal-each {
+  margin: 0 0 0.3rem;
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+
 .deal-row button.big {
   padding: 0 0.5rem;
 }
