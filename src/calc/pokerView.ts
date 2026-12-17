@@ -32,6 +32,8 @@ import { boardTag, gameBoards, runBoards, type RunBoardView } from './pokerRuns'
 import { MUCK_DECIDING_NOTE, muckDeciding } from './pokerMuck'
 import { handReveals, recordReveals, streetMoves, type RevealSource } from './pokerFlip'
 import {
+  breakLeft,
+  breakUntil,
   buildLevels,
   clockAt,
   defaultPrizes,
@@ -42,6 +44,7 @@ import {
   rebuyLeft,
   rebuyOpen,
   standings,
+  type BreakSettings,
   type Level,
 } from '../poker/tournament'
 import { formatNumber, formatTenths, stackText } from './format'
@@ -115,6 +118,10 @@ export type TournamentView = {
   next: Level | null // следующего уровня; последний — null
   nextLeft: number | null // мс до следующего уровня (не начат — весь уровень); последний — null
   stopped: boolean // часы стоят: «Перерыв»
+  // Перерыв по расписанию (#357): каждые every минут игры на minutes минут — или null, без него
+  breaks: BreakSettings | null
+  breakLeft: number | null // мс до следующего перерыва по расписанию, пока часы идут; иначе null
+  breakUntil: number | null // идёт перерыв по расписанию — когда кончится (время сервера); иначе null
   buyIn: number // ₽
   pool: number // призовой фонд, ₽: все бай-ины
   prizes: { place: number; pct: number; amount: number }[] // до начала — по нынешнему числу игроков
@@ -471,6 +478,9 @@ export function tournamentView(table: TableState, meId: string, now: number): To
     next: at.msLeft === null ? null : levels[at.index + 1],
     nextLeft: ended ? null : at.msLeft,
     stopped: typeof clock?.pausedAt === 'number' && !ended,
+    breaks: t.breaks ?? null,
+    breakLeft: clock ? breakLeft(t, clock, now) : null,
+    breakUntil: clock ? breakUntil(clock) : null,
     buyIn: t.buyIn,
     pool,
     prizes: pcts.map((pct, i) => ({ place: i + 1, pct, amount: amounts[i] })),
