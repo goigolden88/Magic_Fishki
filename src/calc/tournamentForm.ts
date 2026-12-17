@@ -9,9 +9,14 @@ import {
   prizesError,
   tournamentError,
   type BlindScheme,
+  type BreakSettings,
   type Level,
+  type TournamentSettings,
 } from '../poker/tournament'
 import { formatNumber } from './format'
+
+// Перерыв по расписанию в форме сначала (#357, Р-129): каждые 60 минут игры на 5 минут
+export const BREAK_FORM_DEFAULT: BreakSettings = { every: 60, minutes: 5 }
 
 export type TournamentForm = {
   format: TableFormat
@@ -26,6 +31,9 @@ export type TournamentForm = {
   rebuyLevels: string // ребай — до конца уровня
   lateReg: boolean // поздняя регистрация (#312)
   lateRegLevels: string // поздняя регистрация — до конца уровня
+  breaks: boolean // перерыв по расписанию (#357)
+  breakEvery: string // каждые столько минут игры
+  breakMinutes: string // длина перерыва, минут
   prizesOwn: boolean // свои проценты призов; нет — по числу игроков
   prizes: string[] // свои проценты по местам
 }
@@ -51,6 +59,9 @@ export function tournamentForm(players: number): TournamentForm {
     rebuyLevels: String(t.rebuyLevels || 1),
     lateReg: lateRegLevels(t) > 0,
     lateRegLevels: String(lateRegLevels(t) || 1),
+    breaks: false,
+    breakEvery: String(BREAK_FORM_DEFAULT.every),
+    breakMinutes: String(BREAK_FORM_DEFAULT.minutes),
     prizesOwn: false,
     prizes: defaultPrizes(players).map(String),
   }
@@ -76,6 +87,7 @@ export function tournamentFormOf(s: FormatSettings, players: number): Tournament
     rebuyLevels: String(t.rebuyLevels || 1),
     lateReg: lateRegLevels(t) > 0,
     lateRegLevels: String(lateRegLevels(t) || 1),
+    ...(t.breaks ? { breaks: true, breakEvery: String(t.breaks.every), breakMinutes: String(t.breaks.minutes) } : {}),
     prizesOwn: t.prizes !== null,
     prizes: (t.prizes ?? defaultPrizes(players)).map(String),
   }
@@ -93,7 +105,7 @@ export function formSettings(form: TournamentForm): { ok: true; settings: Format
   if (buyIn === null || buyIn === 0) return { ok: false, error: 'Бай-ин — целое число рублей больше нуля' }
   const prizes = form.prizesOwn ? prizesOf(form.prizes) : { ok: true as const, prizes: null }
   if (!prizes.ok) return prizes
-  const tournament = {
+  const tournament: TournamentSettings = {
     buyIn,
     scheme: form.scheme,
     growthPct: wholeOf(form.growth) ?? NaN,
@@ -102,6 +114,9 @@ export function formSettings(form: TournamentForm): { ok: true; settings: Format
     rebuyLevels: form.rebuy ? (wholeOf(form.rebuyLevels) ?? NaN) : 0,
     lateRegLevels: form.lateReg ? (wholeOf(form.lateRegLevels) ?? NaN) : 0,
     prizes: prizes.prizes,
+    // Перерыв по расписанию (#357) — полем только когда включён: без него настройки — как до него; пустое поле —
+    // ноль, вне пределов — та же ошибка словами, что у стола
+    ...(form.breaks ? { breaks: { every: wholeOf(form.breakEvery) ?? NaN, minutes: wholeOf(form.breakMinutes) ?? NaN } } : {}),
   }
   if (form.rebuy && tournament.rebuyLevels === 0) return { ok: false, error: 'Ребай — до конца уровня от 1' }
   if (form.lateReg && tournament.lateRegLevels === 0) return { ok: false, error: 'Поздняя регистрация — до конца уровня от 1' }

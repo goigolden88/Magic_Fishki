@@ -38,6 +38,24 @@ describe('форма «Кэш» / «Турнир»', () => {
     expect(tournamentFormOf({ format: 'tournament', tournament: old }, 4)).toMatchObject({ lateReg: false })
   })
 
+  it('перерыв по расписанию (#357): сначала выключен, 60 и 5; включён — в настройки и обратно; пустое поле — ошибка', () => {
+    const form = { ...tournamentForm(4), format: 'tournament' as const }
+    expect(form).toMatchObject({ breaks: false, breakEvery: '60', breakMinutes: '5' })
+    const off = formSettings(form)
+    expect(off.ok && 'breaks' in off.settings.tournament!).toBe(false)
+    const on = formSettings({ ...form, breaks: true, breakEvery: '90', breakMinutes: '10' })
+    expect(on).toMatchObject({ ok: true, settings: { tournament: { breaks: { every: 90, minutes: 10 } } } })
+    expect(on.ok && tournamentFormOf(on.settings, 4)).toMatchObject({ breaks: true, breakEvery: '90', breakMinutes: '10' })
+    const error = { ok: false, error: 'Перерыв — каждые 10–240 минут игры, длиной 1–60 минут' }
+    expect(formSettings({ ...form, breaks: true, breakEvery: '' })).toEqual(error)
+    expect(formSettings({ ...form, breaks: true, breakMinutes: '' })).toEqual(error)
+    expect(formSettings({ ...form, breaks: true, breakMinutes: '2,5' })).toEqual(error)
+    // Выключен — поля не проверяются
+    expect(formSettings({ ...form, breakEvery: '' }).ok).toBe(true)
+    // Своя быстрая комната до #357 — без поля: выключен
+    expect(tournamentFormOf({ format: 'tournament', tournament: DEFAULT_TOURNAMENT }, 4)).toMatchObject({ breaks: false, breakEvery: '60' })
+  })
+
   it('подписи: уровень и правило призов', () => {
     expect(levelText({ sb: 10, bb: 20, ante: 0 })).toBe('10/20')
     expect(levelText({ sb: 500, bb: 1000, ante: 100 })).toBe(`500/${formatNumber(1000)}, анте 100`)
