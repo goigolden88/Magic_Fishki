@@ -16,7 +16,12 @@ export type TournamentSettings = {
   // У столов и быстрых комнат до неё поля нет — 0
   lateRegLevels?: number
   prizes: number[] | null // проценты по местам, сумма 100; null — по числу игроков (defaultPrizes)
+  // Перерыв по расписанию (#357, Р-129): каждые every минут игры — перерыв на minutes минут. Нет поля — без него
+  // (у столов и быстрых комнат до него поля нет)
+  breaks?: BreakSettings
 }
+
+export type BreakSettings = { every: number; minutes: number }
 
 export type Level = { sb: number; bb: number; ante: number }
 
@@ -32,6 +37,10 @@ export type TournamentState = {
   out: Bust[] // выбывшие по порядку: позже выбыл — выше место
   // Турнир окончен: остался один с фишками и ребай закрыт, или ведущий нажал «Закончить турнир» (#94)
   endedAt: number | null
+  // Перерыв по расписанию (#357): сколько их уже началось (нет поля — 0) и, пока идёт, — до какого мгновения
+  // (нет поля или null — не идёт). У столов до него полей нет
+  breaks?: number
+  breakUntil?: number | null
 }
 
 export const LEVEL_COUNT = 20 // уровней в расписании; после последнего блайнды не растут
@@ -52,6 +61,11 @@ export const GROWTH_MIN_PCT = 1
 export const GROWTH_MAX_PCT = 200
 export const ANTE_MAX_PCT = 100
 export const MAX_PRIZE_PLACES = 10 // один стол — до 10 мест
+export const BREAK_EVERY_MIN = 10 // перерыв по расписанию — каждые 10…240 минут игры
+export const BREAK_EVERY_MAX = 240
+export const BREAK_MIN_MINUTES = 1 // длиной 1…60 минут
+export const BREAK_MAX_MINUTES = 60
+export const BREAK_MORE_MS = 5 * 60_000 // «+5 минут» ведущего
 
 export const DEFAULT_TOURNAMENT: TournamentSettings = {
   buyIn: 1000,
@@ -135,6 +149,34 @@ function rebuyEndMs(t: TournamentSettings): number | null {
   return t.rebuyLevels > 0 && t.rebuyLevels < LEVEL_COUNT ? t.rebuyLevels * t.levelMinutes * 60_000 : null
 }
 
+// Перерыв по расписанию (#357): когда начнётся следующий — после (breaks + 1) × every минут игры, тех же, что
+// у уровней: ручной перерыв и перерыв по расписанию сдвигают его. Без перерывов, часы стоят или турнир окончен — null
+export function nextBreakAt(t: TournamentSettings, clock: TournamentState): number | null {
+  if (!t.breaks || clock.pausedAt !== null || clock.endedAt !== null) return null
+  return clock.startedAt + clock.pausedMs + ((clock.breaks ?? 0) + 1) * t.breaks.every * 60_000
+}
+
+// Сколько мс до следующего перерыва по расписанию, пока часы идут; иначе null
+export function breakLeft(t: TournamentSettings, clock: TournamentState, now: number): number | null {
+  const at = nextBreakAt(t, clock)
+  return at === null ? null : Math.max(0, at - now)
+}
+
+// Идёт перерыв по расписанию — до этого мгновения; нет — null
+export function breakUntil(clock: TournamentState): number | null {
+  return typeof clock.breakUntil === 'number' ? clock.breakUntil : null
+}
+
+// Перерыв по расписанию начался: часы стоят, до конца — minutes минут. Номер — по минутам игры: телефон проспал
+// несколько сроков — один перерыв, а не подряд
+export function beginBreak(t: TournamentSettings, clock: TournamentState, now: number): void {
+  if (!t.breaks) return
+  const passed = Math.floor(elapsedMs(clock, now) / (t.breaks.every * 60_000))
+  clock.breaks = Math.max((clock.breaks ?? 0) + 1, passed)
+  clock.breakUntil = now + t.breaks.minutes * 60_000
+  pauseClock(clock, now)
+}
+
 // Мс игры от старта: часы стоят на паузе — минус все паузы, идущая — до её начала
 function elapsedMs(clock: TournamentState, now: number): number {
   return Math.max(0, (clock.pausedAt ?? now) - clock.startedAt - clock.pausedMs)
@@ -209,8 +251,15 @@ export function tournamentError(t: unknown): string | null {
   if (t.lateRegLevels !== undefined && !isIntIn(t.lateRegLevels, 0, LEVEL_COUNT)) {
     return `Поздняя регистрация — до конца уровня от 1 до ${LEVEL_COUNT} или без неё`
   }
+  if (t.breaks !== undefined && !breaksOk(t.breaks)) {
+    return `Перерыв — каждые ${BREAK_EVERY_MIN}–${BREAK_EVERY_MAX} минут игры, длиной ${BREAK_MIN_MINUTES}–${BREAK_MAX_MINUTES} минут`
+  }
   if (t.prizes !== null) return prizesError(t.prizes)
   return null
+}
+
+function breaksOk(b: unknown): boolean {
+  return isRecord(b) && isIntIn(b.every, BREAK_EVERY_MIN, BREAK_EVERY_MAX) && isIntIn(b.minutes, BREAK_MIN_MINUTES, BREAK_MAX_MINUTES)
 }
 
 function isIntIn(x: unknown, min: number, max: number): boolean {

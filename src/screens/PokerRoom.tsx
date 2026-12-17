@@ -37,6 +37,7 @@ import {
 } from '../calc/pokerLayout'
 import { NO_CONNECTION, roomLink, ROOM_CLOSED, serverHost, UPDATE_APP, versionText, type Seat } from '../calc/pokerLink'
 import {
+  BREAK_MORE_LABEL,
   cardFace,
   defaultWinners,
   finalStacks,
@@ -45,6 +46,7 @@ import {
   lastHandWins,
   liveHandView,
   myTurnMark,
+  pauseNote,
   tableView,
   toggleWinner,
   winnersReady,
@@ -463,12 +465,7 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
           {v.myCards && <OpenCards open={open} onOpen={onOpen} />}
           {v.tournament && <TournamentPanel view={v.tournament} onEnd={() => room.send({ type: 'endTournament' })} />}
 
-          {v.paused && (
-            <p className="card warn">
-              Перерыв: {v.stage !== null ? 'раздача доигрывается без таймера, ' : ''}новая не начнётся, пока ведущий не
-              нажмёт «Продолжить»
-            </p>
-          )}
+          {v.paused && <p className="card warn">{pauseNote(v, table.settings.autoStart ?? 'off')}</p>}
 
           <PotList view={v} />
           <LastHand table={table} view={v} />
@@ -564,6 +561,7 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
             onPause={() => room.send({ type: 'pause', paused: !v.paused })}
             onShuffle={() => room.send({ type: 'shuffleSeats' })}
             onBomb={() => room.send({ type: 'bombNext', on: !v.bombMark })}
+            onMore={() => room.send({ type: 'breakMore' })}
           />
         )}
       </div>
@@ -591,7 +589,8 @@ function OpenCards({ open, onOpen }: { open: boolean; onOpen: (on: boolean) => v
 // pause — «Перерыв» есть на этом столе (на одном телефоне — только в идущем турнире);
 // voting — идёт голосование «Микса» (#166): раздача ждёт его итога.
 // onShuffle — «Перемешать места» (#316): до первой раздачи — здесь, рядом с «Начать раздачу»; потом — в «Настройках стола».
-// onBomb — «Бомб-пот в следующей раздаче» (#339): когда бомб-пот у стола включён; во время раздачи — у ведущего под столом
+// onBomb — «Бомб-пот в следующей раздаче» (#339): когда бомб-пот у стола включён; во время раздачи — у ведущего под столом.
+// onMore — «+5 минут» (#357): рядом с «Продолжить», пока идёт перерыв по расписанию
 export function HostDock(props: {
   view: TableView
   pause: boolean
@@ -600,8 +599,9 @@ export function HostDock(props: {
   onPause: () => void
   onShuffle?: () => void
   onBomb?: () => void
+  onMore?: () => void
 }) {
-  const { view: v, pause, voting = false, onStart, onPause, onShuffle, onBomb } = props
+  const { view: v, pause, voting = false, onStart, onPause, onShuffle, onBomb, onMore } = props
   const t = v.tournament
   return (
     <section className="dock">
@@ -626,6 +626,11 @@ export function HostDock(props: {
         {pause && (
           <button type="button" className={v.paused ? 'big primary grow' : 'big'} onClick={onPause}>
             {v.paused ? 'Продолжить' : 'Перерыв'}
+          </button>
+        )}
+        {pause && onMore && t?.breakUntil != null && (
+          <button type="button" className="big" onClick={onMore}>
+            {BREAK_MORE_LABEL}
           </button>
         )}
       </div>
@@ -2608,6 +2613,12 @@ function HostCard(props: {
           onClick={() => room.send({ type: 'pause', paused: !v.paused })}
         >
           {v.paused ? 'Продолжить' : 'Перерыв'}
+        </button>
+      )}
+      {/* Перерыв по расписанию (#357) начался во время раздачи — «+5 минут» рядом с «Продолжить» */}
+      {hand && v.tournament?.breakUntil != null && (
+        <button type="button" className="big wide" onClick={() => room.send({ type: 'breakMore' })}>
+          {BREAK_MORE_LABEL}
         </button>
       )}
       {/* Бомб-пот (#339): во время раздачи — на следующую; между раздачами кнопка внизу экрана (HostDock) */}

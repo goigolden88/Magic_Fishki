@@ -6,11 +6,13 @@ import { PROTOCOL_VERSION, type ClientBody } from './protocol'
 import { closeRebuyWait, createTable, handle, nextDeadline, onTime, waitingRebuy, type Settings, type TableState } from './table'
 import { allin, award, call, check, fold, MODES, newTable, play, sit, start, type Step } from './testing'
 import {
+  breakLeft,
   buildLevels,
   clockAt,
   DEFAULT_TOURNAMENT,
   defaultPrizes,
   LEVEL_COUNT,
+  nextBreakAt,
   prizeAmounts,
   rebuyOpen,
   standings,
@@ -407,6 +409,125 @@ describe.each(MODES)('турнир (%s)', (_, rt) => {
       const t = s.settings.tournament!
       expect(tournamentError(t)).toBeNull()
       expect(tournamentError({ ...t, lateRegLevels: LEVEL_COUNT + 1 })).toBe(`Поздняя регистрация — до конца уровня от 1 до ${LEVEL_COUNT} или без неё`)
+    })
+  })
+
+  describe('перерыв по расписанию (#357)', () => {
+    // Каждые 30 минут игры — перерыв на 5 минут; уровень — 10 минут; раздача 1 сыграна на 1-й мс, «сама» — быстро
+    const B = { breaks: { every: 30, minutes: 5 } }
+    const cold = (s: TableState) => (rt ? (JSON.parse(JSON.stringify(s)) as TableState) : s)
+    const between = (t: Partial<TournamentSettings> = B, s: Partial<Settings> = { autoStart: 'fast' }) =>
+      won(play(newTable(['h', 'g'], cup(t, s)), [start('h'), at(fold('h'), 1)], rt), 'g', 1)
+    const tick = (s: TableState, now: number) => onTime(cold(s), now)
+    // Раздача кончилась сбросом того, чей ход
+    const folded = (s: TableState, now: number) => {
+      const id = s.hand!.seats[s.hand!.toAct].id
+      return won(play(s, [at(fold(id), now)], rt), id === 'h' ? 'g' : 'h', now)
+    }
+
+    it('срок — после N минут игры: в будильнике, ручной перерыв его сдвигает', () => {
+      let s = between({ breaks: { every: 30, minutes: 5 } }, {})
+      expect(nextDeadline(s)).toBe(30 * MIN)
+      expect(nextBreakAt(s.settings.tournament!, s.tournament!)).toBe(30 * MIN)
+      expect(onTime(s, 30 * MIN - 1)).toBeNull()
+      // Ручной перерыв на 10-й минуте — часы стоят, срока нет
+      s = play(s, [at({ from: 'h', msg: { type: 'pause', paused: true } }, 10 * MIN)], rt)
+      expect(nextDeadline(s)).toBeNull()
+      expect(onTime(s, 45 * MIN)).toBeNull()
+      // «Продолжить» на 25-й: стояли 15 минут — срок на 45-й
+      s = play(s, [at({ from: 'h', msg: { type: 'pause', paused: false } }, 25 * MIN)], rt)
+      expect(nextDeadline(s)).toBe(45 * MIN)
+    })
+
+    it('начался в срок: часы стоят, раздача «сама» не начинается; кончился — часы идут, раздача взведена', () => {
+      let s = between()
+      // Раздача «сама» взведена на 3-ю секунду — сыграем её и ещё одну до срока
+      s = folded(tick(s, 3001)!, 29 * MIN)
+      expect(s.nextHandAt).toBe(29 * MIN + 3000)
+      expect(nextDeadline(s)).toBe(29 * MIN + 3000)
+      s = folded(tick(s, 29 * MIN + 3000)!, 30 * MIN - 2000)
+      // Раздача «сама» — на 30:01, перерыв — на 30:00: перерыв раньше
+      expect(nextDeadline(s)).toBe(30 * MIN)
+      s = tick(s, 30 * MIN)!
+      expect(s.paused).toBe(true)
+      expect(s.nextHandAt).toBeNull()
+      expect(s.tournament).toMatchObject({ pausedAt: 30 * MIN, breaks: 1, breakUntil: 35 * MIN })
+      expect(nextDeadline(s)).toBe(35 * MIN)
+      expect(onTime(s, 34 * MIN)).toBeNull()
+      expect(send(s, 'h', { type: 'start' }, 31 * MIN)).toEqual({ ok: false, error: 'Перерыв — сначала «Продолжить»' })
+      // Уровень после перерыва — тот же, что до него (4-й: 30 минут игры)
+      expect(tournamentView(s, 'h', 34 * MIN)).toMatchObject({ level: 4, stopped: true, breakUntil: 35 * MIN, breakLeft: null })
+      s = tick(s, 35 * MIN)!
+      expect(s.paused).toBe(false)
+      expect(s.tournament).toMatchObject({ pausedAt: null, pausedMs: 5 * MIN, breaks: 1, breakUntil: null })
+      expect(s.nextHandAt).toBe(35 * MIN + 3000)
+      expect(tournamentView(s, 'h', 35 * MIN)).toMatchObject({ level: 4, stopped: false, breakUntil: null, breakLeft: 30 * MIN })
+      // Следующий — через 30 минут игры: на 65-й
+      expect(nextBreakAt(s.settings.tournament!, s.tournament!)).toBe(65 * MIN)
+      s = tick(s, 35 * MIN + 3000)!
+      expect(s.hand).toMatchObject({ sb: 30, bb: 60 })
+    })
+
+    it('идущая раздача в начале перерыва доигрывается; после неё новая не начинается', () => {
+      let s = play(between(), [at(start('h'), 29 * MIN)], rt)
+      s = tick(s, 30 * MIN)!
+      expect(s.paused).toBe(true)
+      expect(s.hand).not.toBeNull()
+      expect(s.turn).toBeNull()
+      s = folded(s, 31 * MIN)
+      expect(s.hand).toBeNull()
+      expect(s.nextHandAt).toBeNull()
+      expect(nextDeadline(s)).toBe(35 * MIN)
+    })
+
+    it('«Продолжить» кончает перерыв раньше; «+5 минут» — продлевает; отказы', () => {
+      const s = tick(between(), 30 * MIN)!
+      expect(send(s, 'g', { type: 'breakMore' }, 31 * MIN)).toEqual({ ok: false, error: 'Это может только ведущий' })
+      const more = send(s, 'h', { type: 'breakMore' }, 31 * MIN)
+      expect(more.ok && more.state.tournament?.breakUntil).toBe(40 * MIN)
+      expect(more.ok && nextDeadline(more.state)).toBe(40 * MIN)
+      const r = send(s, 'h', { type: 'pause', paused: false }, 32 * MIN)
+      expect(r.ok).toBe(true)
+      const early = (r as { ok: true; state: TableState }).state
+      expect(early.paused).toBe(false)
+      expect(early.tournament).toMatchObject({ pausedAt: null, pausedMs: 2 * MIN, breakUntil: null })
+      expect(early.nextHandAt).toBe(32 * MIN + 3000)
+      expect(send(early, 'h', { type: 'breakMore' }, 33 * MIN)).toEqual({ ok: false, error: 'Перерыва по расписанию сейчас нет' })
+      // Ручной перерыв — не по расписанию: «+5 минут» нет
+      const manual = play(between(), [at({ from: 'h', msg: { type: 'pause', paused: true } }, 5 * MIN)], rt)
+      expect(send(manual, 'h', { type: 'breakMore' }, 6 * MIN)).toEqual({ ok: false, error: 'Перерыва по расписанию сейчас нет' })
+    })
+
+    it('телефон проспал несколько сроков — один перерыв, а не подряд', () => {
+      const s = tick(between(), 95 * MIN)!
+      expect(s.tournament).toMatchObject({ breaks: 3, breakUntil: 100 * MIN })
+      const after = tick(s, 100 * MIN)!
+      expect(nextBreakAt(after.settings.tournament!, after.tournament!)).toBe(125 * MIN)
+    })
+
+    it('турнир окончен — перерывов нет; кэш и столы без поля — тоже', () => {
+      const ended = won(play(withStacks(newTable(['h', 'g'], cup(B)), { g: 100 }), [start('h'), allin('h'), allin('g')], rt), 'h', 5 * MIN)
+      expect(ended.tournament?.endedAt).toBe(5 * MIN)
+      expect(nextDeadline(ended)).toBeNull()
+      expect(tick(ended, 30 * MIN)).toBeNull()
+      expect(tournamentView(ended, 'h', 10 * MIN)).toMatchObject({ breaks: { every: 30, minutes: 5 }, breakLeft: null, breakUntil: null })
+      const plain = between({}, {})
+      expect(nextDeadline(plain)).toBeNull()
+      expect(tick(plain, 30 * MIN)).toBeNull()
+      expect(tournamentView(plain, 'h', MIN)).toMatchObject({ breaks: null, breakLeft: null, breakUntil: null })
+    })
+
+    it('настройка: каждые 10–240 минут игры, длиной 1–60; нет поля — без перерыва', () => {
+      const t = { ...DEFAULT_TOURNAMENT }
+      expect('breaks' in t).toBe(false)
+      expect(tournamentError(t)).toBeNull()
+      expect(tournamentError({ ...t, breaks: { every: 10, minutes: 1 } })).toBeNull()
+      expect(tournamentError({ ...t, breaks: { every: 240, minutes: 60 } })).toBeNull()
+      const error = 'Перерыв — каждые 10–240 минут игры, длиной 1–60 минут'
+      for (const breaks of [{ every: 9, minutes: 5 }, { every: 241, minutes: 5 }, { every: 60, minutes: 0 }, { every: 60, minutes: 61 }, { every: 60.5, minutes: 5 }, null, 5]) {
+        expect(tournamentError({ ...t, breaks })).toBe(error)
+      }
+      expect(breakLeft(t, clock(), 0)).toBeNull()
     })
   })
 

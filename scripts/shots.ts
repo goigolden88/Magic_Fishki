@@ -3447,6 +3447,115 @@ async function lateRegStep(cdp: Cdp, size: Size): Promise<void> {
   })
 }
 
+// npm run shots -- pereryv (#357): перерыв по расписанию турнира. На телефоне — форма «Турнир» стола на этом телефоне
+// с галочкой «Перерыв по расписанию» и полями (09o). Стол на этом телефоне в перерыве: ждать 10 минут игры сценарию
+// нельзя — стол собирают правила стола (как у «Правил»): турнир начат 31 минуту назад, каждые 30 минут — перерыв на 5,
+// срок подошёл минуту назад (breakTick). Снимки — стол с «Продолжить» и «+5 минут» внизу (09p) и карточка турнира
+// с «Перерыв до …» и полосой (09q), на 390 и 1366; замер — ряд «Продолжить» / «+5 минут» в одну строку
+async function breakOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES.slice(0, 2)) {
+    console.log(`Перерыв по расписанию, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Перерыв по расписанию', size, async () => {
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      if (size.width < 600) {
+        await d.click('Открыть стол')
+        await d.waitText('Ведущий ходит за каждого')
+        for (const name of GUESTS.slice(0, 2)) {
+          await d.type('input[aria-label="Имя гостя"]', name)
+          await sleep(100)
+          await d.click('Добавить')
+          await sleep(100)
+        }
+        await d.waitText('За столом: 2')
+        await d.click('Турнир')
+        await d.waitText('Перерыв по расписанию')
+        await d.click('Перерыв по расписанию')
+        await d.waitText('Каждые, мин игры')
+        await d.eval<boolean>(`(() => { [...document.querySelectorAll('label.check')].find((l) => l.innerText.startsWith('Перерыв по расписанию'))?.scrollIntoView({ block: 'center' }); return true })()`)
+        await d.shot('09o-pereryv-forma', false)
+      }
+      const text = await breakTable()
+      await d.eval(`(localStorage.setItem('fishki.poker.local', ${JSON.stringify(text)}), true)`)
+      await d.goto('#/poker/local')
+      await d.reload()
+      await d.waitText('Перерыв до')
+      await d.waitText('+5 минут')
+      await breakDockFits(d)
+      await d.tableShot('09p-pereryv-stol')
+      await d.eval<boolean>(`(() => { document.querySelector('section.tournament')?.scrollIntoView({ block: 'start' }); return true })()`)
+      await d.shot('09q-pereryv-karta', false)
+    })
+  }
+}
+
+// Ряд ведущего «Продолжить» / «+5 минут» (#357): обе кнопки в одну строку, надписи внутри, не за краем окна,
+// от 44 px и одной высоты, прокрутки вбок нет. На телефоне — на 320, 360 и 390 px; иначе сбой с шириной окна
+async function breakDockFits(d: Device): Promise<void> {
+  const widths = d.size.width < 600 ? CHOICE_WIDTHS.filter((w) => w < 600) : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const row = [...document.querySelectorAll('.dock-row')].find((el) => el.innerText.includes('+5 минут'))
+      if (!row) return ['нет ряда с «+5 минут»']
+      const all = [...row.children].filter((b) => b.tagName === 'BUTTON' && b.offsetParent !== null)
+      const labels = all.map((b) => b.innerText.trim())
+      if (!labels.includes('Продолжить') || !labels.includes('+5 минут')) bad.push('в ряду: ' + labels.join(' / '))
+      const boxes = all.map((b) => b.getBoundingClientRect())
+      all.forEach((b, i) => {
+        const box = boxes[i]
+        if (b.scrollWidth > b.clientWidth) bad.push('«' + labels[i] + '» вылезает: ' + b.scrollWidth + ' из ' + b.clientWidth + ' px')
+        if (box.right > innerWidth + 0.5 || box.left < -0.5) bad.push('«' + labels[i] + '» за краем окна')
+        if (box.height < 44) bad.push('«' + labels[i] + '» ниже 44 px: ' + Math.round(box.height))
+      })
+      if (boxes.length > 1 && Math.max(...boxes.map((b) => b.top)) - Math.min(...boxes.map((b) => b.top)) > 1) bad.push('кнопки не в одну строку')
+      if (boxes.length > 1 && Math.max(...boxes.map((b) => b.height)) - Math.min(...boxes.map((b) => b.height)) > 1) bad.push('кнопки разной высоты')
+      const side = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (side > 0) bad.push('прокрутка вбок: ' + side + ' px')
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  console.log(`  ряд «Продолжить» / «+5 минут»: замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`ряд перерыва не по содержимому:\n${bad.join('\n')}`)
+}
+
+// Стол на этом телефоне (LocalTable строкой) в перерыве по расписанию: турнир троих начат 31 минуту назад, уровень —
+// 10 минут, каждые 30 минут игры — перерыв на 5; раздача 1 сыграна, перерыв начался минуту назад
+async function breakTable(): Promise<string> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const { DEFAULT_TOURNAMENT } = await load('tournament.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const MIN = 60_000
+  const t0 = Date.now() - 31 * MIN
+  const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 500, levelMinutes: 10, breaks: { every: 30, minutes: 5 } }
+  const settings = { sb: 10, bb: 20, startingStack: 1000, maxSeats: 6, felt: 'green', format: 'tournament', tournament }
+  const created = table.createTable('host', 'Аня', settings, t0)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, now: number) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  ;['Борис', 'Вера'].forEach((name, i) => send(`p${i + 1}`, { type: 'sit', name }, t0))
+  send('host', { type: 'start' }, t0)
+  for (let i = 0; i < 5 && state.hand && state.hand.toAct !== -1; i++) {
+    send(state.hand.seats[state.hand.toAct].id, { type: 'act', action: { type: 'fold' } }, t0 + MIN)
+  }
+  if (state.hand) send('host', { type: 'award', winners: state.hand.pots.map((p: { eligible: string[] }) => [p.eligible[0]]) }, t0 + MIN)
+  const paused = table.breakTick(state, t0 + 30 * MIN)
+  if (!paused?.tournament?.breakUntil) throw new Error('перерыв по расписанию не начался')
+  return JSON.stringify({ id: 'shots-break', table: paused, gameId: null, history: [] })
+}
+
 // История раздач (#239): стол с ботами на «Перерыве» после раздачи, где я сбросил, — список за столом
 // (строка: мои карты, позиция, итог, борд), затем тот же вечер в «Прошлых вечерах»: итог вечера (#242) и список,
 // раздача, где я сбросил (сверху — последняя), и она же «Текстом»; в конце — карточка «Прошлые вечера» в «Настройках»
@@ -3993,7 +4102,9 @@ async function main(): Promise<void> {
     const onlyFixed = process.argv.includes('fiks') // npm run shots -- fiks: фикс-лимит своей игры (#333)
     const onlyBomb = process.argv.includes('bomb') // npm run shots -- bomb: бомб-пот (#339)
     const onlyPick = process.argv.includes('otkryt') // npm run shots -- otkryt: выбор карт для открытия (#340)
+    const onlyBreak = process.argv.includes('pereryv') // npm run shots -- pereryv: перерыв по расписанию турнира (#357)
     const part =
+      onlyBreak ||
       onlyPick ||
       onlyBomb ||
       onlyFixed ||
@@ -4027,6 +4138,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyBreak) await breakOnly(cdp)
     if (onlyPick) await pickOnly(cdp)
     if (onlyBomb) await bombOnly(cdp)
     if (onlyFixed) await fixedOnly(cdp)
@@ -4086,6 +4198,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await fixedOnly(cdp)
     if (!onlyTable && !uchet && !part) await bombOnly(cdp)
     if (!onlyTable && !uchet && !part) await pickOnly(cdp)
+    if (!onlyTable && !uchet && !part) await breakOnly(cdp)
     if (!process.env.SHOTS_THEME && !onlyTable && !uchet && !part) {
       for (const other of ['club', 'day'] as const) for (const size of SIZES) await themeScenario(cdp, size, other)
     }

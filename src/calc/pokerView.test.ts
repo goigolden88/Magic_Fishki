@@ -7,9 +7,11 @@ import type { SavedHand } from './evenings'
 import { stackText } from './format'
 import { deckFor, HOLDEM_GAME } from '../poker/game'
 import { ownGameDef, type OwnGame } from '../poker/ownGame'
+import { DEFAULT_TOURNAMENT } from '../poker/tournament'
 import {
   actionsView,
   cardFace,
+  dayTimeText,
   defaultWinners,
   finalStacks,
   historyHandView,
@@ -18,6 +20,7 @@ import {
   lastHandWins,
   liveHandView,
   myTurnMark,
+  pauseNote,
   positionLabels,
   shortHand,
   shortLow,
@@ -763,6 +766,27 @@ describe('экран стола: время на ход, перерыв, раз�
     s = play(s, [{ from: 'p0', msg: { type: 'pause', paused: true } }], false)
     const v = tableView(s, 'p2', 2500)
     expect([v.paused, v.stageLabel, v.nextHandLeft]).toEqual([true, 'Перерыв', null])
+  })
+
+  it('перерыв по расписанию (#357): до него — мс по часам; идёт — до какого мгновения', () => {
+    const t = { ...DEFAULT_TOURNAMENT, levelMinutes: 10, breaks: { every: 30, minutes: 5 } }
+    let s = play(newTable(['p0', 'p1'], { format: 'tournament', tournament: t }), [start('p0'), fold('p0'), award('p0', [['p1']])], false)
+    expect(tableView(s, 'p1', 12 * 60_000).tournament).toMatchObject({ breaks: { every: 30, minutes: 5 }, breakLeft: 18 * 60_000, breakUntil: null })
+    s = onTime(s, 30 * 60_000)!
+    const v = tableView(s, 'p1', 31 * 60_000)
+    expect(v.paused).toBe(true)
+    expect(v.tournament).toMatchObject({ stopped: true, breakLeft: null, breakUntil: 35 * 60_000, breakEndLeft: 4 * 60_000 })
+    expect(dayTimeText(new Date(2026, 11, 17, 21, 5, 40).getTime())).toBe('21:05')
+    // Полоса: до какого времени; раздача «сама» — начнётся сама, нет — ведущий
+    const at = dayTimeText(35 * 60_000)
+    expect(pauseNote(v, 'fast')).toBe(`Перерыв до ${at}: новая раздача начнётся сама`)
+    expect(pauseNote(v, 'off')).toBe(`Перерыв до ${at}: новую раздачу начнёт ведущий`)
+    // Ручной — как раньше
+    const pause = (paused: boolean): Step => ({ from: 'p0', msg: { type: 'pause', paused }, now: 31 * 60_000 })
+    const manual = play(s, [pause(false), pause(true)], false)
+    expect(pauseNote(tableView(manual, 'p1', 31 * 60_000), 'fast')).toBe('Перерыв: новая не начнётся, пока ведущий не нажмёт «Продолжить»')
+    // До начала турнира — без отсчёта
+    expect(tableView(newTable(['p0', 'p1'], { format: 'tournament', tournament: t }), 'p0', 0).tournament).toMatchObject({ breakLeft: null, breakUntil: null })
   })
 
   it('метка «ваш ход» — новая на каждый мой ход, иначе null', () => {

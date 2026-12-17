@@ -33,11 +33,15 @@ import { isMaxRuns, RUN_VOTE_MS, runCount, runVoteDone, type MaxRuns, type RunVo
 import { drawSeats, isSeatDeck, SHUFFLE_BETWEEN, SHUFFLE_NO_DECK, SHUFFLE_TOURNAMENT, type SeatDraw } from './seatDraw'
 import {
   addBusts,
+  beginBreak,
+  BREAK_MORE_MS,
+  breakUntil,
   buildLevels,
   clockAt,
   defaultPrizes,
   lateRegLevels,
   lateRegOpen,
+  nextBreakAt,
   pauseClock,
   rebuyClosesAt,
   rebuyOpen,
@@ -425,12 +429,14 @@ function advance(state: TableState, now: number): string | null {
 
 // Ближайший срок стола — истечение хода, раздача «сама», закрытие ребая, пока его ждут (#94), или
 // конец голосования «Микса» (#166), выбора «сколько раз прогнать» (#167), паузы «Мак по выбору» (#286) или паузы
-// выбора карт (#340); нет — null. По нему сервер ставит будильник
+// выбора карт (#340), начало и конец перерыва по расписанию (#357); нет — null. По нему сервер ставит будильник
 export function nextDeadline(state: TableState): number | null {
   const t = state.settings.tournament
   const rebuyCloses = t && state.tournament && alone(state) ? rebuyClosesAt(t, state.tournament) : null
   const votes = [state.mixVote?.deadline, state.runVote?.deadline, state.muckVote?.deadline, state.cardPick?.deadline]
-  const times = [state.turn?.deadline, state.nextHandAt, rebuyCloses, ...votes].filter((x): x is number => typeof x === 'number')
+  const times = [state.turn?.deadline, state.nextHandAt, rebuyCloses, breakDeadline(state), ...votes].filter(
+    (x): x is number => typeof x === 'number',
+  )
   return times.length > 0 ? Math.min(...times) : null
 }
 
@@ -444,6 +450,9 @@ export function nextDeadline(state: TableState): number | null {
 export function onTime(state: TableState, now: number, deck?: Card[]): TableState | null {
   const closed = closeRebuyWait(state, now)
   if (closed) return closed
+  // Перерыв по расписанию (#357) — раньше раздачи «сама»: в его срок новая раздача уже не начинается
+  const onBreak = breakTick(state, now)
+  if (onBreak) return onBreak
   const runs = state.runVote
   if (runs && now >= runs.deadline) {
     const next = structuredClone(state)
@@ -763,6 +772,8 @@ function apply(state: TableState, from: string, msg: ClientBody, now: number, de
       return isHost ? shuffleSeats(state, deck, now) : hostOnly
     case 'pause':
       return isHost ? pause(state, msg.paused === true, now) : hostOnly
+    case 'breakMore':
+      return isHost ? breakMore(state) : hostOnly
     case 'tableSettings':
       return isHost ? changeSettings(state, msg, now) : hostOnly
     case 'look':
@@ -1490,6 +1501,7 @@ function finishHand(
 // В турнире «Перерыв» ещё и стоит часы уровней, «Продолжить» пускает их с того же места.
 // Шёл запас (#223) — потраченное вычтено сразу (spendBank в clock, пока срок хода ещё есть); «Продолжить» —
 // полное время на ход, запас — остаток
+// «Продолжить» в перерыв по расписанию (#357) кончает его раньше срока
 function pause(state: TableState, paused: boolean, now: number): string | null {
   if (state.paused === paused) return paused ? 'Перерыв уже идёт' : 'Перерыва нет'
   state.paused = paused
@@ -1498,7 +1510,45 @@ function pause(state: TableState, paused: boolean, now: number): string | null {
     if (paused) pauseClock(clock, now)
     else resumeClock(clock, now)
   }
+  if (!paused && clock && typeof clock.breakUntil === 'number') clock.breakUntil = null
   armNext(state, now)
+  return null
+}
+
+// Срок перерыва по расписанию (#357): идёт — его конец, иначе — начало следующего (часы идут); нет — null
+function breakDeadline(state: TableState): number | null {
+  const t = state.settings.tournament
+  const clock = state.tournament
+  if (state.settings.format !== 'tournament' || !t || !clock) return null
+  return breakUntil(clock) ?? (state.paused ? null : nextBreakAt(t, clock))
+}
+
+// Перерыв по расписанию (#357) по сроку — как ручной «Перерыв»: начался — часы стоят, новая раздача не начинается,
+// идущая доигрывается; кончился — как «Продолжить»: часы идут, раздача «сама» взводится. Ручной «Перерыв» уже идёт —
+// часы стоят, срока нет. Не пора — null. Зовут будильник сервера (onTime) и часы стола на одном телефоне
+export function breakTick(state: TableState, now: number): TableState | null {
+  const at = breakDeadline(state)
+  if (at === null || now < at) return null
+  const next = structuredClone(state)
+  const t = next.settings.tournament as TournamentSettings
+  const c = next.tournament as TournamentState
+  if (breakUntil(c) !== null) {
+    pause(next, false, now)
+    c.breakUntil = null
+  } else {
+    beginBreak(t, c, now)
+    pause(next, true, now)
+  }
+  clock(next, now)
+  return next
+}
+
+// «+5 минут» (#357): ведущий продлевает идущий перерыв по расписанию
+function breakMore(state: TableState): string | null {
+  const clock = state.tournament
+  const until = clock ? breakUntil(clock) : null
+  if (!clock || until === null) return 'Перерыва по расписанию сейчас нет'
+  clock.breakUntil = until + BREAK_MORE_MS
   return null
 }
 

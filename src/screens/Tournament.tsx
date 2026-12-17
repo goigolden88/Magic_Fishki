@@ -1,9 +1,17 @@
 import { formatRub } from '../calc/format'
-import { clockText, type TournamentView } from '../calc/pokerView'
+import { BREAK_MORE_LABEL, clockText, dayTimeText, type TournamentView } from '../calc/pokerView'
 import { tournamentResults } from '../calc/pokerGame'
 import { levelText, prizeRuleText, prizesSum, SCHEME_LABELS, type TournamentForm } from '../calc/tournamentForm'
 import type { TableState } from '../poker/table'
-import { defaultPrizes, LEVEL_COUNT, MAX_PRIZE_PLACES } from '../poker/tournament'
+import {
+  BREAK_EVERY_MAX,
+  BREAK_EVERY_MIN,
+  BREAK_MAX_MINUTES,
+  BREAK_MIN_MINUTES,
+  defaultPrizes,
+  LEVEL_COUNT,
+  MAX_PRIZE_PLACES,
+} from '../poker/tournament'
 
 // Турнир (#78): форма «Кэш» / «Турнир» у новой комнаты и стола на телефоне, часы и места за столом
 
@@ -58,7 +66,10 @@ export function FormatFields({ form, players, onChange }: { form: TournamentForm
 }
 
 function TournamentFields({ form, players, onChange }: { form: TournamentForm; players: number; onChange: Change }) {
-  const field = (key: 'buyIn' | 'growth' | 'minutes' | 'antePct' | 'rebuyLevels' | 'lateRegLevels', label: string) => (
+  const field = (
+    key: 'buyIn' | 'growth' | 'minutes' | 'antePct' | 'rebuyLevels' | 'lateRegLevels' | 'breakEvery' | 'breakMinutes',
+    label: string,
+  ) => (
     <label className="field">
       {label}
       <input inputMode="numeric" pattern="[0-9 ]*" value={form[key]} onChange={(e) => onChange({ ...form, [key]: e.target.value })} />
@@ -103,6 +114,23 @@ function TournamentFields({ form, players, onChange }: { form: TournamentForm; p
         Поздняя регистрация — опоздавший садится со стартовым стеком за бай-ин
       </label>
       {form.lateReg && field('lateRegLevels', `До конца уровня (1–${LEVEL_COUNT})`)}
+      {/* #357: перерыв по расписанию — как ручной «Перерыв», но сам начинается и сам кончается */}
+      <label className="check">
+        <input type="checkbox" checked={form.breaks} onChange={(e) => onChange({ ...form, breaks: e.target.checked })} />
+        Перерыв по расписанию — часы уровней стоят, раздачи нет
+      </label>
+      {form.breaks && (
+        <div className="draft-grid break-fields">
+          {field('breakEvery', 'Каждые, мин игры')}
+          {field('breakMinutes', 'Длина, мин')}
+        </div>
+      )}
+      {form.breaks && (
+        <p className="muted">
+          Каждые {BREAK_EVERY_MIN}–{BREAK_EVERY_MAX} минут игры, длиной {BREAK_MIN_MINUTES}–{BREAK_MAX_MINUTES} минут. Ведущий может
+          закончить перерыв раньше — «Продолжить» — или продлить: «{BREAK_MORE_LABEL}».
+        </p>
+      )}
       <PrizeFields
         own={form.prizesOwn}
         prizes={form.prizes}
@@ -231,7 +259,24 @@ export function TournamentPanel({ view: t, onEnd }: { view: TournamentView; onEn
             <p className="muted">Последний уровень — блайнды больше не растут</p>
           )}
           {!t.started && <p className="muted">Часы пойдут, когда ведущий нажмёт «Начать турнир».</p>}
-          {t.stopped && <p className="warn">Перерыв — часы стоят у всех</p>}
+          {/* Перерыв по расписанию (#357): идёт — до какого времени и отсчёт; часы идут — сколько до него */}
+          {t.breakUntil !== null && t.breakEndLeft !== null ? (
+            <p className="warn">
+              Перерыв до {dayTimeText(t.breakUntil)}, ещё <strong className="num">{clockText(t.breakEndLeft)}</strong> — часы стоят у всех
+            </p>
+          ) : (
+            t.stopped && <p className="warn">Перерыв — часы стоят у всех</p>
+          )}
+          {t.breaks && t.breakLeft !== null && (
+            <p>
+              До перерыва <strong className="num">{clockText(t.breakLeft)}</strong> · перерыв {t.breaks.minutes} мин
+            </p>
+          )}
+          {t.breaks && !t.started && (
+            <p className="muted">
+              Перерыв — каждые {t.breaks.every} мин игры на {t.breaks.minutes} мин
+            </p>
+          )}
           {t.rebuyLevels > 0 && (
             <p className="muted">{t.rebuyOpen || !t.started ? `Ребай — до конца уровня ${t.rebuyLevels}` : 'Ребай закрыт'}</p>
           )}
