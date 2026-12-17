@@ -51,6 +51,7 @@ import {
   toggleWinner,
   winnersReady,
   type ActionsView,
+  type DealView,
   type HistoryHandView,
   type HistoryStreet,
   type LastHandView,
@@ -130,7 +131,7 @@ import {
   tableFitStyle,
 } from './pokerStorage'
 import { TimerFields, timerForm, type TimerForm } from './TimerFields'
-import { PrizeFields, TournamentPanel, TournamentResults } from './Tournament'
+import { dealEachText, PrizeFields, TournamentPanel, TournamentResults } from './Tournament'
 import { signalTurn, unlockSound } from './turnSignal'
 import { useRoom, type Lobby, type Room } from './useRoom'
 import { useWide, WIDE_TABLE_QUERY } from './useWide'
@@ -463,7 +464,14 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
 
         <div className="table-below">
           {v.myCards && <OpenCards open={open} onOpen={onOpen} />}
-          {v.tournament && <TournamentPanel view={v.tournament} onEnd={() => room.send({ type: 'endTournament' })} />}
+          {v.tournament && (
+            <TournamentPanel
+              view={v.tournament}
+              onEnd={() => room.send({ type: 'endTournament' })}
+              onDeal={() => room.send({ type: 'dealPropose' })}
+              online={room.online}
+            />
+          )}
 
           {v.paused && <p className="card warn">{pauseNote(v, table.settings.autoStart ?? 'off')}</p>}
 
@@ -552,11 +560,12 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
           ))}
         {muck && <MuckDock muck={muck} online={room.online} onAnswer={(show) => room.send({ type: 'muck', show })} />}
         {mix && <MixDock mix={mix} online={room.online} onSend={(body) => room.send(body)} />}
+        {v.tournament && <DealDock deal={v.tournament.deal} online={room.online} onSend={(body) => room.send(body)} />}
         {dock === 'host' && (
           <HostDock
             view={v}
             pause
-            voting={mix?.kind === 'vote' || muck !== null}
+            voting={mix?.kind === 'vote' || muck !== null || Boolean(v.tournament?.deal.vote)}
             onStart={() => room.send({ type: 'start' })}
             onPause={() => room.send({ type: 'pause', paused: !v.paused })}
             onShuffle={() => room.send({ type: 'shuffleSeats' })}
@@ -714,6 +723,62 @@ function MixDock(props: { mix: MixView; online: boolean; onSend: (body: ClientBo
         {mix.canCancel && (
           <button type="button" className="big" onClick={() => onSend({ type: 'mixCancel' })}>
             Без смены
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}
+
+// Сделка турнира (#360, Р-129) — внизу экрана, как «Микс»: идёт голосование — кто предложил, доли и отсчёт;
+// участнику — «Согласен» / «Нет» (свой ответ отмечен), остальным — кого ждём; предложившему и ведущему — «Отменить».
+// Сделки нет — строка до следующей раздачи; состоялась — итог в карточке турнира, здесь ничего
+function DealDock(props: { deal: DealView; online: boolean; onSend: (body: ClientBody) => void }) {
+  const { deal, online, onSend } = props
+  const result = deal.result
+  const vote = deal.vote
+  if (!vote) {
+    if (!result || result.done) return null
+    return (
+      <p className="dock wait-strip mix-result deal-result">
+        Сделки нет: {result.refusedBy === null ? 'не все ответили' : `${result.refusedBy} против`}
+      </p>
+    )
+  }
+  const answer = (yes: boolean) => onSend({ type: 'dealVote', yes })
+  return (
+    <section className="dock deal-dock">
+      <p className="dock-title">
+        {vote.by} предлагает сделку: {dealEachText(vote.shares)} каждому из {vote.shares.length} · {vote.left} с
+      </p>
+      <div className="dock-row deal-row">
+        {vote.canAnswer ? (
+          <>
+            <button
+              type="button"
+              className={vote.answer === true ? 'big primary grow' : 'big grow'}
+              aria-pressed={vote.answer === true}
+              disabled={!online}
+              onClick={() => answer(true)}
+            >
+              {vote.answer === true ? '✓ ' : ''}Согласен
+            </button>
+            <button
+              type="button"
+              className={vote.answer === false ? 'big primary grow' : 'big grow'}
+              aria-pressed={vote.answer === false}
+              disabled={!online}
+              onClick={() => answer(false)}
+            >
+              {vote.answer === false ? '✓ ' : ''}Нет
+            </button>
+          </>
+        ) : (
+          <p className="muted dock-note grow">Ждём: {vote.waiting.join(', ')}</p>
+        )}
+        {vote.canCancel && (
+          <button type="button" className="big" disabled={!online} onClick={() => onSend({ type: 'dealCancel' })}>
+            Отменить
           </button>
         )}
       </div>

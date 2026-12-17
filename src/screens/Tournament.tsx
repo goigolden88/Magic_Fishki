@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { formatNumber, formatRub } from '../calc/format'
-import { BREAK_MORE_LABEL, clockText, dayTimeText, type TournamentView } from '../calc/pokerView'
+import { BREAK_MORE_LABEL, clockText, dayTimeText, type DealShare, type TournamentView } from '../calc/pokerView'
 import { tournamentResults } from '../calc/pokerGame'
 import { levelText, prizeRuleText, prizesSum, SCHEME_LABELS, withAddon, type TournamentForm } from '../calc/tournamentForm'
 import type { TableState } from '../poker/table'
@@ -238,13 +239,114 @@ export function PrizeFields(props: {
   )
 }
 
-// Под столом: уровень, отсчёт, следующий уровень, ребай и призы. Окончен — места и призы.
-// Ждём ребай (#94) — до какого уровня и сколько осталось; ведущему (onEnd) — «Закончить турнир»
-export function TournamentPanel({ view: t, onEnd }: { view: TournamentView; onEnd?: () => void }) {
+// Доля в сделке (#360): «по 334 ₽» — доли равны; неделимый рубль сверху (Р-129) — «по 333–334 ₽»
+export function dealEachText(shares: DealShare[]): string {
+  const amounts = shares.map((s) => s.amount)
+  const lo = Math.min(...amounts)
+  const hi = Math.max(...amounts)
+  return lo === hi ? `по ${rub(lo)}` : `по ${formatNumber(lo)}–${rub(hi)}`
+}
+
+// Выбывшие в призах при сделке на k: их места и призы (Р-129 — им призы мест)
+function outPrizes(t: TournamentView, k: number): { name: string; amount: number }[] {
+  return t.prizes
+    .filter((p) => p.place > k && p.amount > 0)
+    .flatMap((p) => t.results.filter((r) => r.out && r.place === p.place).map((r) => ({ name: r.name, amount: p.amount })))
+}
+
+// Сделка (#360): кнопка и подтверждение на странице, с суммами. Комната — «Предложить сделку» (остальные ответят),
+// стол на одном телефоне (forAll) — «Сделка за всех»: ведущий соглашается за каждого, турнир окончен сразу
+function DealAsk(props: {
+  view: TournamentView
+  preview: { k: number; shares: DealShare[] }
+  forAll: boolean
+  online: boolean
+  onDeal: () => void
+}) {
+  const { view: t, preview, forAll, online, onDeal } = props
+  const [asking, setAsking] = useState(false)
+  const label = forAll ? 'Сделка за всех' : 'Предложить сделку'
+  if (!asking) {
+    return (
+      <button type="button" className="big wide" disabled={!online} onClick={() => setAsking(true)}>
+        {label}
+      </button>
+    )
+  }
+  const out = outPrizes(t, preview.k)
+  const each = `каждому из ${preview.k} — ${dealEachText(preview.shares)}`
+  return (
+    <div className="deal-ask" role="group" aria-label={label}>
+      {forAll ? (
+        <>
+          <p>
+            <strong>Сделка за всех:</strong> {each}. Турнир закончится сейчас.
+          </p>
+          <ul className="deal-shares">
+            {preview.shares.map((s) => (
+              <li key={s.id}>
+                {s.name} — <span className="num">{rub(s.amount)}</span>
+              </li>
+            ))}
+            {out.map((s) => (
+              <li key={s.name} className="muted">
+                {s.name} — <span className="num">{rub(s.amount)}</span>, приз места
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p>
+          Сделка: {each}
+          {out.length > 0 && ' (выбывшим в призах — их призы)'}. Предложить?
+        </p>
+      )}
+      <div className="row">
+        <button
+          type="button"
+          className="big primary grow"
+          disabled={!online}
+          onClick={() => {
+            setAsking(false)
+            onDeal()
+          }}
+        >
+          {forAll ? 'Сделка' : 'Предложить'}
+        </button>
+        <button type="button" className="big grow" onClick={() => setAsking(false)}>
+          Нет
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// Под столом: уровень, отсчёт, следующий уровень, ребай и призы. Окончен — места и призы; со сделкой (#360) — её доли.
+// Ждём ребай (#94) — до какого уровня и сколько осталось; ведущему (onEnd) — «Закончить турнир».
+// onDeal — сделка (#360): «Предложить сделку» в комнате, «Сделка за всех» (dealForAll) на одном телефоне;
+// online — есть связь: без неё кнопки сделки неактивны
+export function TournamentPanel(props: {
+  view: TournamentView
+  onEnd?: () => void
+  onDeal?: () => void
+  dealForAll?: boolean
+  online?: boolean
+}) {
+  const { view: t, onEnd, onDeal, dealForAll = false, online = true } = props
+  const deal = t.deal.result?.done ? t.deal.result.shares : null
   return (
     <section className="card tournament">
       {t.ended ? (
-        <h2>Турнир окончен</h2>
+        deal ? (
+          <>
+            <h2>
+              Турнир окончен — сделка: {dealEachText(deal)} каждому из {deal.length}
+            </h2>
+            <p className="muted">Сделка: {deal.map((s) => `${s.name} — ${rub(s.amount)}`).join(', ')}</p>
+          </>
+        ) : (
+          <h2>Турнир окончен</h2>
+        )
       ) : (
         <>
           {t.waiting && (
@@ -316,6 +418,10 @@ export function TournamentPanel({ view: t, onEnd }: { view: TournamentView; onEn
             </p>
           )}
           {t.addon && t.started && t.stopped && <p className="warn">Аддон — сейчас, пока перерыв</p>}
+          {/* Пропадает, как только сделку нельзя (раздача, голосование), — и с ней открытое подтверждение */}
+          {onDeal && t.deal.canPropose && t.deal.preview && (
+            <DealAsk view={t} preview={t.deal.preview} forAll={dealForAll} online={online} onDeal={onDeal} />
+          )}
         </>
       )}
       <p className="muted">
@@ -341,6 +447,7 @@ export function TournamentResults({ table }: { table: TableState }) {
                 {r.name}
                 {r.buyIns > 1 && <span className="muted"> · бай-инов {r.buyIns}</span>}
                 {r.addon && <span className="muted"> · аддон</span>}
+                {r.deal && <span className="muted"> · сделка</span>}
               </td>
               <td className="num">{r.prize > 0 ? rub(r.prize) : ''}</td>
               <td className={r.net > 0 ? 'num plus' : r.net < 0 ? 'num minus' : 'num'}>{formatRub(r.net * 100, true)}</td>
