@@ -8,12 +8,15 @@ import { allin, award, call, check, fold, MODES, newTable, play, sit, start, typ
 import {
   breakLeft,
   buildLevels,
+  buyIns,
   clockAt,
   DEFAULT_TOURNAMENT,
   defaultPrizes,
   LEVEL_COUNT,
   nextBreakAt,
+  paid,
   prizeAmounts,
+  prizePool,
   rebuyOpen,
   standings,
   tournamentError,
@@ -528,6 +531,89 @@ describe.each(MODES)('турнир (%s)', (_, rt) => {
         expect(tournamentError({ ...t, breaks })).toBe(error)
       }
       expect(breakLeft(t, clock(), 0)).toBeNull()
+    })
+  })
+
+  describe('аддон (#358)', () => {
+    // Аддон — 300 ₽ за 2000 фишек; бай-ин 500 ₽. Трое, a выбыл в первой раздаче, раздачи нет
+    const A = { addon: { price: 300, chips: 2000 } }
+    const addon = (s: TableState, id: string, now = 3 * MIN) => send(s, id, { type: 'tournamentAddon' }, now)
+    const pause = (paused: boolean, now: number): Step => at({ from: 'h', msg: { type: 'pause', paused } }, now)
+    const between = (t: Partial<TournamentSettings> = A) =>
+      won(play(withStacks(newTable(['h', 'a', 'b'], cup(t)), { a: 100 }), [start('h'), allin('h'), allin('a'), fold('b')], rt), 'h', MIN)
+    const ok = (r: ReturnType<typeof send>) => (r as { ok: true; state: TableState }).state
+
+    it('в перерыв между раздачами: стек + фишки аддона, цена — в журнал и фонд; второй раз — отказ', () => {
+      const s = play(between(), [pause(true, 2 * MIN)], rt)
+      const t = s.settings.tournament!
+      expect(tournamentView(s, 'b', 3 * MIN)).toMatchObject({ addon: { price: 300, chips: 2000 }, canAddon: true, addonTaken: false, pool: 1500 })
+      const b = s.players.find((p) => p.id === 'b')!
+      const r = addon(s, 'b')
+      expect(r.ok).toBe(true)
+      const after = ok(r)
+      expect(after.players.find((p) => p.id === 'b')).toMatchObject({ chips: b.chips + 2000, buyIn: b.buyIn + 2000 })
+      expect(after.chipLog.at(-1)).toEqual({ kind: 'addon', playerId: 'b', by: 'b', from: b.chips, to: b.chips + 2000, price: 300, at: 3 * MIN })
+      // Фонд — 3 входа по 500 ₽ и аддон 300 ₽; b заплатил 800 ₽, бай-ин у него один
+      expect(prizePool(after, t)).toBe(1800)
+      expect(paid(after, t, 'b')).toBe(800)
+      expect(paid(after, t, 'h')).toBe(500)
+      expect(buyIns(after, 'b')).toBe(1)
+      expect(tournamentView(after, 'b', 3 * MIN)).toMatchObject({ canAddon: false, addonTaken: true, pool: 1800 })
+      expect(tournamentView(after, 'h', 3 * MIN)).toMatchObject({ canAddon: true, addonTaken: false })
+      expect(addon(after, 'b', 4 * MIN)).toEqual({ ok: false, error: 'Аддон уже взят' })
+    })
+
+    it('без перерыва, во время раздачи, выбывшему — отказ; «Продолжить» закрывает окно', () => {
+      const s = between()
+      expect(addon(s, 'b')).toEqual({ ok: false, error: 'Аддон — в перерыв' })
+      expect(tournamentView(s, 'b', 3 * MIN)).toMatchObject({ canAddon: false })
+      // Перерыв объявлен во время раздачи — она доигрывается, аддона до её конца нет
+      const inHand = play(s, [at(start('h'), 2 * MIN), pause(true, 2 * MIN + 1)], rt)
+      expect(inHand.hand).not.toBeNull()
+      expect(addon(inHand, 'b')).toEqual({ ok: false, error: 'Аддон — после раздачи' })
+      const paused = play(s, [pause(true, 2 * MIN)], rt)
+      expect(addon(paused, 'a')).toEqual({ ok: false, error: 'Аддон — когда у вас есть фишки' })
+      expect(tournamentView(paused, 'a', 3 * MIN)).toMatchObject({ canAddon: false })
+      const resumed = play(paused, [pause(false, 3 * MIN)], rt)
+      expect(addon(resumed, 'b', 4 * MIN)).toEqual({ ok: false, error: 'Аддон — в перерыв' })
+    })
+
+    it('перерыв по расписанию — тоже окно аддона', () => {
+      const s = onTime(between({ ...A, breaks: { every: 30, minutes: 5 } }), 30 * MIN)!
+      expect(s.paused).toBe(true)
+      expect(addon(s, 'h', 31 * MIN).ok).toBe(true)
+    })
+
+    it('без настройки, до начала, после конца, в кэше — отказ', () => {
+      expect(addon(play(between({}), [pause(true, 2 * MIN)], rt), 'b')).toEqual({ ok: false, error: 'В этом турнире без аддона' })
+      expect(tournamentView(between({}), 'b', 3 * MIN)).toMatchObject({ addon: null, canAddon: false, addonTaken: false })
+      expect(addon(newTable(['h', 'a'], cup(A)), 'a')).toEqual({ ok: false, error: 'Турнир ещё не начат' })
+      const ended = won(play(withStacks(newTable(['h', 'g'], cup(A)), { g: 100 }), [start('h'), allin('h'), allin('g')], rt), 'h', 5 * MIN)
+      expect(ended.tournament?.endedAt).toBe(5 * MIN)
+      expect(addon(play(ended, [pause(true, 6 * MIN)], rt), 'h', 7 * MIN)).toEqual({ ok: false, error: 'Турнир окончен' })
+      expect(addon(newTable(['h', 'a']), 'a')).toEqual({ ok: false, error: 'Аддон — только в турнире' })
+    })
+
+    it('ребай, затем аддон тем же игроком в перерыв: заплачено — оба бай-ина и аддон', () => {
+      let s = between({ ...A, rebuyLevels: 1 })
+      s = ok(send(s, 'a', { type: 'tournamentRebuy' }, 2 * MIN))
+      s = play(s, [pause(true, 3 * MIN)], rt)
+      s = ok(addon(s, 'a', 4 * MIN))
+      const t = s.settings.tournament!
+      expect(s.players.find((p) => p.id === 'a')).toMatchObject({ chips: 3000, buyIn: 4000 })
+      expect(buyIns(s, 'a')).toBe(2)
+      expect(paid(s, t, 'a')).toBe(1300)
+      expect(prizePool(s, t)).toBe(2300)
+    })
+
+    it('настройка: цена и фишки — целые больше нуля; нет поля — без аддона', () => {
+      const t = { ...DEFAULT_TOURNAMENT }
+      expect('addon' in t).toBe(false)
+      expect(tournamentError({ ...t, addon: { price: 1, chips: 1 } })).toBeNull()
+      const error = 'Аддон — цена в рублях и фишки — целые больше нуля'
+      for (const a of [{ price: 0, chips: 100 }, { price: 100, chips: 0 }, { price: 10.5, chips: 100 }, { price: 100 }, null, 5]) {
+        expect(tournamentError({ ...t, addon: a })).toBe(error)
+      }
     })
   })
 
