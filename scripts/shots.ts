@@ -4,7 +4,7 @@
 // #214; только он — npm run shots -- trainer), «Стол на этом телефоне»
 // (10 гостей, панель хода), «Против ботов» (мой ход, панель хода; после паса — «История раздач» за столом
 // и в «Прошлых вечерах», #239; только она — npm run shots -- history), «Казино» (столы идут; на телефоне — ещё
-// на шестерых), «Справка» (чипы групп, раздел «Игра», Р-131; только она — npm run shots -- help, раздел «Комната покера», #369,
+// на шестерых), «Справка» (чипы групп, раздел «Игра», Р-131; только она — npm run shots -- help, раздел «Свои игры», #370,
 // в трёх гаммах).
 // Сервер комнат не нужен — всё без сети; комната — только в шаге «Показать» (#278), с подменённым на странице
 // соединением (npm run shots -- pokazat). Демо-игры и гости — выдуманные (src/calc/demo.ts).
@@ -3360,8 +3360,8 @@ async function casinoAndHelpSteps(d: Device): Promise<void> {
 // Раздел справки для снимка: чип группы, строка раздела, его id и имя снимка
 type HelpShot = { group: string; title: string; id: string; shot: string }
 const HELP_GAME: HelpShot = { group: 'Учёт вечера', title: 'Игра', id: 'game', shot: '06-spravka' }
-// #369: раздел покера нового вида — «Комната покера»
-const HELP_ROOM: HelpShot = { group: 'Покер: начать игру', title: 'Комната покера', id: 'room', shot: '06-spravka-komnata' }
+// #370: последний переведённый раздел — «Свои игры» (подразделы по полям редактора)
+const HELP_OWN: HelpShot = { group: 'Покер: игры', title: 'Свои игры', id: 'own-games', shot: '06-spravka-svoi-igry' }
 
 // Справка (Р-131): касание чипа группы (сначала «Учёт вечера»), затем строки раздела («Игра») — раздел открыт (что
 // это, шаги, «Пример»), первая строка подробностей раскрыта; снимок страницы целиком. Перед снимком — замер helpFits
@@ -3420,7 +3420,7 @@ async function helpFits(d: Device): Promise<void> {
   if (bad.length > 0) throw new Error(`справка не по содержимому:\n${bad.join('\n')}`)
 }
 
-// npm run shots -- help (или spravka): только справка (Р-131), раздел «Комната покера» (#369), телефон и широкое окно,
+// npm run shots -- help (или spravka): только справка (Р-131), раздел «Свои игры» (#370), телефон и широкое окно,
 // в трёх гаммах
 async function helpOnly(cdp: Cdp): Promise<void> {
   for (const size of SIZES.slice(0, 2)) {
@@ -3431,7 +3431,7 @@ async function helpOnly(cdp: Cdp): Promise<void> {
         await openSettings(d)
         await pickTheme(d, theme)
       }
-      await screen('Справка', size, () => helpStep(d, HELP_ROOM))
+      await screen('Справка', size, () => helpStep(d, HELP_OWN))
     }
   }
 }

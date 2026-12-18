@@ -1,5 +1,5 @@
 import { FeedbackButton } from './Feedback'
-import { HELP_VALUES, helpGroups, helpHref, helpSectionById, isGuide, type HelpSection } from './helpText'
+import { HELP_VALUES, helpGroups, helpHref, helpSectionById, type HelpSection } from './helpText'
 
 // Адрес в тексте раздела — ссылкой; подпись — читаемая, без %20
 const URL_PART = /(https:\/\/\S+)/
@@ -20,21 +20,8 @@ function Linked({ text }: { text: string }) {
   )
 }
 
-// Открытый раздел (Р-131): что это, шаги нумерованным списком, «Пример», подробности — свёрнутыми строками.
-// Раздел прежнего вида (#245) — абзацами, как раньше
+// Открытый раздел (Р-131): что это, шаги нумерованным списком, «Пример», подробности — свёрнутыми строками
 function Section({ section }: { section: HelpSection }) {
-  if (!isGuide(section)) {
-    return (
-      <article className="card help-section">
-        <h2>{section.title}</h2>
-        {section.text.map((p, i) => (
-          <p key={i}>
-            <Linked text={p} />
-          </p>
-        ))}
-      </article>
-    )
-  }
   return (
     <article className="card help-section">
       <h2>{section.title}</h2>

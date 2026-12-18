@@ -12,7 +12,6 @@ import {
   helpGroups,
   helpSectionById,
   helpSections,
-  isGuide,
   OWN_SERVER_DOC,
   sectionParagraphs,
   type HelpSection,
@@ -132,6 +131,7 @@ const PLACEHOLDERS: HelpValues = {
   ownNoCardsStreet: '‹круг без карт в истории›',
   ownLowChoices: '‹кнопки квалификатора›',
   ownPresets: '‹готовые игры›',
+  ownPresetName: '‹готовая игра примера›',
   ownFixedExample: '‹пример фикс-лимита›',
   ownFixedStakes: '‹ставки фикс-лимита›',
   ownServerDoc: '‹свой сервер›',
@@ -170,39 +170,9 @@ const PLACEHOLDERS: HelpValues = {
 // Числа, как их пишет formatNumber и formatRub: между разрядами и перед ₽ — неразрывный пробел
 const nb = (text: string) => text.replace(/(\d) (?=\d{3}\b)/g, '$1 ').replace(/ ₽/g, ' ₽')
 
-// Переведённые разделы (Р-131, #368): что это, шаги, пример, подробности
-const GUIDES = [
-  'Игры',
-  'Из Телеграма',
-  'Игра',
-  'Казино',
-  'Игроки',
-  'Карточка игрока',
-  'Как считаются переводы',
-  // Покер (#369)
-  'Играть',
-  'Комната покера',
-  'Ведущий',
-  'Кэш и турнир',
-  'Стол на этом телефоне',
-  'Против ботов',
-  'Стол покера',
-  'Время на ход, раздача сама, звук и анимация',
-  'Вид стола',
-  'HUD',
-  'Заметки об игроках',
-  'История раздач и выгрузка',
-  'Конец игры и связь',
-  'Настройки',
-  'Синхронизация',
-  'Компьютер и широкое окно',
-  'Данные',
-  'Если что-то не так',
-]
-
 // Абзацы для проверки длины: что это, шаги, пример, абзацы подробностей (без их заголовков)
 function paragraphsOf(s: HelpSection): string[] {
-  return isGuide(s) ? [s.about, ...s.steps, s.example, ...s.more.flatMap((m) => m.text)] : s.text
+  return [s.about, ...s.steps, s.example, ...s.more.flatMap((m) => m.text)]
 }
 
 // Код приложения и сервера комнат текстом — без тестов и без самой справки
@@ -223,6 +193,7 @@ const NOT_IN_CODE = new Set<string>([
   'Свой сервер покера',
   'Regenerate token',
   'Пятница у Бори', // выдуманный вечер примеров (Р-131)
+  'Пятничная', // своя игра примера «Свои игры» (#370)
 ])
 
 // В справке — в другом падеже или собрано из частей; в коде — эти части
@@ -341,28 +312,37 @@ describe('справка', () => {
     expect(long).toEqual([])
   })
 
-  // Р-131: переведённый раздел — что это не длиннее трёхсот знаков, три–пять шагов, пример, подробности с текстом
-  it('переведённые разделы — что это, шаги, пример, подробности', () => {
+  // Р-131, #370: все разделы одного устройства — что это не длиннее трёхсот знаков, три–пять шагов, пример
+  // из «Пятницы у Бори», подробности с текстом
+  it('все разделы — что это, шаги, пример, подробности', () => {
     const sections = allHelpSections(HELP_VALUES)
-    for (const title of GUIDES) {
-      const s = sections.find((x) => x.title === title)
-      if (!s || !isGuide(s)) throw new Error(`раздел «${title}» — не нового вида`)
-      expect(s.about.length, title).toBeLessThanOrEqual(300)
-      expect(s.about.length, title).toBeGreaterThan(0)
-      expect(s.steps.length, title).toBeGreaterThanOrEqual(3)
-      expect(s.steps.length, title).toBeLessThanOrEqual(5)
-      expect(s.example, title).toMatch(/Бор/)
-      for (const m of s.more) expect(m.text.length, `${title}: ${m.title}`).toBeGreaterThan(0)
-    }
-    // Группы «Учёт вечера», «Приложение» и две группы покера (#369) — целиком нового вида
-    const done = ['Учёт вечера', 'Покер: начать игру', 'Покер: за столом', 'Приложение']
-    for (const g of helpGroups(HELP_VALUES).filter((x) => done.includes(x.title))) {
-      expect(g.sections.filter((s) => !isGuide(s)).map((s) => s.title)).toEqual([])
+    expect(sections.length).toBe(31)
+    for (const s of sections) {
+      expect(s.about.length, s.title).toBeLessThanOrEqual(300)
+      expect(s.about.length, s.title).toBeGreaterThan(0)
+      expect(s.steps.length, s.title).toBeGreaterThanOrEqual(3)
+      expect(s.steps.length, s.title).toBeLessThanOrEqual(5)
+      expect(s.example, s.title).toMatch(/Бор/)
+      expect(s.more.length, s.title).toBeGreaterThan(0)
+      for (const m of s.more) expect(m.text.length, `${s.title}: ${m.title}`).toBeGreaterThan(0)
     }
     // Турнир (#369, Р-129) — своими подразделами: перерыв, аддон, сделка поровну
-    const cash = sections.find((x) => x.title === 'Кэш и турнир')
-    const subs = cash && isGuide(cash) ? cash.more.map((m) => m.title) : []
-    expect(subs).toEqual(expect.arrayContaining(['Перерыв по расписанию', 'Аддон', 'Сделка поровну']))
+    const subsOf = (title: string) => sections.find((x) => x.title === title)?.more.map((m) => m.title) ?? []
+    expect(subsOf('Кэш и турнир')).toEqual(expect.arrayContaining(['Перерыв по расписанию', 'Аддон', 'Сделка поровну']))
+    // Свои игры (#370, Р-121…Р-127) — подразделами по полям редактора; пример — своя «Пятничная» из готовых
+    expect(subsOf('Свои игры')).toEqual(
+      expect.arrayContaining([
+        'Готовые игры',
+        'Фикс-лимит',
+        'Карта стола с руками',
+        'Круг торгов без карт',
+        'Хай/лоу и квалификатор',
+        'Бордов',
+        'Открыть свои карты',
+        'Бомб-пот со своей игрой',
+      ]),
+    )
+    expect(sections.find((x) => x.title === 'Свои игры')?.example).toContain('«Пятничная»')
   })
 
   // Пример «Пятница у Бори» (Р-131) посчитан по правилам учёта: сходится, переводов меньше, чем игроков не на нуле;
@@ -527,6 +507,7 @@ describe('справка', () => {
       ownLowChoices: '«Без», «7», «8» или «9»',
       // Готовые игры (#332) — из тех же данных, что ряд в редакторе: «Омаха-5» — омаха на пять карт: …
       ownPresets: OWN_PRESETS.map((p) => `«${p.form.name}» — ${p.about.charAt(0).toLowerCase()}${p.about.slice(1)}`).join('; '),
+      ownPresetName: '«Омаха-5»',
       // Фикс-лимит (#333): холдем на блайндах 5/10 — малая 10, большая 20, рейзы до флопа — 20, 30, 40
       ownFixedExample:
         'блайнды 5/10, стол 3-1-1: до флопа и на флопе ставки по 10, на тёрне и ривере — по 20. До флопа большой блайнд — уже ставка, поэтому первый рейз — до 20, следующие — до 30 и 40',
