@@ -2250,6 +2250,68 @@ textarea.note-input {
   margin-top: 0.35rem;
 }
 
+/* «Сообщить об ошибке или идее» (#363): форма отзыва в окне; поле текста — как заметка, счётчик — под ним справа.
+   Ловушка для ботов — в форме, но не видна и не занимает места (1 px, обрезана), с клавиатуры в неё не попасть */
+.feedback {
+  position: relative;
+}
+
+textarea.feedback-text {
+  display: block;
+  width: 100%;
+  min-height: 7rem;
+  margin-top: 0.25rem;
+  padding: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  resize: vertical;
+}
+
+.feedback-count {
+  margin: 0 0 0.75rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+input.feedback-trap {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  clip-path: inset(50%);
+}
+
+.feedback-small {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.feedback-meta dl {
+  margin: 0;
+}
+
+.feedback-meta dl > div {
+  margin-bottom: 0.4rem;
+}
+
+.feedback-meta dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.feedback-lead {
+  margin-top: 2rem;
+}
+
 @media (min-width: 1024px) {
   .gear-shade {
     align-items: stretch;
