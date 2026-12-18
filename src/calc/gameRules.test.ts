@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { boardsRule, gameRules, hiLoRule, RULE_DECK_36, RULE_FIXED, RULE_HI_LO, RULE_LOW_STRAIGHT_36, RULE_POT, RULE_PRE_BOARD, RULE_SHORT_ORDER } from './gameRules'
-import { HELP_VALUES, helpSections } from '../screens/helpText'
+import { HELP_VALUES, helpSections, sectionParagraphs } from '../screens/helpText'
 import { ownGameError, type OwnGame } from '../poker/ownGame'
 import { OWN_PRESETS, ownGameOf as ownGameOfForm, withLowMax } from './ownGameForm'
 import { DEFAULT_SETTINGS, type Settings } from '../poker/table'
@@ -60,7 +60,7 @@ describe('правила игры за столом (#277)', () => {
       lines: [RULE_DECK_36, RULE_SHORT_ORDER, RULE_LOW_STRAIGHT_36],
     })
     const help = helpSections(HELP_VALUES)
-      .flatMap((s) => s.text)
+      .flatMap(sectionParagraphs)
       .join(' ')
     expect(help).toContain('без двоек–пятёрок')
     expect(help).toContain('Флеш в нём старше фулл-хауса')
@@ -239,6 +239,6 @@ describe('правила игры за столом (#277)', () => {
     // Без бомб-пота у холдема карточки по-прежнему нет
     expect(gameRules(phones)).toBeNull()
     // Справка показывает ту же строку
-    expect(helpSections(HELP_VALUES).some((s) => s.text.some((t) => t.includes(line)))).toBe(true)
+    expect(helpSections(HELP_VALUES).some((s) => sectionParagraphs(s).some((t) => t.includes(line)))).toBe(true)
   })
 })
