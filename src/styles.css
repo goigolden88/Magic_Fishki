@@ -252,7 +252,7 @@ a {
   column-gap: 16px;
 }
 
-/* Справка (Р-131, как у ТоргСина): чипы шести групп — ссылки рядом с переносом, открытая (aria-current) — залита */
+/* Справка (Р-131, как у ТоргСина): чипы шести групп — ссылки рядом с переносом, открытая (aria-current) — выделена */
 .help-chips {
   display: flex;
   flex-wrap: wrap;
@@ -272,10 +272,10 @@ a {
   text-decoration: none;
 }
 
+/* Открытый чип — заливка выбранного (--picked) и рамка цвета хода: текст --text на ней читается во всех гаммах */
 .help-chip[aria-current] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
+  border: 2px solid var(--to-act-line);
+  background: var(--picked);
   font-weight: 600;
 }
 
