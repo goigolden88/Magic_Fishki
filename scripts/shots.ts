@@ -4,7 +4,8 @@
 // #214; только он — npm run shots -- trainer), «Стол на этом телефоне»
 // (10 гостей, панель хода), «Против ботов» (мой ход, панель хода; после паса — «История раздач» за столом
 // и в «Прошлых вечерах», #239; только она — npm run shots -- history), «Казино» (столы идут; на телефоне — ещё
-// на шестерых), «Справка» (чипы групп, раздел «Игра», Р-131; только она — npm run shots -- help, в трёх гаммах).
+// на шестерых), «Справка» (чипы групп, раздел «Игра», Р-131; только она — npm run shots -- help, раздел «Комната покера», #369,
+// в трёх гаммах).
 // Сервер комнат не нужен — всё без сети; комната — только в шаге «Показать» (#278), с подменённым на странице
 // соединением (npm run shots -- pokazat). Демо-игры и гости — выдуманные (src/calc/demo.ts).
 // Chrome — по DevTools-протоколу (обычный --screenshot не умеет нажимать кнопки), без сторонних библиотек.
@@ -3356,15 +3357,21 @@ async function casinoAndHelpSteps(d: Device): Promise<void> {
   await screen('Справка', size, () => helpStep(d))
 }
 
-// Справка (Р-131): касание чипа «Учёт вечера», затем строки «Игра» — раздел открыт (что это, шаги, «Пример»),
-// первая строка подробностей раскрыта; снимок страницы целиком. Перед снимком — замер helpFits
-async function helpStep(d: Device): Promise<void> {
+// Раздел справки для снимка: чип группы, строка раздела, его id и имя снимка
+type HelpShot = { group: string; title: string; id: string; shot: string }
+const HELP_GAME: HelpShot = { group: 'Учёт вечера', title: 'Игра', id: 'game', shot: '06-spravka' }
+// #369: раздел покера нового вида — «Комната покера»
+const HELP_ROOM: HelpShot = { group: 'Покер: начать игру', title: 'Комната покера', id: 'room', shot: '06-spravka-komnata' }
+
+// Справка (Р-131): касание чипа группы (сначала «Учёт вечера»), затем строки раздела («Игра») — раздел открыт (что
+// это, шаги, «Пример»), первая строка подробностей раскрыта; снимок страницы целиком. Перед снимком — замер helpFits
+async function helpStep(d: Device, at: HelpShot = HELP_GAME): Promise<void> {
   await d.goto('#/help')
   await d.waitFor('.help-chips a[aria-current]')
-  await d.click('Учёт вечера')
+  await d.click(at.group)
   await d.waitFor('.help-row[aria-current]')
-  await d.click('Игра')
-  await d.waitFor('a.help-row[href="#/help/game"][aria-current]')
+  await d.click(at.title)
+  await d.waitFor(`a.help-row[href="#/help/${at.id}"][aria-current]`)
   await d.waitText('Пример')
   const opened = await d.eval<string>(`(() => {
     const more = document.querySelector('.help-section details.help-more')
@@ -3372,10 +3379,10 @@ async function helpStep(d: Device): Promise<void> {
     more.open = true
     return more.querySelector('summary').innerText.trim()
   })()`)
-  if (!opened) throw new Error('в разделе «Игра» нет подробностей')
-  console.log(`  раздел «Игра», раскрыта строка «${opened}»`)
+  if (!opened) throw new Error(`в разделе «${at.title}» нет подробностей`)
+  console.log(`  раздел «${at.title}», раскрыта строка «${opened}»`)
   await helpFits(d)
-  await d.shot('06-spravka')
+  await d.shot(at.shot)
 }
 
 // Замер справки (Р-131): шесть чипов, открыт один; чипы, строки разделов и строки подробностей — надпись внутри,
@@ -3413,7 +3420,8 @@ async function helpFits(d: Device): Promise<void> {
   if (bad.length > 0) throw new Error(`справка не по содержимому:\n${bad.join('\n')}`)
 }
 
-// npm run shots -- help (или spravka): только справка (Р-131), телефон и широкое окно, в трёх гаммах
+// npm run shots -- help (или spravka): только справка (Р-131), раздел «Комната покера» (#369), телефон и широкое окно,
+// в трёх гаммах
 async function helpOnly(cdp: Cdp): Promise<void> {
   for (const size of SIZES.slice(0, 2)) {
     for (const theme of ['night', 'club', 'day'] as const) {
@@ -3423,7 +3431,7 @@ async function helpOnly(cdp: Cdp): Promise<void> {
         await openSettings(d)
         await pickTheme(d, theme)
       }
-      await screen('Справка', size, () => helpStep(d))
+      await screen('Справка', size, () => helpStep(d, HELP_ROOM))
     }
   }
 }
