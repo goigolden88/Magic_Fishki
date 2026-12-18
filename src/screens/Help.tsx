@@ -1,3 +1,4 @@
+import { FeedbackButton } from './Feedback'
 import { HELP_VALUES, helpGroups } from './helpText'
 
 // Адрес в тексте раздела — ссылкой; подпись — читаемая, без %20
@@ -49,6 +50,10 @@ export function HelpScreen() {
           </div>
         </details>
       ))}
+
+      {/* #363, Р-132: отзыв разработчику — то же окно, что внизу «Настроек» */}
+      <p className="feedback-lead">Нашли ошибку или есть идея — напишите, отзыв увидит только разработчик.</p>
+      <FeedbackButton screen="help" />
     </main>
   )
 }

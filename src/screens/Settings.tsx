@@ -163,6 +163,7 @@ import { loadThemeChoice, saveTheme } from './theme'
 import { CHANGES } from '../changes'
 import { ChangeList } from './WhatsNew'
 import { GearPop } from './TableGear'
+import { FeedbackButton } from './Feedback'
 
 export function SettingsScreen() {
   const [settings, setSettings] = useState<Settings | null>(null)
@@ -374,6 +375,8 @@ export function SettingsScreen() {
           <ChangeList changes={CHANGES} />
         </GearPop>
       )}
+      {/* #363, Р-132: отзыв разработчику — окно с формой, как «Что нового» */}
+      <FeedbackButton screen="settings" />
     </main>
   )
 }
