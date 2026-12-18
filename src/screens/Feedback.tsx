@@ -216,15 +216,7 @@ export function FeedbackButton({ screen }: { screen: FeedbackScreen }) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button
-        type="button"
-        className="big wide"
-        aria-haspopup="dialog"
-        onClick={() => {
-          if (!current().busy) update({ note: null })
-          setOpen(true)
-        }}
-      >
+      <button type="button" className="big wide" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         Сообщить об ошибке или идее
       </button>
       {open && (

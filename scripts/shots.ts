@@ -52,6 +52,9 @@
 // странице (05j); npm run shots -- sinhr — только они.
 // Бомб-пот (#339): форма «Новая комната» с полями (03p) и строкой «карт не хватит» (03q), комната — «Следующая
 // раздача — бомб-пот» с кнопкой ведущего (09p) и раздача бомб-пота с плашкой (09o), с замером; npm run shots -- bomb.
+// «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
+// закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
+// один на двойное касание, тело — с видом и ловушкой; на 390 и 1366; npm run shots -- otzyv — только они.
 // Chrome — google-chrome, google-chrome-stable или chromium; свой путь — переменная CHROME
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -2619,6 +2622,154 @@ async function whatsNewOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+// Подставной Воркер отзывов (#363): до скриптов страницы fetch на его адрес не идёт в сеть — отвечает кодом из
+// window.__feedback.status (сначала 201) через 0,3 с, считает вызовы и хранит последнее тело; остальные адреса —
+// настоящим fetch
+const FAKE_FEEDBACK = `(() => {
+  const real = window.fetch.bind(window)
+  window.__feedback = { status: 201, calls: 0, body: null }
+  window.fetch = async (input, init = {}) => {
+    const url = String(input instanceof Request ? input.url : input)
+    if (!url.startsWith('https://otzyv.goigolden88.workers.dev/')) return real(input, init)
+    const f = window.__feedback
+    f.calls++
+    f.body = JSON.parse(init.body)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const answer = f.status === 201 ? { ok: true } : { error: 'Отзывы пока не настроены' }
+    return new Response(JSON.stringify(answer), { status: f.status, headers: { 'Content-Type': 'application/json' } })
+  }
+})()`
+
+const FEEDBACK_DIALOG = '[role="dialog"][aria-label="Сообщить об ошибке или идее"]'
+
+// Вписать текст в поле отзыва (textarea): как type, но своим сеттером
+async function typeFeedback(d: Device, text: string): Promise<void> {
+  const done = await d.eval<boolean>(`(() => {
+    const el = document.querySelector('textarea.feedback-text')
+    if (!el) return false
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(text)})
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+  if (!done) throw new Error('нет поля текста отзыва')
+}
+
+// Окно отзыва листается внутри (.gear-body): показать на снимке нужное место окна
+async function scrollFeedback(d: Device, selector: string, block: 'center' | 'end'): Promise<void> {
+  const done = await d.eval<boolean>(`(() => {
+    const el = document.querySelector(${JSON.stringify(`${FEEDBACK_DIALOG} ${selector}`)})
+    if (!el) return false
+    el.scrollIntoView({ block: ${JSON.stringify(block)} })
+    return true
+  })()`)
+  if (!done) throw new Error(`в окне отзыва нет ${selector}`)
+}
+
+// Открыть окно отзыва кнопкой внизу экрана
+async function openFeedback(d: Device): Promise<void> {
+  await d.click('Сообщить об ошибке или идее')
+  await d.waitFor(FEEDBACK_DIALOG)
+}
+
+// npm run shots -- otzyv (#363): «Сообщить об ошибке или идее» — на телефоне и ноутбуке, Воркер подменён на странице.
+// «Настройки» → окно: три кнопки вида («Пожелание» нажата), «0 / 2000», заметка, «Что приложится» свёрнуто; раскрыто —
+// версия, сборка, settings, ширина, гамма (19); ряд вида — замер (choicesFit); ответ 503 — «Не получилось…», текст на
+// месте, и после «Закрыть» и открытия снова (19b); ответ 201, «Отправить» дважды — «Спасибо, отправлено», поле
+// пустое, вызов один, тело — fishki, «Ошибка», ловушка пустая; «Справка» → кнопка внизу (19c) → отправка, screen — help
+async function feedbackOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES.slice(0, 2)) {
+    console.log(`Отзыв, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await d.beforeLoad(FAKE_FEEDBACK)
+    const textValue = () => d.eval<string>(`document.querySelector('textarea.feedback-text')?.value ?? ''`)
+    await screen('Отзыв из «Настроек»', size, async () => {
+      await themeOnly(d)
+      await openSettings(d)
+      const tail = await d.eval<string[]>(
+        `[...document.querySelector('main.screen').children].slice(-3).map((e) => e.innerText.trim().split(':')[0])`,
+      )
+      if (tail.join(' / ') !== 'Версия / Что нового / Сообщить об ошибке или идее') throw new Error(`низ «Настроек»: ${tail.join(' / ')}`)
+      await openFeedback(d)
+      const form = await d.eval<{ kinds: string[]; pressed: string[]; text: string; metaOpen: boolean; trap: string }>(`(() => {
+        const pop = document.querySelector(${JSON.stringify(FEEDBACK_DIALOG)})
+        const kinds = [...pop.querySelectorAll('.amounts > button[aria-pressed]')]
+        const trap = pop.querySelector('input.feedback-trap')
+        const box = trap ? trap.getBoundingClientRect() : null
+        return {
+          kinds: kinds.map((b) => b.innerText.trim()),
+          pressed: kinds.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.innerText.trim()),
+          text: pop.innerText,
+          metaOpen: pop.querySelector('details.feedback-meta').open,
+          trap: !trap ? 'нет' : trap.tabIndex !== -1 || trap.getAttribute('aria-hidden') !== 'true' || trap.value !== '' || box.width > 1 || box.height > 1 || getComputedStyle(trap).opacity !== '0' ? 'видна или доступна' : 'ок',
+        }
+      })()`)
+      if (form.kinds.join(' / ') !== 'Ошибка / Пожелание / Идея') throw new Error(`кнопки вида: ${form.kinds.join(' / ')}`)
+      if (form.pressed.join() !== 'Пожелание') throw new Error(`нажата: ${form.pressed.join() || 'ни одна'}`)
+      for (const need of ['0 / 2000', 'Отзыв увидит только разработчик', 'Как вас подписать (по желанию)', 'Что приложится', 'Закрыть']) {
+        if (!form.text.includes(need)) throw new Error(`в окне нет «${need}»`)
+      }
+      if (form.metaOpen) throw new Error('«Что приложится» раскрыто сразу')
+      if (form.trap !== 'ок') throw new Error(`ловушка: ${form.trap}`)
+      await d.eval(`(document.querySelector('details.feedback-meta').open = true, true)`)
+      const meta = await d.eval<string>(`document.querySelector('details.feedback-meta').innerText`)
+      for (const need of ['Версия', 'протокол', 'Сборка', 'settings', String(size.width), runTheme, 'Браузер']) {
+        if (!meta.includes(need)) throw new Error(`в «Что приложится» нет «${need}»:\n${meta}`)
+      }
+      if ((await d.eval<number>('window.__feedback.calls')) !== 0) throw new Error('запрос ушёл без «Отправить»')
+      await scrollFeedback(d, 'details.feedback-meta', 'end')
+      await d.shot('19-otzyv', false)
+      await choicesFit(d, 'вид отзыва')
+    })
+    await screen('Отзыв: нет связи', size, async () => {
+      const text = 'Итог не сходится после докупа у Бори'
+      await d.click('Ошибка')
+      await typeFeedback(d, text)
+      await d.eval('(window.__feedback.status = 503, true)')
+      await d.click('Отправить')
+      await d.waitText('Не получилось — попробуйте позже')
+      if ((await textValue()) !== text) throw new Error('текст стёрся после 503')
+      await d.click('Закрыть')
+      await sleep(300)
+      if (await d.eval<boolean>(`!!document.querySelector(${JSON.stringify(FEEDBACK_DIALOG)})`)) throw new Error('окно не закрылось')
+      await openFeedback(d)
+      if ((await textValue()) !== text) throw new Error('текст пропал после закрытия и открытия окна')
+      await scrollFeedback(d, '.feedback .warn', 'center')
+      await d.shot('19b-otzyv-net-svyazi', false)
+    })
+    await screen('Отзыв: отправлено', size, async () => {
+      await d.eval('(window.__feedback.status = 201, window.__feedback.calls = 0, true)')
+      // Двойное касание: два нажатия подряд, без ожидания перерисовки
+      await d.eval(`(() => {
+        const b = [...document.querySelectorAll('button')].find((e) => e.innerText.trim() === 'Отправить')
+        b.click()
+        b.click()
+        return true
+      })()`)
+      await d.waitText('Спасибо, отправлено')
+      const sent = await d.eval<{ calls: number; body: { app: string; kind: string; trap: string; meta?: { screen?: string } } }>('window.__feedback')
+      if (sent.calls !== 1) throw new Error(`вызовов fetch: ${sent.calls}, нужен один`)
+      if (sent.body.app !== 'fishki' || sent.body.kind !== 'bug' || sent.body.trap !== '' || sent.body.meta?.screen !== 'settings') {
+        throw new Error(`тело: ${JSON.stringify(sent.body)}`)
+      }
+      if ((await textValue()) !== '') throw new Error('поле текста не очистилось после 201')
+      await d.click('Закрыть')
+    })
+    await screen('Отзыв из «Справки»', size, async () => {
+      await d.goto('#/help')
+      await d.waitFor('details.help-group')
+      await d.waitText('Нашли ошибку или есть идея')
+      await d.shot('19c-otzyv-spravka')
+      await openFeedback(d)
+      await typeFeedback(d, 'Хочу тёмное сукно у казино')
+      await d.click('Отправить')
+      await d.waitText('Спасибо, отправлено')
+      const screenName = await d.eval<string>('window.__feedback.body?.meta?.screen ?? ""')
+      if (screenName !== 'help') throw new Error(`в теле screen — «${screenName}», нужен help`)
+      await d.click('Закрыть')
+    })
+  }
+}
+
 // npm run shots -- hod: «Ход раздачи» по касанию банка (#258) — стол против ботов на тёрне, мой ход: префлоп, флоп
 // и тёрн с ходами; на телефоне и ноутбуке. Стол собирают правила стола (как openCardsTable), колода — всякий раз одна
 async function handLogOnly(cdp: Cdp): Promise<void> {
@@ -4337,7 +4488,9 @@ async function main(): Promise<void> {
     const onlyBreak = process.argv.includes('pereryv') // npm run shots -- pereryv: перерыв по расписанию турнира (#357)
     const onlyAddon = process.argv.includes('addon') // npm run shots -- addon: аддон турнира (#358)
     const onlyDeal = process.argv.includes('sdelka') // npm run shots -- sdelka: сделка турнира (#360)
+    const onlyFeedback = process.argv.includes('otzyv') // npm run shots -- otzyv: «Сообщить об ошибке или идее» (#363)
     const part =
+      onlyFeedback ||
       onlyDeal ||
       onlyAddon ||
       onlyBreak ||
@@ -4374,6 +4527,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyFeedback) await feedbackOnly(cdp)
     if (onlyDeal) await dealOnly(cdp)
     if (onlyAddon) await addonOnly(cdp)
     if (onlyBreak) await breakOnly(cdp)
@@ -4432,6 +4586,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await sitOutOnly(cdp)
     if (!onlyTable && !part) await whatsNewOnly(cdp)
     if (!onlyTable && !part) await syncOnly(cdp)
+    if (!onlyTable && !part) await feedbackOnly(cdp)
     if (!onlyTable && !part) await playersYearsOnly(cdp)
     if (!onlyTable && !uchet && !part) await fixedOnly(cdp)
     if (!onlyTable && !uchet && !part) await bombOnly(cdp)
