@@ -4,7 +4,7 @@
 // #214; только он — npm run shots -- trainer), «Стол на этом телефоне»
 // (10 гостей, панель хода), «Против ботов» (мой ход, панель хода; после паса — «История раздач» за столом
 // и в «Прошлых вечерах», #239; только она — npm run shots -- history), «Казино» (столы идут; на телефоне — ещё
-// на шестерых), «Справка» (группами, #245; только она — npm run shots -- spravka).
+// на шестерых), «Справка» (чипы групп, раздел «Игра», Р-131; только она — npm run shots -- help, в трёх гаммах).
 // Сервер комнат не нужен — всё без сети; комната — только в шаге «Показать» (#278), с подменённым на странице
 // соединением (npm run shots -- pokazat). Демо-игры и гости — выдуманные (src/calc/demo.ts).
 // Chrome — по DevTools-протоколу (обычный --screenshot не умеет нажимать кнопки), без сторонних библиотек.
@@ -2756,7 +2756,7 @@ async function feedbackOnly(cdp: Cdp): Promise<void> {
     })
     await screen('Отзыв из «Справки»', size, async () => {
       await d.goto('#/help')
-      await d.waitFor('details.help-group')
+      await d.waitFor('.help-chips')
       await d.waitText('Нашли ошибку или есть идея')
       await d.shot('19c-otzyv-spravka')
       await openFeedback(d)
@@ -3356,29 +3356,75 @@ async function casinoAndHelpSteps(d: Device): Promise<void> {
   await screen('Справка', size, () => helpStep(d))
 }
 
-// Справка (#245): сначала группы свёрнуты; затем группа «Покер: начать игру» и в ней «Против ботов» — абзацами
+// Справка (Р-131): касание чипа «Учёт вечера», затем строки «Игра» — раздел открыт (что это, шаги, «Пример»),
+// первая строка подробностей раскрыта; снимок страницы целиком. Перед снимком — замер helpFits
 async function helpStep(d: Device): Promise<void> {
   await d.goto('#/help')
-  await d.waitFor('details.help-group')
-  await d.shot('06-spravka')
-  const opened = await d.eval<boolean>(`(() => {
-    const group = [...document.querySelectorAll('details.help-group')].find((g) => g.querySelector('summary')?.textContent?.startsWith('Покер: начать игру'))
-    const section = group && [...group.querySelectorAll('details.help')].find((s) => s.querySelector('summary')?.textContent === 'Против ботов')
-    if (!group || !section) return false
-    group.open = true
-    section.open = true
-    return true
+  await d.waitFor('.help-chips a[aria-current]')
+  await d.click('Учёт вечера')
+  await d.waitFor('.help-row[aria-current]')
+  await d.click('Игра')
+  await d.waitFor('a.help-row[href="#/help/game"][aria-current]')
+  await d.waitText('Пример')
+  const opened = await d.eval<string>(`(() => {
+    const more = document.querySelector('.help-section details.help-more')
+    if (!more) return ''
+    more.open = true
+    return more.querySelector('summary').innerText.trim()
   })()`)
-  if (!opened) throw new Error('нет группы «Покер: начать игру» с разделом «Против ботов»')
-  await d.shot('06b-spravka-gruppa')
+  if (!opened) throw new Error('в разделе «Игра» нет подробностей')
+  console.log(`  раздел «Игра», раскрыта строка «${opened}»`)
+  await helpFits(d)
+  await d.shot('06-spravka')
 }
 
-// npm run shots -- spravka: только справка (#245), телефон и широкое окно
+// Замер справки (Р-131): шесть чипов, открыт один; чипы, строки разделов и строки подробностей — надпись внутри,
+// не за краем окна, от 44 px; карточка раздела не шире себя; прокрутки вбок нет. На телефоне — на 320, 360, 390
+// и 768 px, на широком — на своей ширине; иначе сбой с текстом и шириной окна
+async function helpFits(d: Device): Promise<void> {
+  const widths = d.size.width < 600 ? CHOICE_WIDTHS : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const chips = [...document.querySelectorAll('.help-chip')]
+      if (chips.length !== 6) bad.push('чипов ' + chips.length + ', нужно 6')
+      if (chips.filter((c) => c.hasAttribute('aria-current')).length !== 1) bad.push('открыт не один чип')
+      const items = [...document.querySelectorAll('.help-chip, .help-row, .help-more > summary')].filter((el) => el.offsetParent !== null)
+      for (const el of items) {
+        const label = el.innerText.trim().replace(/\\s+/g, ' ')
+        const box = el.getBoundingClientRect()
+        if (el.scrollWidth > el.clientWidth) bad.push('«' + label + '» вылезает: ' + el.scrollWidth + ' из ' + el.clientWidth + ' px')
+        if (box.right > innerWidth + 0.5 || box.left < -0.5) bad.push('«' + label + '» за краем окна')
+        if (box.height < 44) bad.push('«' + label + '» ниже 44 px: ' + Math.round(box.height))
+      }
+      const card = document.querySelector('.help-section')
+      if (!card) bad.push('нет открытого раздела')
+      else if (card.scrollWidth > card.clientWidth) bad.push('раздел шире карточки: ' + card.scrollWidth + ' из ' + card.clientWidth + ' px')
+      const side = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (side > 0) bad.push('прокрутка вбок: ' + side + ' px')
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  console.log(`  справка: замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`справка не по содержимому:\n${bad.join('\n')}`)
+}
+
+// npm run shots -- help (или spravka): только справка (Р-131), телефон и широкое окно, в трёх гаммах
 async function helpOnly(cdp: Cdp): Promise<void> {
   for (const size of SIZES.slice(0, 2)) {
-    console.log(`Справка, ${size.width} × ${size.height}`)
-    const d = await Device.open(cdp, size)
-    await screen('Справка', size, () => helpStep(d))
+    for (const theme of ['night', 'club', 'day'] as const) {
+      console.log(`Справка, ${theme}, ${size.width} × ${size.height}`)
+      const d = await Device.open(cdp, size, theme === 'night' ? '' : `${theme}-`)
+      if (theme !== 'night') {
+        await openSettings(d)
+        await pickTheme(d, theme)
+      }
+      await screen('Справка', size, () => helpStep(d))
+    }
   }
 }
 
@@ -4470,7 +4516,7 @@ async function main(): Promise<void> {
     const onlyShow = process.argv.includes('pokazat') // npm run shots -- pokazat: «Показать» у сбросившего (#278)
     // npm run shots -- mak: «сбросил без показа» на вскрытии (#279) и «Показать карты?» «Мака по выбору» (#286)
     const onlyMuck = process.argv.includes('mak')
-    const onlyHelp = process.argv.includes('spravka') // npm run shots -- spravka: справка группами (#245)
+    const onlyHelp = process.argv.includes('help') || process.argv.includes('spravka') // npm run shots -- help: справка (Р-131)
     const onlySync = process.argv.includes('sinhr') // npm run shots -- sinhr: «Синхронизация» в «Настройках» (#265)
     const onlyPre = process.argv.includes('zaranee') // npm run shots -- zaranee: ход заранее за столом с ботами (#299)
     const onlyHands = process.argv.includes('ruki') // npm run shots -- ruki: особые руки в казино (#296)

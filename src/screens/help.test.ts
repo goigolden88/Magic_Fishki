@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { formatBB, formatNumber, formatRub } from '../calc/format'
 import { OWN_PRESETS } from '../calc/ownGameForm'
-import { allHelpSections, HELP_VALUES, helpGroups, helpSections, OWN_SERVER_DOC, type HelpValues } from './helpText'
+import { DEFAULT_TABLES } from '../calc/casinoDeal'
+import { balance, playerTotals } from '../calc/totals'
+import { transfers } from '../calc/transfers'
+import {
+  allHelpSections,
+  FRIDAY,
+  FRIDAY_CASINO_WINNERS,
+  HELP_VALUES,
+  helpGroups,
+  helpSectionById,
+  helpSections,
+  isGuide,
+  OWN_SERVER_DOC,
+  sectionParagraphs,
+  type HelpSection,
+  type HelpValues,
+} from './helpText'
 
 // Вместо чисел — метка: цифра в выводе значит, что число вписано в текст руками
 const PLACEHOLDERS: HelpValues = {
@@ -137,6 +153,42 @@ const PLACEHOLDERS: HelpValues = {
   syncRetry: '‹повтор гонки›',
   tokenWarnDays: '‹предупреждение о токене›',
   tombstoneDays: '‹метка живёт›',
+  fridayEntries: '‹записи пятницы›',
+  fridaySummary: '‹строка пятницы в играх›',
+  fridayAnnaOut: '‹выход Ани›',
+  fridayAnna: '‹итог Ани›',
+  fridayTotals: '‹итоги пятницы›',
+  fridayBalance: '‹пятница сходится›',
+  fridayShort: '‹пятнице не хватает›',
+  fridayTransfers: '‹переводы пятницы›',
+  casinoBankExample: '‹банк раунда пятницы›',
+  casinoRoundExample: '‹итог раунда пятницы›',
+  windowNext: '‹сравнение с игры›',
+  windowTwice: '‹промежутки с игры›',
+}
+
+// Числа, как их пишет formatNumber и formatRub: между разрядами и перед ₽ — неразрывный пробел
+const nb = (text: string) => text.replace(/(\d) (?=\d{3}\b)/g, '$1 ').replace(/ ₽/g, ' ₽')
+
+// Переведённые разделы (Р-131, #368): что это, шаги, пример, подробности
+const GUIDES = [
+  'Игры',
+  'Из Телеграма',
+  'Игра',
+  'Казино',
+  'Игроки',
+  'Карточка игрока',
+  'Как считаются переводы',
+  'Настройки',
+  'Синхронизация',
+  'Компьютер и широкое окно',
+  'Данные',
+  'Если что-то не так',
+]
+
+// Абзацы для проверки длины: что это, шаги, пример, абзацы подробностей (без их заголовков)
+function paragraphsOf(s: HelpSection): string[] {
+  return isGuide(s) ? [s.about, ...s.steps, s.example, ...s.more.flatMap((m) => m.text)] : s.text
 }
 
 // Код приложения и сервера комнат текстом — без тестов и без самой справки
@@ -156,6 +208,7 @@ const NOT_IN_CODE = new Set<string>([
   'Update branch',
   'Свой сервер покера',
   'Regenerate token',
+  'Пятница у Бори', // выдуманный вечер примеров (Р-131)
 ])
 
 // В справке — в другом падеже или собрано из частей; в коде — эти части
@@ -223,13 +276,35 @@ describe('справка', () => {
     expect([...inGroups].sort()).toEqual([...written].sort())
     for (const g of helpGroups(HELP_VALUES)) expect(g.sections.length).toBeGreaterThan(0)
     expect(helpSections(HELP_VALUES).map((s) => s.title)).toEqual(inGroups)
+    // Адрес раздела (#/help/<id>) — у каждого свой, латиницей
+    const ids = allHelpSections(HELP_VALUES).map((s) => s.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const id of ids) expect(id).toMatch(/^[a-z][a-z-]*$/)
+  })
+
+  // Р-131: адрес без раздела и неизвестный — первый раздел первой группы; известный — этот раздел и его группа
+  it('раздел по адресу', () => {
+    const groups = helpGroups(HELP_VALUES)
+    expect(helpSectionById(groups, null).section.title).toBe('Игры')
+    expect(helpSectionById(groups, 'net-takogo').section.title).toBe('Игры')
+    const end = helpSectionById(groups, 'end')
+    expect([end.group.title, end.section.title]).toEqual(['Покер: за столом', 'Конец игры и связь'])
+  })
+
+  // Ссылки с экранов прямо на раздел (#/help/<id>) — на существующие разделы; «Подробнее» о версии сервера — на «Конец игры и связь»
+  it('ссылки экранов на разделы справки — на существующие разделы', () => {
+    const ids = new Set(allHelpSections(HELP_VALUES).map((s) => s.id))
+    const linked = Object.values(SOURCES).flatMap((code) => [...code.matchAll(/#\/help\/([a-z-]+)/g)].map((m) => m[1]))
+    expect(linked).toContain('end')
+    expect(linked.filter((id) => !ids.has(id))).toEqual([])
+    expect(helpSectionById(helpGroups(HELP_VALUES), 'end').section.title).toBe('Конец игры и связь')
   })
 
   // Ссылка «раздел «…»» в тексте ведёт на заголовок раздела справки
   it('ссылки на разделы — на существующие разделы', () => {
     const titles = new Set(allHelpSections(PLACEHOLDERS).map((s) => s.title))
     const missing = new Set<string>()
-    for (const p of allHelpSections(PLACEHOLDERS).flatMap((s) => s.text)) {
+    for (const p of allHelpSections(PLACEHOLDERS).flatMap(sectionParagraphs)) {
       for (const [, title] of p.matchAll(/раздел(?:е|а)? «([^«»]+)»/g)) {
         if (title !== 'Настроек' && !titles.has(title)) missing.add(title)
       }
@@ -240,15 +315,45 @@ describe('справка', () => {
   it('раздел о сервере в «Настройках» ведёт на инструкцию «Свой сервер покера»', () => {
     expect(OWN_SERVER_DOC).toBe('https://github.com/goigolden88/Magic_Fishki/blob/main/docs/Свой%20сервер%20покера.md')
     const settings = allHelpSections(HELP_VALUES).find((s) => s.title === 'Настройки')
-    expect(settings?.text.find((p) => p.includes('«Адрес сервера»'))).toContain(OWN_SERVER_DOC)
+    expect(settings && sectionParagraphs(settings).find((p) => p.includes('«Адрес сервера»'))).toContain(OWN_SERVER_DOC)
   })
 
-  // Длинный раздел — абзацами по темам (#245): «Против ботов» был одним абзацем в несколько тысяч знаков
+  // Длинный раздел — абзацами по темам (#245): «Против ботов» был одним абзацем в несколько тысяч знаков.
+  // У раздела нового вида — что это, каждый шаг, пример и каждый абзац подробностей
   it('абзацы — не длиннее трёх тысяч знаков', () => {
     const long = allHelpSections(HELP_VALUES)
-      .flatMap((s) => s.text.map((p) => [s.title, p.length] as const))
+      .flatMap((s) => paragraphsOf(s).map((p) => [s.title, p.length] as const))
       .filter(([, n]) => n > 3000)
     expect(long).toEqual([])
+  })
+
+  // Р-131: переведённый раздел — что это не длиннее трёхсот знаков, три–пять шагов, пример, подробности с текстом
+  it('переведённые разделы — что это, шаги, пример, подробности', () => {
+    const sections = allHelpSections(HELP_VALUES)
+    for (const title of GUIDES) {
+      const s = sections.find((x) => x.title === title)
+      if (!s || !isGuide(s)) throw new Error(`раздел «${title}» — не нового вида`)
+      expect(s.about.length, title).toBeLessThanOrEqual(300)
+      expect(s.about.length, title).toBeGreaterThan(0)
+      expect(s.steps.length, title).toBeGreaterThanOrEqual(3)
+      expect(s.steps.length, title).toBeLessThanOrEqual(5)
+      expect(s.example, title).toMatch(/Бор/)
+      for (const m of s.more) expect(m.text.length, `${title}: ${m.title}`).toBeGreaterThan(0)
+    }
+    // Группы «Учёт вечера» и «Приложение» — целиком нового вида
+    for (const g of helpGroups(HELP_VALUES).filter((x) => x.title === 'Учёт вечера' || x.title === 'Приложение')) {
+      expect(g.sections.filter((s) => !isGuide(s)).map((s) => s.title)).toEqual([])
+    }
+  })
+
+  // Пример «Пятница у Бори» (Р-131) посчитан по правилам учёта: сходится, переводов меньше, чем игроков не на нуле;
+  // раунд казино — на все столы по умолчанию
+  it('выдуманный вечер примеров сходится', () => {
+    const totals = playerTotals(FRIDAY.players, FRIDAY.entries, FRIDAY.rate)
+    expect(balance(totals).ok).toBe(true)
+    expect(FRIDAY.players.map((p) => p.name)).toEqual(['Аня', 'Боря', 'Вера', 'Гена', 'Дима'])
+    expect(transfers(totals, FRIDAY.rate).length).toBeLessThan(totals.filter((t) => t.chips !== 0).length)
+    expect(FRIDAY_CASINO_WINNERS.length).toBe(DEFAULT_TABLES)
   })
 
   // Р-59: справка называет кнопки и экраны, как в приложении. Каждое «…» в тексте — строка из кода экранов
@@ -259,7 +364,7 @@ describe('справка', () => {
     const sections = helpSections(PLACEHOLDERS)
     const code = [...Object.values(SOURCES), ...sections.map((s) => s.title)].join('\n')
     const missing = new Set<string>()
-    for (const p of sections.flatMap((s) => s.text)) {
+    for (const p of sections.flatMap(sectionParagraphs)) {
       for (const [, quoted] of p.matchAll(/«([^«»]+)»/g)) {
         if (quoted.includes('‹') || NOT_IN_CODE.has(quoted)) continue
         if (partsOf(quoted).some((x) => !code.includes(x))) missing.add(quoted)
@@ -271,7 +376,7 @@ describe('справка', () => {
   it('проверка названий не пустая: код читается, лишнего в списках нет', () => {
     expect(Object.keys(SOURCES).length).toBeGreaterThan(50)
     const all = helpSections(PLACEHOLDERS)
-      .flatMap((s) => s.text)
+      .flatMap(sectionParagraphs)
       .join('\n')
     for (const q of [...NOT_IN_CODE, ...Object.keys(IN_CODE_AS)]) expect(all).toContain(`«${q}»`)
   })
@@ -279,13 +384,13 @@ describe('справка', () => {
   it('цифрами в тексте ничего не написано', () => {
     for (const s of helpSections(PLACEHOLDERS)) {
       expect(s.title).not.toMatch(/\d/)
-      for (const p of s.text) expect(p).not.toMatch(/\d/)
+      for (const p of sectionParagraphs(s)) expect(p).not.toMatch(/\d/)
     }
   })
 
   it('каждое число берётся из констант и попадает в текст', () => {
     const all = helpSections(PLACEHOLDERS)
-      .flatMap((s) => s.text)
+      .flatMap(sectionParagraphs)
       .join('\n')
     for (const mark of Object.values(PLACEHOLDERS)) expect(all).toContain(mark)
   })
@@ -427,6 +532,27 @@ describe('справка', () => {
       tokenWarnDays: '30',
       tombstoneDays: '30',
       chartsRounding: 'доли округлены до 25 % (у пар — до 1/6)',
+      // «Пятница у Бори» (Р-131): закуп 1 000 у всех, докуп — тот же закуп, курс 0,5; раунд казино — ставка 100 ₽, пять столов
+      fridayEntries: nb(
+        [
+          'Аня — закуп 1 000, докуп 1 000, выход 3 000',
+          'Боря — закуп 1 000, докуп 1 000, выход 500',
+          'Вера — закуп 1 000, выход 2 000',
+          'Гена — закуп 1 000, выход 500',
+          'Дима — закуп 1 000, выход 1 000',
+        ].join('; '),
+      ),
+      fridaySummary: nb('«игроков 5 · закуплено 7 000 · сходится»'),
+      fridayAnnaOut: nb('3 000'),
+      fridayAnna: nb('+1 000 фишек, +500 ₽'),
+      fridayTotals: nb('Аня +1 000 (+500 ₽), Боря −1 500 (−750 ₽), Вера +1 000 (+500 ₽), Гена −500 (−250 ₽), Дима при своих'),
+      fridayBalance: nb('«Игра сходится: выведено 7 000 из 7 000 фишек»'),
+      fridayShort: nb('«Не хватает 1 000 фишек — у кого-то не записан выход (выведено 6 000 из 7 000 фишек)»'),
+      fridayTransfers: nb('Боря → Аня 500 ₽, Боря → Вера 250 ₽, Гена → Вера 250 ₽'),
+      casinoBankExample: nb('банк — 500 ₽, на стол — 100 ₽'),
+      casinoRoundExample: nb('Аня +100 ₽, Боря −100 ₽, Вера +50 ₽, Гена −50 ₽, Дима при своих'),
+      windowNext: '6',
+      windowTwice: '10',
       bbExample: '42,5 ББ',
     })
   })

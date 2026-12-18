@@ -19,7 +19,7 @@ import { useWhatsNew, WhatsNew } from './screens/WhatsNew'
 import { CHANGES } from './changes'
 
 // Маршруты: #/ — игры, #/game/:id — игра, #/game/:id/deal — казино-стол игры, #/settings — настройки, #/import — из Телеграма, #/players — игроки,
-// #/players/:id — карточка постоянного игрока, #/help — справка, #/poker — покер онлайн,
+// #/players/:id — карточка постоянного игрока, #/help — справка, #/help/:раздел — раздел справки (Р-131), #/poker — покер онлайн,
 // #/poker/:код — стол, #/poker/:код/:игрок/:токен — стол с местом («пересадить»); у обоих в конце может быть
 // ?server=адрес — комната на своём сервере (#83), кривой адрес — экран «ссылка не открывается»,
 // #/poker/local — стол на этом телефоне, #/poker/bots — против ботов, #/poker/trainer — тренажёр,
@@ -33,7 +33,7 @@ type Route =
   | { screen: 'import' }
   | { screen: 'players' }
   | { screen: 'player'; id: string }
-  | { screen: 'help' }
+  | { screen: 'help'; id: string | null }
   | { screen: 'poker' }
   | ({ screen: 'pokerRoom' } & RoomTarget)
   | { screen: 'pokerBadLink'; error: string }
@@ -59,7 +59,8 @@ function parseRoute(hash: string): Route {
   if (path === '/settings') return { screen: 'settings' }
   if (path === '/import') return { screen: 'import' }
   if (path === '/players') return { screen: 'players' }
-  if (path === '/help') return { screen: 'help' }
+  const help = path.match(/^\/help(?:\/([^/]+))?$/)
+  if (help) return { screen: 'help', id: help[1] ? decodeURIComponent(help[1]) : null }
   if (path === '/poker') return { screen: 'poker' }
   return { screen: 'games' }
 }
@@ -118,7 +119,7 @@ function Screen({ route }: { route: Route }) {
     case 'player':
       return <PlayerScreen key={route.id} id={route.id} />
     case 'help':
-      return <HelpScreen />
+      return <HelpScreen id={route.id} />
     case 'poker':
       return <PokerHomeScreen />
     case 'pokerRoom':
