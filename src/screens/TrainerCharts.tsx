@@ -9,8 +9,11 @@ import {
   handText,
   reachedText,
   sharePercentText,
+  situationGroup,
+  situationGroups,
   situationKey,
   situationLabel,
+  situationShort,
   TWELFTHS,
   unpackNode,
   type ChartGrid,
@@ -42,6 +45,7 @@ import { CHARTS_GAME, CHARTS_ROUNDING } from '../calc/trainerView'
 import { deleteChart, listCharts, saveChart } from '../store/db'
 import { useRemoteVersion } from '../sync/instance'
 import { ulid } from '../ulid'
+import { isFolding, loadChartGroups, onlyOpen, saveChartGroups, type FoldingGroup, type OpenChartGroups } from './chartGroups'
 import { download } from './download'
 
 // Строка об источнике — дословно, как требует CC BY 4.0 (решение в #214); на экране рядом с чартами
@@ -538,17 +542,31 @@ function OwnView(props: { chart: OwnChart; onEdit: () => void }) {
   )
 }
 
+// Заголовок группы: слово с дефисом («3-бета») не рвётся на «3-» и «бета» — переносится целиком
+function wholeWords(text: string) {
+  return text.split(' ').map((word, i) => (
+    <span key={i}>
+      {i > 0 && ' '}
+      {word.includes('-') ? <span className="whole-word">{word}</span> : word}
+    </span>
+  ))
+}
+
 type Mode = 'builtin' | 'mine'
 type Editing = { start: ChartDraft; ownId: string | null }
 
 // Вкладка «Чарты» «Тренажёра» (#214, Р-76): набор Leakproof — модуль грузится при первом открытии вкладки
 // (import() в Trainer.tsx), вместе с ним — данные chartsData. Выбор — состояние экрана, не хранится.
+// «Что было до меня» — группами по глубине торгов (#375, Р-133); какие раскрыты — в localStorage (chartGroups.ts).
 // Свои чарты (#215, Р-77) — в IndexedDB (store/db.ts), встроенный набор не меняется
 export function TrainerCharts() {
   const [mode, setMode] = useState<Mode>('builtin')
   const [pos, setPos] = useState<ChartPosition>(CHART_POSITIONS[0])
   const situations = useMemo(() => chartSituations(LEAKPROOF, pos), [pos])
+  const groups = useMemo(() => situationGroups(LEAKPROOF, pos), [pos])
   const [picked, setPicked] = useState(situations[0].index)
+  // В первый раз — раскрыта только группа выбранной ситуации
+  const [openGroups, setOpenGroups] = useState<OpenChartGroups>(() => loadChartGroups() ?? onlyOpen(situationGroup(LEAKPROOF[situations[0].index].line)))
   const [cell, setCell] = useState<number | null>(null)
   const index = situations.some((s) => s.index === picked) ? picked : situations[0].index
   const chart = useMemo(() => unpackNode(LEAKPROOF[index]), [index])
@@ -574,9 +592,23 @@ export function TrainerCharts() {
     void reload()
   }, [remote])
 
+  function changeGroups(next: OpenChartGroups) {
+    setOpenGroups(next)
+    saveChartGroups(next)
+  }
+
+  // Выбор позиции — её первая ситуация; её группа раскрывается, если была свёрнута
   function choosePos(p: ChartPosition) {
+    const first = chartSituations(LEAKPROOF, p)[0].index
     setPos(p)
-    setPicked(chartSituations(LEAKPROOF, p)[0].index)
+    setPicked(first)
+    const g = situationGroup(LEAKPROOF[first].line)
+    if (isFolding(g) && !openGroups[g]) changeGroups({ ...openGroups, [g]: true })
+  }
+
+  // Заголовок группы — свернуть и развернуть; выбранная ситуация и чарт не меняются
+  function toggleGroup(g: FoldingGroup) {
+    changeGroups({ ...openGroups, [g]: !openGroups[g] })
   }
 
   function editBuiltin() {
@@ -651,17 +683,56 @@ export function TrainerCharts() {
               </div>
               <h2>Что было до меня</h2>
               <div className="chart-situations" role="group" aria-label="Что было до меня">
-                {situations.map((s) => (
-                  <button
-                    key={s.index}
-                    type="button"
-                    className={s.index === index ? 'big primary' : 'big'}
-                    aria-pressed={s.index === index}
-                    onClick={() => setPicked(s.index)}
-                  >
-                    {s.label}
-                  </button>
-                ))}
+                {groups.map(({ group, title, situations: list }) => {
+                  // «Никто не входил» — одна кнопка во всю ширину над группами
+                  if (!isFolding(group)) {
+                    return list.map((s) => (
+                      <button
+                        key={s.index}
+                        type="button"
+                        className={s.index === index ? 'big primary chart-sit-wide' : 'big chart-sit-wide'}
+                        aria-pressed={s.index === index}
+                        onClick={() => setPicked(s.index)}
+                      >
+                        {s.label}
+                      </button>
+                    ))
+                  }
+                  const open = openGroups[group]
+                  return (
+                    <div key={group} className="chart-group">
+                      <h3 className="chart-group-title">
+                        <button type="button" className="group-toggle" aria-expanded={open} onClick={() => toggleGroup(group)}>
+                          <span className="grow">{wholeWords(title)}</span>
+                          <span className="muted chart-group-count">{list.length}</span>
+                          <span className="muted" aria-hidden="true">
+                            {open ? '▾' : '▸'}
+                          </span>
+                        </button>
+                      </h3>
+                      {open && (
+                        <div className="chart-sits" role="group" aria-label={title}>
+                          {list.map((s) => {
+                            const short = situationShort(pos, LEAKPROOF[s.index].line)
+                            return (
+                              <button
+                                key={s.index}
+                                type="button"
+                                className={s.index === index ? 'primary' : undefined}
+                                aria-pressed={s.index === index}
+                                aria-label={s.label}
+                                onClick={() => setPicked(s.index)}
+                              >
+                                <span className="chart-sit-pos">{short?.pos}</span>
+                                <span className="chart-sit-note">{short?.note}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
               <p className="muted chart-note">Нет лимпа SB, холодного колла 3-бета, сквиза и раздач втроём.</p>
             </section>

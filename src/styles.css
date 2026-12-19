@@ -1249,16 +1249,58 @@ a.button-link.primary {
   font-size: clamp(0.85rem, 3.6vw, 1.1rem);
 }
 
+/* «Что было до меня» (#375): «Никто не входил» во всю ширину, под ней — группы по глубине торгов */
 .chart-situations {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
-  gap: 0.4rem;
+  gap: 0.25rem;
 }
 
-.chart-situations button {
+.chart-situations > .chart-sit-wide {
   padding: 0.4rem 0.9rem;
   font-size: 1rem;
   text-align: left;
+}
+
+/* Заголовок группы — как раздел «Настроек» (.group-toggle), помельче: он внутри карточки */
+.chart-group-title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.chart-group-title .whole-word {
+  white-space: nowrap;
+}
+
+.chart-group-count {
+  font-weight: 400;
+}
+
+/* Компактные кнопки группы: не меньше трёх в ряд и на 320 px */
+.chart-sits {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 4.5rem), 1fr));
+  gap: 0.4rem;
+  padding: 0.4rem 0 0.5rem;
+}
+
+.chart-sits button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  min-height: 3.25rem;
+  padding: 0.3rem 0.25rem;
+  line-height: 1.15;
+}
+
+.chart-sit-pos {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.chart-sit-note {
+  font-size: 0.85rem;
 }
 
 .chart-note {

@@ -5,6 +5,11 @@ import {
   actionLabel,
   chartLegend,
   chartSituations,
+  situationGroup,
+  situationGroups,
+  situationShort,
+  CHART_GROUPS,
+  CHART_GROUP_TITLES,
   chartsModuleText,
   combosText,
   handStripes,
@@ -117,6 +122,68 @@ describe('чарты: вид экрана', () => {
       { pos: 'SB', bb: 3 },
       { pos: 'BB', bb: null },
     ])
+  })
+
+  it('ситуации группами по глубине торгов (#375): каждая — ровно в одной группе, порядок прежний', () => {
+    const want: Record<string, number[]> = {
+      UTG: [1, 0, 5, 0, 5],
+      HJ: [1, 1, 4, 1, 5],
+      CO: [1, 2, 3, 2, 5],
+      BTN: [1, 3, 2, 3, 3],
+      SB: [1, 4, 1, 4, 5],
+      BB: [0, 5, 0, 5, 5],
+    }
+    const seen = new Set<number>()
+    for (const pos of CHART_POSITIONS) {
+      const groups = situationGroups(LEAKPROOF, pos)
+      const counts = CHART_GROUPS.map((g) => groups.find((x) => x.group === g)?.situations.length ?? 0)
+      expect(counts, pos).toEqual(want[pos])
+      // пустых групп нет, порядок групп — как CHART_GROUPS
+      expect(groups.every((g) => g.situations.length > 0)).toBe(true)
+      expect(groups.map((g) => g.group)).toEqual(CHART_GROUPS.filter((g) => groups.some((x) => x.group === g)))
+      // подряд — ровно chartSituations: ничего не теряется и не повторяется
+      expect(groups.flatMap((g) => g.situations)).toEqual(chartSituations(LEAKPROOF, pos))
+      for (const g of groups) {
+        expect(g.title).toBe(CHART_GROUP_TITLES[g.group])
+        for (const s of g.situations) {
+          expect(seen.has(s.index)).toBe(false)
+          seen.add(s.index)
+        }
+        // внутри группы позиции соперника не повторяются
+        if (g.group === 'none') continue
+        const rivals = g.situations.map((s) => situationShort(pos, LEAKPROOF[s.index].line)!.pos)
+        expect(new Set(rivals).size, `${pos}, ${g.title}`).toBe(rivals.length)
+      }
+    }
+    expect(seen.size).toBe(78)
+    expect(CHART_GROUPS.map((g) => CHART_GROUP_TITLES[g])).toEqual([
+      'Никто не входил',
+      'Против открытия',
+      'Я открылся — против 3-бета',
+      'Я сделал 3-бет — против 4-бета',
+      'Против олл-ина',
+    ])
+    expect(situationGroup('')).toBe('none')
+    expect(situationGroup('CO raise 2.5bb')).toBe('open')
+    expect(situationGroup('BTN raise 2.5bb, BB raise 14bb')).toBe('threeBet')
+    expect(situationGroup('UTG raise 2bb, BTN raise 6bb, UTG raise 16bb')).toBe('fourBet')
+    expect(situationGroup('SB raise 3bb, BB raise 9bb, SB allin')).toBe('allin')
+    expect(situationGroup('SB raise 3bb, BB raise 9bb, SB raise 24bb, BB allin')).toBe('allin')
+  })
+
+  it('компактная кнопка ситуации: позиция соперника и размер или на что олл-ин', () => {
+    expect(situationShort('CO', 'HJ raise 2bb')).toEqual({ pos: 'HJ', note: '2' })
+    expect(situationShort('BTN', 'CO raise 2.5bb')).toEqual({ pos: 'CO', note: '2,5' })
+    expect(situationShort('BTN', 'BTN raise 2.5bb, BB raise 14bb')).toEqual({ pos: 'BB', note: '14' })
+    expect(situationShort('BTN', 'UTG raise 2bb, BTN raise 6bb, UTG raise 16bb')).toEqual({ pos: 'UTG', note: '16' })
+    expect(situationShort('HJ', 'UTG raise 2bb, HJ raise 6bb, UTG allin')).toEqual({ pos: 'UTG', note: 'на 3-бет' })
+    expect(situationShort('SB', 'SB raise 3bb, BB raise 9bb, SB raise 24bb, BB allin')).toEqual({ pos: 'BB', note: 'на 4-бет' })
+    expect(situationShort('UTG', '')).toBeNull()
+    // в группе «Против олл-ина» набора — только «на 3-бет» и «на 4-бет»
+    for (const pos of CHART_POSITIONS) {
+      const allin = situationGroups(LEAKPROOF, pos).find((g) => g.group === 'allin')
+      for (const s of allin?.situations ?? []) expect(['на 3-бет', 'на 4-бет']).toContain(situationShort(pos, LEAKPROOF[s.index].line)!.note)
+    }
   })
 
   it('действия с размером, касание клетки и полосы', () => {

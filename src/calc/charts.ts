@@ -158,6 +158,56 @@ export function chartSituations(pack: ChartPack, actor: ChartPosition): Situatio
   return keyed.map(({ index, label }) => ({ index, label }))
 }
 
+// Группа ситуации по глубине торгов (#375, Р-133): последний ход — олл-ин → allin; иначе по числу ходов линии:
+// 0 — никто не входил, 1 — против открытия, 2 — я открылся, против 3-бета, 3 — я сделал 3-бет, против 4-бета
+export const CHART_GROUPS = ['none', 'open', 'threeBet', 'fourBet', 'allin'] as const
+export type ChartGroup = (typeof CHART_GROUPS)[number]
+
+export const CHART_GROUP_TITLES: Record<ChartGroup, string> = {
+  none: 'Никто не входил',
+  open: 'Против открытия',
+  threeBet: 'Я открылся — против 3-бета',
+  fourBet: 'Я сделал 3-бет — против 4-бета',
+  allin: 'Против олл-ина',
+}
+
+export function situationGroup(line: string): ChartGroup {
+  const steps = lineSteps(line)
+  if (steps.length > 0 && steps[steps.length - 1].bb === null) return 'allin'
+  const group = (['none', 'open', 'threeBet', 'fourBet'] as const)[steps.length]
+  if (!group) throw new Error(`Линия «${line}»: ходов больше, чем групп`)
+  return group
+}
+
+export type SituationGroup = { group: ChartGroup; title: string; situations: Situation[] }
+
+// Ситуации позиции группами по порядку CHART_GROUPS, внутри — порядок chartSituations; пустых групп нет
+export function situationGroups(pack: ChartPack, actor: ChartPosition): SituationGroup[] {
+  const all = chartSituations(pack, actor)
+  return CHART_GROUPS.flatMap((group) => {
+    const situations = all.filter((s) => situationGroup(pack[s.index].line) === group)
+    return situations.length === 0 ? [] : [{ group, title: CHART_GROUP_TITLES[group], situations }]
+  })
+}
+
+// «2,5» — ББ без «ББ»
+function bbNumber(bb: number): string {
+  const tenths = Math.round(bb * 10)
+  return `${formatNumber(Math.trunc(tenths / 10))}${tenths % 10 ? `,${tenths % 10}` : ''}`
+}
+
+// Компактная кнопка ситуации внутри группы (#375): pos — кто ходил последним, note — размер его хода в ББ без «ББ»
+// («2,5», «14»); олл-ин — на что он: «на 3-бет», «на 4-бет» (что сделал я). Никто не входил — null
+export function situationShort(actor: ChartPosition, line: string): { pos: ChartPosition; note: string } | null {
+  const steps = lineSteps(line)
+  const last = steps.at(-1)
+  if (!last) return null
+  if (last.bb !== null) return { pos: last.pos, note: bbNumber(last.bb) }
+  const mine = steps.map((s) => s.pos).lastIndexOf(actor)
+  const note = mine < 0 ? 'олл-ин' : mine === 0 ? 'на открытие' : `на ${mine + 2}-бет`
+  return { pos: last.pos, note }
+}
+
 export type ActionKind = 'fold' | 'call' | 'raise' | 'allin'
 export const actionKind = (a: string): ActionKind => (a.startsWith('raise') ? 'raise' : (a as ActionKind))
 

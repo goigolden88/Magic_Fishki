@@ -596,6 +596,73 @@ async function settingsGroup(d: Device, group: string, open = true): Promise<voi
   throw new Error(`раздел «${group}» не ${open ? 'развернулся' : 'свернулся'}`)
 }
 
+// Группа ситуаций «Чартов» (#375): заголовок — кнопка с названием, числом и ▸ / ▾; свёрнута — раскрыть касанием
+async function chartGroup(d: Device, title: string, open = true): Promise<void> {
+  const started = Date.now()
+  while (Date.now() - started < TIMEOUT) {
+    const state = await d.eval<string>(`(() => {
+      const b = [...document.querySelectorAll('.chart-group-title button.group-toggle')]
+        .find((e) => e.querySelector('.grow').textContent.trim() === ${JSON.stringify(title)})
+      if (!b) return 'нет'
+      if (b.getAttribute('aria-expanded') === ${JSON.stringify(String(open))}) return 'готово'
+      b.click()
+      return 'нажато'
+    })()`).catch(() => 'нет')
+    if (state === 'готово') return
+    await sleep(200)
+  }
+  throw new Error(`группа «${title}» не ${open ? 'раскрылась' : 'свернулась'}`)
+}
+
+// Компактная кнопка ситуации по надписи («BB 14» — позиция соперника и размер)
+async function chartSituation(d: Device, text: string): Promise<void> {
+  const done = await d.eval<boolean>(`(() => {
+    const b = [...document.querySelectorAll('.chart-sits button')]
+      .find((e) => e.offsetParent !== null && e.innerText.replace(/\\s+/g, ' ').trim() === ${JSON.stringify(text)})
+    if (!b) return false
+    b.click()
+    return true
+  })()`)
+  if (!done) throw new Error(`нет кнопки ситуации «${text}»`)
+}
+
+// Карточка выбора «Чартов» (#375): кнопки позиций, групп и ситуаций — от 44 px, надпись внутри, не за краем окна,
+// страница без прокрутки вбок; на 320 px компактные кнопки — не меньше трёх в ряд. На телефоне — на 320, 360, 390 px
+async function chartPickFit(d: Device, where: string): Promise<void> {
+  const phone = d.size.width < 600
+  const widths = phone ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  let checked = 0
+  for (const width of widths) {
+    if (phone) await d.setWidth(width) // каждая ширина — своей: 390 после 360 тоже выставляется
+    const r = await d.eval<{ buttons: number; bad: string[] }>(`(() => {
+      const bad = []
+      const all = [...document.querySelectorAll('.chart-pick button')].filter((b) => b.offsetParent !== null)
+      for (const b of all) {
+        const label = b.innerText.trim().replace(/\\s+/g, ' ')
+        const box = b.getBoundingClientRect()
+        if (b.scrollWidth > b.clientWidth) bad.push('«' + label + '» вылезает: ' + b.scrollWidth + ' из ' + b.clientWidth + ' px')
+        if (box.right > innerWidth + 0.5 || box.left < -0.5) bad.push('«' + label + '» за краем окна')
+        if (box.height < 44) bad.push('«' + label + '» ниже 44 px: ' + Math.round(box.height))
+      }
+      const page = document.documentElement
+      if (page.scrollWidth - page.clientWidth > 0) bad.push('прокрутка вбок: ' + (page.scrollWidth - page.clientWidth) + ' px')
+      if (innerWidth <= 320) {
+        for (const grid of document.querySelectorAll('.chart-sits')) {
+          const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length
+          if (cols < 3) bad.push('«' + grid.getAttribute('aria-label') + '»: в ряд ' + cols + ' кнопки')
+        }
+      }
+      return { buttons: all.length, bad }
+    })()`)
+    checked += r.buttons
+    bad.push(...r.bad.map((line) => `${width} px: ${line}`))
+  }
+  if (phone) await d.setWidth()
+  console.log(`  карточка выбора «Чартов», ${where}: ${checked} замеров на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`карточка выбора «Чартов» не по содержимому (${where}):\n${bad.join('\n')}`)
+}
+
 // Подставной GitHub для снимка «Синхронизация настроена» (#265): до скриптов страницы — выдуманные репо и токен
 // в памяти браузера и fetch, который на api.github.com отвечает как пустой репо с README и принимает коммит;
 // остальные адреса — настоящим fetch. Срок токена — заголовком ответа, как у GitHub
@@ -905,14 +972,25 @@ async function trainerStep(d: Device): Promise<void> {
     await d.waitFor('.deck')
     await d.shot('02d-trenazher-koloda')
     // «Чарты» (#214): BTN против 3-бета BB, касание AKs — доли руки строкой
+    // Ситуации группами (#375): касание заголовка «Я открылся — против 3-бета», затем кнопки «BB 14»
     await d.click('Чарты')
     await d.waitText('Моя позиция')
     await d.click('BTN')
-    await d.click('Я открылся, 3-бет от BB')
-    await d.waitText('Доходит до ситуации')
+    await chartGroup(d, 'Я открылся — против 3-бета')
+    await chartSituation(d, 'BB 14')
+    await d.waitText('BTN: Я открылся, 3-бет от BB')
     await d.eval(`document.querySelector('.chart-cell[aria-label^="AKs:"]').click()`)
     await d.waitText('AKs: ')
+    await chartPickFit(d, 'BTN')
     await d.shot('02e-trenazher-charty')
+    // SB: все группы видны, раскрыта одна — та, что раскрыта на BTN; затем назад к BTN против 3-бета BB
+    await d.click('SB')
+    await d.waitText('SB: Никто не входил')
+    await chartPickFit(d, 'SB')
+    await d.shot('02e2-trenazher-charty-gruppy')
+    await d.click('BTN')
+    await chartSituation(d, 'BB 14')
+    await d.waitText('BTN: Я открылся, 3-бет от BB')
     // Свои чарты (#215): «Изменить» — правка клетки AKs и диапазон текстом на колл, затем «Сохранить как свой»
     await d.click('Изменить')
     await d.waitText('Загрузить текстом')
