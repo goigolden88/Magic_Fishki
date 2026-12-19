@@ -451,6 +451,23 @@ describe('файл-копия формата 6: покер-рум', () => {
     expect(backup.poker.quickRoom?.format).toEqual({ format: 'cash', ante: 0, straddle: true })
   })
 
+  it('«Быстрая комната» со страддлом по желанию (#377) — формат 18, в копии и обратно', () => {
+    expect(BACKUP_FORMAT).toBe(18)
+    const format = { format: 'cash' as const, ante: 0, straddle: 'optional' as const }
+    const optional = { ...POKER, quickRoom: { ...ROOM, format } }
+    const backup = makeBackup([], SETTINGS, NOW, [], {}, {}, undefined, optional)
+    const text = backupText(backup)
+    expect(JSON.parse(text).format).toBe(BACKUP_FORMAT)
+    expect(JSON.parse(text).poker.quickRoom.format).toEqual(format)
+    expect(parse(text)).toEqual({ ok: true, backup })
+  })
+
+  it('копия формата 17 с обязательным страддлом (#222) читается так же — страддл обязательный', () => {
+    const forced = { ...POKER, quickRoom: { ...ROOM, format: { format: 'cash' as const, ante: 0, straddle: true } } }
+    const parsed = parse(JSON.stringify({ ...makeBackup([], SETTINGS, NOW, [], {}, {}, undefined, forced), format: 17 }))
+    expect(parsed.ok && parsed.backup.poker.quickRoom?.format).toEqual({ format: 'cash', ante: 0, straddle: true })
+  })
+
   it('«Быстрая комната» холдема с фикс-лимитом (#334) — формат 13 и новее, в копии и обратно', () => {
     expect(BACKUP_FORMAT).toBeGreaterThanOrEqual(13)
     const fixed = { ...POKER, quickRoom: { ...ROOM, variant: { game: 'holdem' as const, limit: 'fixed' as const } } }
@@ -648,11 +665,11 @@ describe('файл-копия формата 8: свои игры', () => {
   })
 
   it('формат 17 (#341, Р-127): своя игра с «открыть по желанию» — в копии и обратно; копия 16 читается так же', () => {
-    expect(BACKUP_FORMAT).toBe(17)
+    expect(BACKUP_FORMAT).toBeGreaterThanOrEqual(17)
     const game: OwnGame = { ...ownGame('f', 'Холдем с открытием'), hole: 2, fromHand: 'any', reveal: { after: 1, count: 1 }, flipAny: true }
     const backup = withGames([game])
     const text = backupText(backup)
-    expect(JSON.parse(text).format).toBe(17)
+    expect(JSON.parse(text).format).toBe(BACKUP_FORMAT)
     expect(JSON.parse(text).ownGames[0].flipAny).toBe(true)
     expect(parse(text)).toEqual({ ok: true, backup })
     const old = parse(JSON.stringify({ ...withGames([ownGame('a')]), format: 16 }))

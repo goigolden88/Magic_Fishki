@@ -21,7 +21,7 @@ export const BREAK_FORM_DEFAULT: BreakSettings = { every: 60, minutes: 5 }
 export type TournamentForm = {
   format: TableFormat
   ante: string // кэш: анте, фишек; пусто — 0
-  straddle: boolean // кэш: страддл (#222) — UTG ставит 2 ББ вслепую
+  straddle: StraddleChoice // кэш: страддл (#222, #377) — нет, обязательный или по желанию
   buyIn: string // ₽
   scheme: BlindScheme
   growth: string // % за уровень — для «процентов»
@@ -41,6 +41,15 @@ export type TournamentForm = {
   prizes: string[] // свои проценты по местам
 }
 
+// Страддл в форме (#377, Р-135): ряд из трёх кнопок, «Нет» — первая и сначала
+export type StraddleChoice = 'off' | 'forced' | 'optional'
+
+export const STRADDLE_LABELS: [StraddleChoice, string][] = [
+  ['off', 'Нет'],
+  ['forced', 'Обязательный'],
+  ['optional', 'По желанию'],
+]
+
 export const SCHEME_LABELS: [BlindScheme, string][] = [
   ['classic', 'Классика'],
   ['percent', 'Проценты'],
@@ -52,7 +61,7 @@ export function tournamentForm(players: number): TournamentForm {
   return {
     format: 'cash',
     ante: '0',
-    straddle: false,
+    straddle: 'off',
     buyIn: String(t.buyIn),
     scheme: t.scheme,
     growth: String(t.growthPct),
@@ -73,14 +82,18 @@ export function tournamentForm(players: number): TournamentForm {
   }
 }
 
-// Настройки стола, которые задаёт форма «Кэш» / «Турнир»; straddle — только у кэша и только «да» (#222)
+// Настройки стола, которые задаёт форма «Кэш» / «Турнир»; straddle — только у кэша и только true или 'optional'
+// (#222, #377)
 export type FormatSettings = Pick<Settings, 'format' | 'ante' | 'straddle' | 'tournament'>
 
 // Форма из уже разобранного выбора — своя «Быстрая комната» в «Настройках» (Р-62): formSettings вернёт то же
 export function tournamentFormOf(s: FormatSettings, players: number): TournamentForm {
   const base = tournamentForm(players)
   const t = s.tournament
-  if (s.format !== 'tournament' || !t) return { ...base, ante: String(s.ante ?? 0), straddle: s.straddle === true }
+  if (s.format !== 'tournament' || !t) {
+    const straddle: StraddleChoice = s.straddle === true ? 'forced' : s.straddle === 'optional' ? 'optional' : 'off'
+    return { ...base, ante: String(s.ante ?? 0), straddle }
+  }
   return {
     ...base,
     format: 'tournament',
@@ -112,13 +125,14 @@ export function withAddon(form: TournamentForm, on: boolean, stack: string): Tou
   }
 }
 
-// Настройки стола из формы; ошибка — та же строка, что скажет стол. Страддл — полем только когда включён:
-// без него настройки — как до #222
+// Настройки стола из формы; ошибка — та же строка, что скажет стол. Страддл — полем только когда он есть
+// (обязательный — true, по желанию — 'optional', #377): без него настройки — как до #222
 export function formSettings(form: TournamentForm): { ok: true; settings: FormatSettings } | { ok: false; error: string } {
   if (form.format === 'cash') {
     const ante = wholeOf(form.ante)
     if (ante === null) return { ok: false, error: 'Анте — целое число фишек, не меньше нуля' }
-    return { ok: true, settings: { format: 'cash', ante, ...(form.straddle ? { straddle: true } : {}) } }
+    const straddle = form.straddle === 'forced' ? { straddle: true } : form.straddle === 'optional' ? { straddle: 'optional' as const } : {}
+    return { ok: true, settings: { format: 'cash', ante, ...straddle } }
   }
   const buyIn = wholeOf(form.buyIn)
   if (buyIn === null || buyIn === 0) return { ok: false, error: 'Бай-ин — целое число рублей больше нуля' }

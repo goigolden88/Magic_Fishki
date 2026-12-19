@@ -82,7 +82,9 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 //      dealVote (участник — «да» или «нет») и dealCancel (предложивший или ведущий); поля стола dealVote (идущее
 //      голосование: участники, доли, срок, ответы) и dealResult (отказ — чей или не ответили), поле часов
 //      tournament.deal (сделка состоялась: участники и доли, ₽)
-export const PROTOCOL_VERSION = 43
+// 44 — страддл по желанию (#377, Р-135): settings.straddle — ещё и 'optional', поле игрока straddleNext и сообщение
+//      straddleNext (игрок за себя, ведущий за любого — playerId). Телефон до 44 'optional' счёл бы обязательным
+export const PROTOCOL_VERSION = 44
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 
@@ -129,6 +131,8 @@ export type ClientBody =
   // 'post' — «Поставить BB и играть», 'wait' — «Ждать свой BB»; не нужен — не смотрится
   | { type: 'sitOut'; sittingOut: boolean; playerId?: string; back?: 'post' | 'wait' }
   | { type: 'sitOutBB'; on: boolean } // кэш (#323): «Отойду перед своим BB» — отметка (on) или снять
+  // кэш, стол «по желанию» (#377): «Страддл в мою раздачу UTG» — отметка (on) или снять; за другого — ведущий
+  | { type: 'straddleNext'; on: boolean; playerId?: string }
   | { type: 'moveSeat'; seat: number; playerId?: string } // пересесть на свободное место между раздачами; за другого — ведущий
   | { type: 'shuffleSeats' } // ведущий, между раздачами (турнир — до старта): перемешать места и разыграть кнопку (#316)
   | { type: 'remove'; playerId: string } // ведущий: убрать игрока со стола

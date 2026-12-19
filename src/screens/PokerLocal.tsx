@@ -51,6 +51,7 @@ import {
   PokerTable,
   PotList,
   ShuffleField,
+  StraddleNextButton,
   useLookVersion,
 } from './PokerRoom'
 import { TableInfo } from './GameRules'
@@ -572,6 +573,13 @@ function PlayerList({ table, view: v, amounts, apply }: { table: TableState; vie
                 </form>
                 {hand !== null && <p className="muted">Стек правится между раздачами</p>}
                 {p.chips !== p.buyIn && <p className="muted">Итог сейчас: {formatChips(p.chips - p.buyIn, true)}</p>}
+                {/* Страддл по желанию (#377): ведущий отмечает за игрока */}
+                {v.canStraddle && (
+                  <StraddleNextButton
+                    on={p.straddleNext === true}
+                    onToggle={(on) => apply((t, now) => hostDo(t, { type: 'straddleNext', on, playerId: p.id }, now))}
+                  />
+                )}
                 <button
                   type="button"
                   className="big wide"

@@ -19,6 +19,7 @@ import {
   hiddenOf,
   HOST_TAKEOVER_MS,
   returnOwesBB,
+  straddleOptional,
   waitingRebuy,
   type AutoStart,
   type HandRecord, type HandResult, type TableState } from '../poker/table'
@@ -88,6 +89,8 @@ export type SeatView = {
   sitOutBB: boolean
   waitBB: boolean
   postBB: boolean
+  // Отметил «Страддл в мою раздачу UTG» (#377, стол «по желанию»); нет — false
+  straddleNext: boolean
   outMark: string | null // пометка у места: «пропуск», «ждёт BB» (кэш), «отошёл» (турнир); играет — null
   turnLeft: number | null // чей ход и таймер идёт — сколько секунд осталось
   turnBank: boolean // чей ход, и идёт его запас (#223): turnLeft — секунды запаса; чужой запас, пока не тратится, не виден
@@ -247,8 +250,12 @@ export type TableView = {
   myBank: number | null
   nextHandLeft: number | null // секунд до раздачи «сама»; не начнётся сама — null
   ante: number // анте с каждого: в раздаче — её, между раздачами — следующей; 0 — нет
-  // Страддл (#222): в раздаче — её (у UTG не хватило — 0), между раздачами — 2 ББ следующей, если он у стола; нет — 0
+  // Страддл (#222): в раздаче — её (у UTG не хватило — 0), между раздачами — 2 ББ следующей, если он у стола
+  // обязательный; по желанию (#377) и нет — 0
   straddle: number
+  // Можно отмечать «Страддл в мою раздачу UTG» (#377, Р-135): кэш и стол «по желанию». По нему экраны показывают
+  // кнопку у игрока и у ведущего в управлении столом
+  canStraddle: boolean
   bb: number // большой блайнд: в раздаче — её, между раздачами — следующей; для показа сумм в ББ (Р-62)
   tournament: TournamentView | null // кэш — null
   cooler: Cooler | null // между раздачами — кулер прошлой (#262, coolerOf): у мест победителя и проигравшего; иначе null
@@ -345,6 +352,7 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
         sitOutBB: p.sitOutBB === true,
         waitBB: p.waitBB === true,
         postBB: p.postBB === true,
+        straddleNext: p.straddleNext === true,
         outMark: !p.sittingOut ? null : table.settings.format === 'tournament' ? 'отошёл' : p.waitBB ? 'ждёт BB' : 'пропуск',
         turnLeft: hand !== null && index !== -1 && index === hand.toAct ? turnLeft : null,
         turnBank: hand !== null && index !== -1 && index === hand.toAct && turnBank,
@@ -430,7 +438,8 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
     myBank: table.settings.timeBank && table.players.some((p) => p.id === meId) ? Math.ceil(bankOf(table, meId) / 1000) : null,
     nextHandLeft: !hand && typeof table.nextHandAt === 'number' ? secondsLeft(table.nextHandAt, now) : null,
     ante: hand ? (hand.ante ?? 0) : (tournament?.blinds.ante ?? table.settings.ante ?? 0),
-    straddle: hand ? (hand.straddle ?? 0) : table.settings.straddle && table.settings.format !== 'tournament' ? 2 * table.settings.bb : 0,
+    straddle: hand ? (hand.straddle ?? 0) : table.settings.straddle === true && table.settings.format !== 'tournament' ? 2 * table.settings.bb : 0,
+    canStraddle: straddleOptional(table.settings),
     bb: hand ? hand.bb : (tournament?.blinds.bb ?? table.settings.bb),
     tournament,
     // Борды игры (#337) — кулер и особая рука считают один борд: у таких раздач их нет (coolerOf, riverSpecial)

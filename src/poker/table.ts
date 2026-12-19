@@ -24,7 +24,7 @@ import {
   type Reveal,
 } from './game'
 import { closedOf, PICK_MS, PICK_WAIT, pickError, type CardPick } from './cardPick'
-import { act, awardPots, awardRuns, dealOrder, dealStreet, pickAhead, picking, startHand, type Hand, type HandLogEntry } from './hand'
+import { act, awardPots, awardRuns, dealOrder, dealStreet, pickAhead, picking, startHand, utgOf, type Hand, type HandLogEntry } from './hand'
 import { addHand, type Hud } from './hud'
 import { isOwnGameId, ownGameDef, ownGamesError, type OwnGame, type TableGameId } from './ownGame'
 import { isMixShare, MIX_VOTE_MS, mixPasses, type MixResult, type MixShare, type MixVote } from './mix'
@@ -77,8 +77,9 @@ export type Settings = {
   format?: TableFormat
   ante?: number // анте кэша с каждого, фишек; 0 — нет
   // Страддл кэша (#222, Р-91): UTG каждую раздачу вслепую ставит 2 ББ; задаётся только при создании стола.
-  // В турнире не действует; у столов до него поля нет — без страддла
-  straddle?: boolean
+  // В турнире не действует; у столов до него поля нет — без страддла. Р-135 (#377): true — обязательный (как было),
+  // 'optional' — по желанию: ставит UTG, отметивший «Страддл в мою раздачу UTG» (straddleNext); false — нет
+  straddle?: StraddleMode
   tournament?: TournamentSettings // структура турнира; есть, когда format — 'tournament'
   // HUD вечера (#79): true — видят все, иначе каждый только свой. У столов до него поля нет — только свой
   publicHud?: boolean
@@ -145,6 +146,14 @@ export type MuckVote = {
 }
 
 export type TableFormat = 'cash' | 'tournament'
+
+// Страддл кэша (Р-91, Р-135): true — обязательный, 'optional' — по желанию, false (или нет поля) — нет
+export type StraddleMode = boolean | 'optional'
+
+// Страддл стола «по желанию» (#377): только кэш; турнир его не знает
+export function straddleOptional(settings: Settings): boolean {
+  return settings.format !== 'tournament' && settings.straddle === 'optional'
+}
 
 export type AutoStart = 'off' | 'fast' | 'medium' | 'slow'
 
@@ -237,6 +246,9 @@ export type TablePlayer = {
   outAt?: number
   waitBB?: true
   postBB?: true
+  // Страддл «по желанию» (#377, Р-135): «Страддл в мою раздачу UTG» — в ближайшей обычной раздаче, где он UTG,
+  // ставит 2 ББ вслепую (start); после неё отметка снята. У столов до него поля нет — нет
+  straddleNext?: true
 }
 
 export type ChipLogEntry =
@@ -583,6 +595,7 @@ function goOut(state: TableState, p: TablePlayer): void {
   delete p.sitOutBB
   delete p.postBB
   delete p.waitBB
+  delete p.straddleNext
   if (!was || typeof p.outAt !== 'number') p.outAt = state.handCount
 }
 
@@ -804,6 +817,11 @@ function apply(state: TableState, from: string, msg: ClientBody, now: number, de
     }
     case 'sitOutBB':
       return markBB(state, me, msg.on)
+    case 'straddleNext': {
+      const id = msg.playerId ?? from
+      if (id !== from && !isHost) return hostOnly
+      return markStraddle(state, id, msg.on)
+    }
     case 'moveSeat': {
       const id = msg.playerId ?? from
       if (id !== from && !isHost) return hostOnly
@@ -890,6 +908,19 @@ function markBB(state: TableState, me: TablePlayer, on: unknown): string | null 
   if (on && me.sittingOut) return 'Вы уже пропускаете раздачи'
   if (on) me.sitOutBB = true
   else delete me.sitOutBB
+  return null
+}
+
+// «Страддл в мою раздачу UTG» (#377, Р-135; кэш, стол «по желанию»): игрок — за себя, ведущий — за любого.
+// Ставится и снимается когда угодно, в раздаче — со следующей; снимает её start (раздача, где он UTG) и goOut
+function markStraddle(state: TableState, id: string, on: unknown): string | null {
+  if (state.settings.format === 'tournament') return 'В турнире страддла нет'
+  if (!straddleOptional(state.settings)) return 'Страддл за этим столом — не по желанию'
+  if (typeof on !== 'boolean') return 'Неизвестное сообщение — обновите приложение'
+  const p = state.players.find((x) => x.id === id)
+  if (!p) return 'Такого игрока нет за столом'
+  if (on) p.straddleNext = true
+  else delete p.straddleNext
   return null
 }
 
@@ -1050,7 +1081,12 @@ function start(state: TableState, deck: Card[] | undefined, now: number): string
   // Докрутка прошлой (#297) — только до начала следующей: колода та же по составу, её карт в ходе раздачи телефону не слать
   if (state.lastHand) delete state.lastHand.runout
   const { sb, bb, ante } = blindsNow(state, now)
-  const straddle = state.settings.format !== 'tournament' && state.settings.straddle === true
+  // Страддл (#377, Р-135): обязательный — у каждого UTG; по желанию — если UTG отметил. В обычной раздаче отметка UTG
+  // снята, поставил он или нет (шанс этой прошёл); вдвоём UTG нет, бомб-пот — отметки ждут следующей обычной
+  const utg = n >= 3 && !bomb ? playing[utgOf(n, button)] : undefined
+  const cash = state.settings.format !== 'tournament'
+  const straddle = cash && (state.settings.straddle === true || (straddleOptional(state.settings) && utg?.straddleNext === true))
+  if (utg) delete utg.straddleNext
   const limit = limitFor(state.settings)
   state.hand = startHand(state.handCount, playing, button, sb, bb, deal, ante, limit, straddle, posts, bomb ? bomb.bb * bb : 0)
   return null
@@ -2036,7 +2072,9 @@ function settingsError(s: Settings): string | null {
     return 'Рубашка карт — классика, синяя, зелёная или гео'
   }
   if (s.ante !== undefined && (!Number.isInteger(s.ante) || s.ante < 0)) return 'Анте — целое число фишек, не меньше нуля'
-  if (s.straddle !== undefined && typeof s.straddle !== 'boolean') return 'Страддл — включён или выключен'
+  if (s.straddle !== undefined && typeof s.straddle !== 'boolean' && s.straddle !== 'optional') {
+    return 'Страддл — нет, обязательный или по желанию'
+  }
   if (s.publicHud !== undefined && typeof s.publicHud !== 'boolean') return 'HUD видят — все или каждый только свою'
   if (s.liveHand !== undefined && typeof s.liveHand !== 'boolean') return 'Ход раздачи по касанию банка — включён или выключен'
   if (s.closed !== undefined && typeof s.closed !== 'boolean') return 'Стол — открыт или закрыт'

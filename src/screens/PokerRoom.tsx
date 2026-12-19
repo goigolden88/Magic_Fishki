@@ -2549,8 +2549,28 @@ function MyCard({ room, table, view: v, amounts }: { room: Room; table: TableSta
           Попросить докуп
         </button>
       )}
+      {v.canStraddle && !me.sittingOut && (
+        <StraddleNextButton on={me.straddleNext} mine onToggle={(on) => room.send({ type: 'straddleNext', on })} />
+      )}
       <SitOutButtons room={room} me={me} owes={v.backOwesBB} />
     </section>
+  )
+}
+
+// Страддл по желанию (#377, Р-135): «Страддл в мою раздачу UTG» — переключатель (нажат — primary). mine — у себя в «Мои
+// фишки»; иначе — ведущий за игрока в управлении столом или на столе на одном телефоне
+export function StraddleNextButton({ on, mine, onToggle }: { on: boolean; mine?: boolean; onToggle: (on: boolean) => void }) {
+  return (
+    <>
+      <button type="button" className={on ? 'big primary wide' : 'big wide'} aria-pressed={on} onClick={() => onToggle(!on)}>
+        Страддл в мою раздачу UTG
+      </button>
+      {on && (
+        <p className="muted">
+          {mine ? 'В ближайшей раздаче, где вы UTG, — страддл 2 ББ вслепую' : 'В ближайшей раздаче, где игрок UTG, — страддл 2 ББ вслепую'}
+        </p>
+      )}
+    </>
   )
 }
 
@@ -2811,6 +2831,12 @@ function HostCard(props: {
                     {hand !== null && <p className="muted">Стек правится между раздачами</p>}
                     {p.chips !== p.buyIn && <p className="muted">Итог сейчас: {formatChips(p.chips - p.buyIn, true)}</p>}
                   </>
+                )}
+                {v.canStraddle && (
+                  <StraddleNextButton
+                    on={p.straddleNext === true}
+                    onToggle={(on) => room.send({ type: 'straddleNext', on, playerId: p.id })}
+                  />
                 )}
                 <button
                   type="button"

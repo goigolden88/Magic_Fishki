@@ -1,9 +1,10 @@
 // Страддл (#222, Р-91): UTG после блайндов вслепую ставит 2 ББ, ходит до флопа последним и может повысить
 import { describe, expect, it } from 'vitest'
+import { deckFor, HOLDEM_GAME } from './game'
 import { potLimit } from './hand'
 import { PROTOCOL_VERSION, type ClientBody } from './protocol'
 import { createTable, handle, type TableState } from './table'
-import { allin, award, call, check, fold, MODES, newTable, play, raise, start } from './testing'
+import { allin, award, call, check, fold, MODES, newTable, play, raise, start, type Step } from './testing'
 import { DEFAULT_TOURNAMENT } from './tournament'
 
 const toAct = (s: TableState) => (s.hand && s.hand.toAct >= 0 ? s.hand.seats[s.hand.toAct].id : null)
@@ -170,7 +171,143 @@ describe('страддл: настройка стола', () => {
     expect(s.hand?.log.some((e) => e.type === 'straddle')).toBe(false)
   })
 
-  it('не «да» и не «нет» — отказ при создании', () => {
-    expect(createTable('p0', 'P0', { straddle: 'да' } as never, 0)).toEqual({ ok: false, error: 'Страддл — включён или выключен' })
+  it('не «нет», не «обязательный» и не «по желанию» — отказ при создании', () => {
+    const error = 'Страддл — нет, обязательный или по желанию'
+    for (const straddle of ['да', 'forced', 1]) expect(createTable('p0', 'P0', { straddle } as never, 0)).toEqual({ ok: false, error })
+    expect(createTable('p0', 'P0', { straddle: 'optional' }, 0)).toMatchObject({ ok: true, state: { settings: { straddle: 'optional' } } })
+  })
+})
+
+// Страддл по желанию (#377, Р-135): отметка «Страддл в мою раздачу UTG» — в ближайшей раздаче, где он UTG
+const OPTIONAL = { straddle: 'optional' as const }
+const mark = (from: string, on = true, playerId?: string): Step => ({
+  from,
+  msg: { type: 'straddleNext', on, ...(playerId !== undefined ? { playerId } : {}) },
+})
+const marked = (s: TableState, id: string) => s.players.find((p) => p.id === id)?.straddleNext
+const PHONES = deckFor(HOLDEM_GAME)
+// Раздача до конца: ходящие по очереди сбрасывают, банк последнему (живые карты — ведущий p0 отдаёт его сам)
+function foldOut(s: TableState, rt: boolean): TableState {
+  let t = s
+  while (t.hand && t.hand.toAct !== -1) t = play(t, [fold(t.hand.seats[t.hand.toAct].id)], rt)
+  if (t.hand && t.settings.cards !== 'phones') {
+    const left = t.hand.seats.filter((x) => !x.folded).map((x) => x.id)
+    t = play(t, [award('p0', [left])], rt)
+  }
+  return t
+}
+
+describe.each(MODES)('страддл по желанию — %s', (_, rt) => {
+  it('без отметок страддла нет ни у кого', () => {
+    let s = newTable(ids(4), OPTIONAL)
+    for (let k = 0; k < 4; k++) {
+      s = play(s, [start('p0')], rt)
+      expect(s.hand?.straddle).toBeUndefined()
+      expect(s.hand?.currentBet).toBe(10)
+      s = foldOut(s, rt)
+    }
+  })
+
+  it('отметка у UTG — 2 ББ, ходит последним; отметка снята', () => {
+    const s = play(newTable(ids(4), OPTIONAL), [mark('p3'), start('p0')], rt)
+    expect(s.hand?.straddle).toBe(20)
+    expect(s.hand?.log).toEqual([{ street: 'preflop', playerId: 'p3', type: 'straddle', bet: 20, allIn: false }])
+    expect(toAct(s)).toBe('p0')
+    expect(marked(s, 'p3')).toBeUndefined()
+    const called = play(s, ['p0', 'p1', 'p2'].map(call), rt)
+    expect(called.hand?.stage).toBe('preflop')
+    expect(toAct(called)).toBe('p3')
+  })
+
+  it('отметка у не-UTG — ждёт до раздачи, где он UTG', () => {
+    let s = play(newTable(ids(4), OPTIONAL), [mark('p1'), start('p0')], rt)
+    // Кнопка p0 — UTG p3; p1 ждёт
+    expect(s.hand?.straddle).toBeUndefined()
+    expect(marked(s, 'p1')).toBe(true)
+    s = foldOut(s, rt)
+    // Кнопка p1 — UTG p0; кнопка p2 — UTG p1
+    s = play(s, [start('p0')], rt)
+    expect(s.hand?.straddle).toBeUndefined()
+    expect(marked(s, 'p1')).toBe(true)
+    s = play(foldOut(s, rt), [start('p0')], rt)
+    expect(s.hand?.log).toEqual([{ street: 'preflop', playerId: 'p1', type: 'straddle', bet: 20, allIn: false }])
+    expect(marked(s, 'p1')).toBeUndefined()
+    // Следующая — снова без страддла
+    s = play(foldOut(s, rt), [start('p0')], rt)
+    expect(s.hand?.straddle).toBeUndefined()
+  })
+
+  it('отметка во время раздачи — со следующей; снять можно когда угодно', () => {
+    let s = play(newTable(ids(4), OPTIONAL), [start('p0'), mark('p0')], rt)
+    expect(s.hand?.straddle).toBeUndefined()
+    expect(marked(s, 'p0')).toBe(true)
+    s = play(foldOut(s, rt), [start('p0')], rt)
+    expect(s.hand?.log).toEqual([{ street: 'preflop', playerId: 'p0', type: 'straddle', bet: 20, allIn: false }])
+    const off = play(newTable(ids(4), OPTIONAL), [mark('p3'), mark('p3', false), start('p0')], rt)
+    expect(off.hand?.straddle).toBeUndefined()
+    expect(marked(off, 'p3')).toBeUndefined()
+  })
+
+  it('у UTG с отметкой меньше 2 ББ — страддла нет, отметка снята', () => {
+    const s = play(newTable(ids(4), OPTIONAL, { p3: 19 }), [mark('p3'), start('p0')], rt)
+    expect(s.hand?.straddle).toBeUndefined()
+    expect(s.hand?.currentBet).toBe(10)
+    expect(toAct(s)).toBe('p3')
+    expect(marked(s, 'p3')).toBeUndefined()
+  })
+
+  it('вдвоём UTG нет — страддла нет, отметка ждёт', () => {
+    const s = play(newTable(['p0', 'p1'], OPTIONAL), [mark('p0'), mark('p1'), start('p0')], rt)
+    expect(s.hand?.straddle).toBeUndefined()
+    expect(marked(s, 'p0')).toBe(true)
+    expect(marked(s, 'p1')).toBe(true)
+  })
+
+  it('бомб-пот отметку не трогает — страддл в следующей обычной', () => {
+    const settings = { ...OPTIONAL, cards: 'phones' as const, bombPot: { bb: 2, every: 0, boards: 1 } }
+    let s = play(newTable(ids(4), settings), [mark('p3'), { from: 'p0', msg: { type: 'bombNext', on: true } }, start('p0', PHONES)], rt)
+    expect(s.hand?.bomb).toBe(20)
+    expect(marked(s, 'p3')).toBe(true)
+    // Кнопка в бомб-поте не двигается: следующая обычная — кнопка p0, UTG p3
+    s = play(foldOut(s, rt), [start('p0', PHONES)], rt)
+    expect(s.hand?.bomb).toBeUndefined()
+    expect(s.hand?.log.find((e) => e.type === 'straddle')).toMatchObject({ playerId: 'p3', bet: 20 })
+    expect(marked(s, 'p3')).toBeUndefined()
+  })
+
+  it('встал из-за стола — отметка снята', () => {
+    const s = play(newTable(ids(4), OPTIONAL), [mark('p3'), { from: 'p3', msg: { type: 'sitOut', sittingOut: true } }], rt)
+    expect(marked(s, 'p3')).toBeUndefined()
+  })
+
+  it('ведущий ставит и снимает за игрока; игрок за другого — отказ; нет такого игрока — отказ', () => {
+    const s = play(newTable(ids(4), OPTIONAL), [mark('p0', true, 'p3')], rt)
+    expect(marked(s, 'p3')).toBe(true)
+    expect(play(s, [start('p0')], rt).hand?.straddle).toBe(20)
+    expect(marked(play(s, [mark('p0', false, 'p3')], rt), 'p3')).toBeUndefined()
+    expect(tryMsg(s, 'p1', { type: 'straddleNext', on: true, playerId: 'p2' })).toEqual({ ok: false, error: 'Это может только ведущий' })
+    expect(tryMsg(s, 'p0', { type: 'straddleNext', on: true, playerId: 'x' })).toEqual({ ok: false, error: 'Такого игрока нет за столом' })
+  })
+})
+
+describe('страддл по желанию: где отметки нет', () => {
+  const msg: ClientBody = { type: 'straddleNext', on: true }
+
+  it('турнир — отказ', () => {
+    const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 500, levelMinutes: 10 }
+    const s = newTable(ids(4), { format: 'tournament', straddle: 'optional', tournament })
+    expect(tryMsg(s, 'p1', msg)).toEqual({ ok: false, error: 'В турнире страддла нет' })
+  })
+
+  it('стол без «по желанию» (нет или обязательный) — отказ', () => {
+    for (const settings of [{}, { straddle: false }, { straddle: true }]) {
+      expect(tryMsg(newTable(ids(4), settings), 'p1', msg)).toEqual({ ok: false, error: 'Страддл за этим столом — не по желанию' })
+    }
+  })
+
+  it('обязательный и старое straddle: true — как раньше, отметки не нужны', () => {
+    const s = play(newTable(ids(4), { straddle: true }), [start('p0')], false)
+    expect(s.hand?.straddle).toBe(20)
+    expect(s.hand?.log).toEqual([{ street: 'preflop', playerId: 'p3', type: 'straddle', bet: 20, allIn: false }])
   })
 })
