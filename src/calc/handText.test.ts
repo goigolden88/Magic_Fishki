@@ -332,6 +332,39 @@ describe('страддл (#222): выгрузка и история раздач
   })
 })
 
+describe('рестраддл (#378): выгрузка и история раздачи', () => {
+  // Шестеро, отметки у всех: страддл P3 — 20, рестраддл P4 — 40, P5 — 80, P0 (кнопка) — 160.
+  // P1 повышает до 320, все пас — 160 вернулись P1
+  const players = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5']
+  const marks = players.map((id) => ({ from: id, msg: { type: 'straddleNext' as const, on: true } }))
+  const t = play(newTable(players, { ...PHONES, straddle: 'optional', restraddle: true }), marks, false)
+  const s = play(t, [start('p0', deckFor(HOLDEM_GAME)), raise('p1', 320), ...['p2', 'p3', 'p4', 'p5', 'p0'].map(fold)], false)
+  const hand = s.lastHand as HistoryHand
+  const one = savedHands(roomEvening('KQ7MZP', s, 'p0'), [hand])[0]
+
+  it('строка «posts straddle» на каждое звено, рейз — от последнего', () => {
+    const text = handText(one)
+    expect(text).toContain(
+      'P1: posts small blind 5\nP2: posts big blind 10\nP3: posts straddle 20\nP4: posts straddle 40\nP5: posts straddle 80\nP0: posts straddle 160\n*** HOLE CARDS ***',
+    )
+    expect(text).toContain('P1: raises 160 to 320\nP2: folds\nP3: folds\nP4: folds\nP5: folds\nP0: folds\nUncalled bet (160) returned to P1\nP1 collected 470 from pot')
+  })
+
+  it('история: вся цепочка в шапке, звенья — своими строками, банк префлопа и итог — с ними', () => {
+    const view = historyHandView(one)
+    expect(view.head).toBe('Холдем, без лимита · блайнды 5/10, страддл 20 → 40 → 80 → 160')
+    expect(view.streets[0].moves.slice(0, 5)).toEqual([
+      'P3: страддл 20',
+      'P4: рестраддл 40',
+      'P5: рестраддл 80',
+      'P0: рестраддл 160',
+      'P1: рейз до 320',
+    ])
+    expect(view.streets[0].pot).toBe(5 + 10 + 20 + 40 + 80 + 160)
+    expect(hand.payouts).toEqual({ p1: 470 })
+  })
+})
+
 describe('бомб-пот (#338): выгрузка и история раздачи', () => {
   // Трое, взнос 2 BB = 20 с каждого; блайндов нет. Флоп: P1 ставит 40, P2 и P0 пас — 40 вернулись P1
   const t = newTable(['p0', 'p1', 'p2'], { ...PHONES, bombPot: { bb: 2, every: 1, boards: 1 } })

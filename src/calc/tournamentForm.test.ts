@@ -34,6 +34,21 @@ describe('форма «Кэш» / «Турнир»', () => {
     expect(formSettings({ ...tournamentForm(4), format: 'tournament', straddle: 'optional' })).not.toHaveProperty('settings.straddle')
   })
 
+  it('рестраддл (#378): галочка сначала снята; со страддлом — restraddle: true, туда и обратно; при «Нет» и в турнире — нет', () => {
+    expect(tournamentForm(4).restraddle).toBe(false)
+    for (const straddle of ['forced', 'optional'] as const) {
+      const r = formSettings({ ...tournamentForm(4), straddle, restraddle: true })
+      expect(r).toMatchObject({ ok: true, settings: { format: 'cash', restraddle: true } })
+      if (!r.ok) throw new Error(r.error)
+      expect(tournamentFormOf(r.settings, 4).restraddle).toBe(true)
+      expect(formSettings(tournamentFormOf(r.settings, 4))).toEqual(r)
+    }
+    expect(formSettings({ ...tournamentForm(4), straddle: 'off', restraddle: true })).toEqual({ ok: true, settings: { format: 'cash', ante: 0 } })
+    expect(formSettings({ ...tournamentForm(4), straddle: 'optional' })).not.toHaveProperty('settings.restraddle')
+    expect(formSettings({ ...tournamentForm(4), format: 'tournament', straddle: 'optional', restraddle: true })).not.toHaveProperty('settings.restraddle')
+    expect(tournamentFormOf({ format: 'cash', ante: 0, straddle: 'optional' }, 4).restraddle).toBe(false)
+  })
+
   it('турнир: поля — в настройки; призы по умолчанию — по числу игроков', () => {
     const form = { ...tournamentForm(6), format: 'tournament' as const, buyIn: '1 500', rebuy: true, rebuyLevels: '3' }
     expect(form.prizes).toEqual(['65', '35'])
