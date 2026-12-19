@@ -64,11 +64,11 @@ function pickSettings(x: unknown): Partial<Settings> {
   // game, limit — омаха и пот-лимит (#80); mix, mixAgainst — «Микс» (#166); maxRuns — «Прогнать несколько раз» (#167);
   // timeBank — запас времени (#223); games — свои игры (#224), описания стол проверяет сам (ownGameError);
   // straddle — страддл (#222); liveHand — ход раздачи по касанию банка (#258); muck — мак на вскрытии (#279);
-  // bombPot — бомб-пот (#338), поля и борды на места стол проверяет сам
+  // bombPot — бомб-пот (#338), поля и борды на места стол проверяет сам; restraddle — рестраддл (#378)
   const keys = [
     ...['sb', 'bb', 'startingStack', 'maxSeats', 'rebuyMaxBB', 'cards', 'turnSeconds', 'timeBank', 'autoStart', 'felt', 'cardBack'],
     ...['format', 'ante', 'straddle', 'tournament', 'publicHud', 'liveHand', 'game', 'limit', 'games', 'mix', 'mixAgainst', 'maxRuns'],
-    ...['muck', 'bombPot'],
+    ...['muck', 'bombPot', 'restraddle'],
   ]
   for (const key of keys) {
     if (key in x) out[key] = x[key]

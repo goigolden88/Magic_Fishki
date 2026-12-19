@@ -84,7 +84,9 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 //      tournament.deal (сделка состоялась: участники и доли, ₽)
 // 44 — страддл по желанию (#377, Р-135): settings.straddle — ещё и 'optional', поле игрока straddleNext и сообщение
 //      straddleNext (игрок за себя, ведущий за любого — playerId). Телефон до 44 'optional' счёл бы обязательным
-export const PROTOCOL_VERSION = 44
+// 45 — рестраддл (#378, Р-135): settings.restraddle, в журнале раздачи — запись 'straddle' на каждое звено цепочки;
+//      straddleNext можно и у обязательного страддла с рестраддлом. Телефон до 45 показал бы только первое звено
+export const PROTOCOL_VERSION = 45
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 

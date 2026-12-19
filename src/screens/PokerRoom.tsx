@@ -57,7 +57,9 @@ import {
   type LastHandView,
   type MyHandView,
   type SeatView,
+  type StraddleMark,
   type TableView,
+  straddleLine,
 } from '../calc/pokerView'
 import { showPreActions } from '../calc/preAction'
 import { PreActionsDock, usePreAction } from './PreActions'
@@ -989,8 +991,8 @@ export function blindsLine(table: TableState, v: TableView): string {
         : limit === 'fixed'
           ? `Холдем, ${limitText(limit)} · `
           : ''
-  // Страддл (#222): «Блайнды 5/10 · страддл 20»
-  const straddle = v.straddle > 0 ? ` · страддл ${formatNumber(v.straddle)}` : ''
+  // Страддл (#222): «Блайнды 5/10 · страддл 20»; рестраддл (#378) — «страддл 20 → 40 → 80 → 160» (straddleLine)
+  const straddle = v.straddle.length > 0 ? ` · ${straddleLine(v.straddle)}` : ''
   // Бомб-пот (#339): блайндов в раздаче нет — «Бомб-пот, взнос 20»
   const stakes = hand?.bomb ? `Бомб-пот, взнос ${formatNumber(hand.bomb)}` : `Блайнды ${levelText(blinds)}${straddle}`
   return `${game}${t ? 'Турнир · ' : ''}${stakes}${runs ? ` · ${runs}` : ''}`
@@ -2550,7 +2552,7 @@ function MyCard({ room, table, view: v, amounts }: { room: Room; table: TableSta
         </button>
       )}
       {v.canStraddle && !me.sittingOut && (
-        <StraddleNextButton on={me.straddleNext} mine onToggle={(on) => room.send({ type: 'straddleNext', on })} />
+        <StraddleNextButton on={me.straddleNext} mine mark={v.straddleMark} onToggle={(on) => room.send({ type: 'straddleNext', on })} />
       )}
       <SitOutButtons room={room} me={me} owes={v.backOwesBB} />
     </section>
@@ -2558,18 +2560,28 @@ function MyCard({ room, table, view: v, amounts }: { room: Room; table: TableSta
 }
 
 // Страддл по желанию (#377, Р-135): «Страддл в мою раздачу UTG» — переключатель (нажат — primary). mine — у себя в «Мои
-// фишки»; иначе — ведущий за игрока в управлении столом или на столе на одном телефоне
-export function StraddleNextButton({ on, mine, onToggle }: { on: boolean; mine?: boolean; onToggle: (on: boolean) => void }) {
+// фишки»; иначе — ведущий за игрока в управлении столом или на столе на одном телефоне. mark (#378) — какая отметка
+// у стола: с рестраддлом подпись говорит и об удвоении; у обязательного с рестраддлом — «Рестраддл в ближайшую раздачу»
+export function StraddleNextButton(props: { on: boolean; mine?: boolean; mark: StraddleMark | null; onToggle: (on: boolean) => void }) {
+  const { on, mine, mark, onToggle } = props
+  const note =
+    mark === 'restraddle'
+      ? mine
+        ? 'Если перед вами страддл — удвоите его вслепую'
+        : 'Если перед игроком страддл — удвоит его вслепую'
+      : mark === 'chain'
+        ? mine
+          ? 'UTG — страддл 2 ББ; если перед вами страддл — удвоите его вслепую'
+          : 'UTG — страддл 2 ББ; если перед игроком страддл — удвоит его вслепую'
+        : mine
+          ? 'В ближайшей раздаче, где вы UTG, — страддл 2 ББ вслепую'
+          : 'В ближайшей раздаче, где игрок UTG, — страддл 2 ББ вслепую'
   return (
     <>
       <button type="button" className={on ? 'big primary wide' : 'big wide'} aria-pressed={on} onClick={() => onToggle(!on)}>
-        Страддл в мою раздачу UTG
+        {mark === 'restraddle' ? 'Рестраддл в ближайшую раздачу' : 'Страддл в мою раздачу UTG'}
       </button>
-      {on && (
-        <p className="muted">
-          {mine ? 'В ближайшей раздаче, где вы UTG, — страддл 2 ББ вслепую' : 'В ближайшей раздаче, где игрок UTG, — страддл 2 ББ вслепую'}
-        </p>
-      )}
+      {on && <p className="muted">{note}</p>}
     </>
   )
 }
@@ -2835,6 +2847,7 @@ function HostCard(props: {
                 {v.canStraddle && (
                   <StraddleNextButton
                     on={p.straddleNext === true}
+                    mark={v.straddleMark}
                     onToggle={(on) => room.send({ type: 'straddleNext', on, playerId: p.id })}
                   />
                 )}

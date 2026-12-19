@@ -462,6 +462,15 @@ describe('файл-копия формата 6: покер-рум', () => {
     expect(parse(text)).toEqual({ ok: true, backup })
   })
 
+  it('«Быстрая комната» с рестраддлом (#378) — в копии и обратно, формат копии прежний (18)', () => {
+    expect(BACKUP_FORMAT).toBe(18)
+    const format = { format: 'cash' as const, ante: 0, straddle: 'optional' as const, restraddle: true as const }
+    const backup = makeBackup([], SETTINGS, NOW, [], {}, {}, undefined, { ...POKER, quickRoom: { ...ROOM, format } })
+    const text = backupText(backup)
+    expect(JSON.parse(text).poker.quickRoom.format).toEqual(format)
+    expect(parse(text)).toEqual({ ok: true, backup })
+  })
+
   it('копия формата 17 с обязательным страддлом (#222) читается так же — страддл обязательный', () => {
     const forced = { ...POKER, quickRoom: { ...ROOM, format: { format: 'cash' as const, ante: 0, straddle: true } } }
     const parsed = parse(JSON.stringify({ ...makeBackup([], SETTINGS, NOW, [], {}, {}, undefined, forced), format: 17 }))
