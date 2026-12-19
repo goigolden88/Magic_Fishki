@@ -146,6 +146,18 @@ describe('HUD вечера: счётчики по ходам раздачи', ()
     const own = awardAll(play(four, [start('p0'), call('p0'), fold('p1'), fold('p2'), raise('p3', 60), fold('p0')], false), ['p3'])
     expect(counts(own, 'p3')).toMatchObject({ vpip: 1, pfr: 1, raises: 1 })
   })
+
+  it('рестраддл (#378) — звенья цепочки не VPIP и не PFR, но во вложенном', () => {
+    // Вчетвером, отметки у всех: страддл p3 — 20, рестраддл p0 (кнопка) — 40. p1 уравнивает, p2 и p3 сбрасывают,
+    // p0 чекает; чек до вскрытия, банк 110 — p1
+    const marks = ['p0', 'p1', 'p2', 'p3'].map((id) => ({ from: id, msg: { type: 'straddleNext' as const, on: true } }))
+    const four = play(newTable(['p0', 'p1', 'p2', 'p3'], { straddle: 'optional', restraddle: true }), marks, false)
+    const steps = [start('p0'), call('p1'), fold('p2'), fold('p3'), check('p0'), ...checkDown(['p1', 'p0'])]
+    const s = awardAll(play(four, steps, false), ['p1'])
+    expect(counts(s, 'p3')).toMatchObject({ hands: 1, vpip: 0, pfr: 0, raises: 0, net: -200 })
+    expect(counts(s, 'p0')).toMatchObject({ hands: 1, vpip: 0, pfr: 0, raises: 0, flops: 1, net: -400 })
+    expect(counts(s, 'p1')).toMatchObject({ vpip: 1, pfr: 0, calls: 1, net: 700 })
+  })
 })
 
 // Банки торгов — все одному или делёж: winners — победители каждого банка

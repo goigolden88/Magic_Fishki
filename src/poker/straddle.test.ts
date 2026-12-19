@@ -1,7 +1,7 @@
 // Страддл (#222, Р-91): UTG после блайндов вслепую ставит 2 ББ, ходит до флопа последним и может повысить
 import { describe, expect, it } from 'vitest'
-import { deckFor, HOLDEM_GAME } from './game'
-import { potLimit } from './hand'
+import { deckFor, HOLDEM_GAME, OMAHA_GAME, SHORT_DECK_GAME } from './game'
+import { potLimit, straddleSeats } from './hand'
 import { PROTOCOL_VERSION, type ClientBody } from './protocol'
 import { createTable, handle, type TableState } from './table'
 import { allin, award, call, check, fold, MODES, newTable, play, raise, start, type Step } from './testing'
@@ -309,5 +309,228 @@ describe('страддл по желанию: где отметки нет', () 
     const s = play(newTable(ids(4), { straddle: true }), [start('p0')], false)
     expect(s.hand?.straddle).toBe(20)
     expect(s.hand?.log).toEqual([{ street: 'preflop', playerId: 'p3', type: 'straddle', bet: 20, allIn: false }])
+  })
+})
+
+// Рестраддл (#378, Р-135): за страддлом UTG по часовой до кнопки отметившиеся удваивают вслепую
+const CHAIN = { straddle: 'optional' as const, restraddle: true as const }
+const links = (s: TableState) => s.hand?.log.filter((e) => e.type === 'straddle').map((e) => [e.playerId, e.bet, e.allIn])
+const markAll = (players: string[]) => players.map((id) => mark(id))
+
+describe('рестраддл: места цепочки', () => {
+  it('от UTG до кнопки, звеньев — играющих минус два', () => {
+    expect(straddleSeats(2, 0)).toEqual([])
+    expect(straddleSeats(3, 0)).toEqual([0])
+    expect(straddleSeats(4, 0)).toEqual([3, 0])
+    expect(straddleSeats(6, 0)).toEqual([3, 4, 5, 0])
+    expect(straddleSeats(9, 0)).toEqual([3, 4, 5, 6, 7, 8, 0])
+    expect(straddleSeats(6, 4)).toEqual([1, 2, 3, 4])
+  })
+})
+
+describe.each(MODES)('рестраддл — %s', (_, rt) => {
+  it('цепочка из одного звена: отметка только у UTG — 2 ББ, как без рестраддла', () => {
+    const s = play(newTable(ids(6), CHAIN), [mark('p3'), start('p0')], rt)
+    expect(links(s)).toEqual([['p3', 20, false]])
+    expect(s.hand?.straddle).toBe(20)
+    expect(toAct(s)).toBe('p4')
+  })
+
+  it('6 за столом, отметки у UTG и двух следующих — 20 → 40 → 80, первым ходит кнопка, круг закрывается на третьем', () => {
+    const s = play(newTable(ids(6), CHAIN), [...markAll(['p3', 'p4', 'p5']), start('p0')], rt)
+    expect(links(s)).toEqual([
+      ['p3', 20, false],
+      ['p4', 40, false],
+      ['p5', 80, false],
+    ])
+    expect(s.hand).toMatchObject({ straddle: 80, currentBet: 80, fullBet: 80, minRaise: 80 })
+    expect(toAct(s)).toBe('p0')
+    const called = play(s, ['p0', 'p1', 'p2', 'p3', 'p4'].map(call), rt)
+    expect(called.hand?.stage).toBe('preflop')
+    expect(toAct(called)).toBe('p5')
+    expect(play(called, [check('p5')], rt).hand?.stage).toBe('flop')
+  })
+
+  it('до самой кнопки: 9 за столом, отметки у всех — семь звеньев 20 → … → 1280, первым ходит малый, последним — кнопка', () => {
+    const players = ids(9)
+    const stacks = Object.fromEntries(players.map((id) => [id, 2000]))
+    const s = play(newTable(players, CHAIN, stacks), [...markAll(players), start('p0')], rt)
+    expect(links(s)).toEqual([
+      ['p3', 20, false],
+      ['p4', 40, false],
+      ['p5', 80, false],
+      ['p6', 160, false],
+      ['p7', 320, false],
+      ['p8', 640, false],
+      ['p0', 1280, false],
+    ])
+    expect(s.hand?.straddle).toBe(1280)
+    expect(toAct(s)).toBe('p1')
+    // Блайнды не ставили — их отметки на месте; поставившие звенья 2 и дальше — без отметки, UTG — тоже
+    expect(['p1', 'p2'].map((id) => marked(s, id))).toEqual([true, true])
+    expect(['p0', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'].map((id) => marked(s, id))).toEqual(Array(7).fill(undefined))
+    const called = play(s, ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'].map(call), rt)
+    expect(toAct(called)).toBe('p0')
+    expect(play(called, [check('p0')], rt).hand?.stage).toBe('flop')
+  })
+
+  it('обрыв на первом без отметки: нет у UTG+1 — одно звено; отметки UTG+2 и UTG+3 остались', () => {
+    const s = play(newTable(ids(6), CHAIN), [...markAll(['p3', 'p5', 'p0']), start('p0')], rt)
+    expect(links(s)).toEqual([['p3', 20, false]])
+    expect(toAct(s)).toBe('p4')
+    expect([marked(s, 'p5'), marked(s, 'p0')]).toEqual([true, true])
+    // UTG без отметки — цепочка не начинается, отметки остальных ждут
+    const none = play(newTable(ids(6), CHAIN), [...markAll(['p4', 'p5']), start('p0')], rt)
+    expect(none.hand?.straddle).toBeUndefined()
+    expect(toAct(none)).toBe('p3')
+    expect([marked(none, 'p4'), marked(none, 'p5')]).toEqual([true, true])
+  })
+
+  it('обрыв на нехватке фишек: у звена 3 меньше 8 ББ — его звена нет, звено 4 не ставится; отметка звена 3 осталась', () => {
+    const s = play(newTable(ids(6), CHAIN, { p5: 79 }), [...markAll(['p3', 'p4', 'p5', 'p0']), start('p0')], rt)
+    expect(links(s)).toEqual([
+      ['p3', 20, false],
+      ['p4', 40, false],
+    ])
+    expect(s.hand?.seats[5].bet).toBe(0)
+    expect(toAct(s)).toBe('p5')
+    expect([marked(s, 'p5'), marked(s, 'p0')]).toEqual([true, true])
+    expect(marked(s, 'p4')).toBeUndefined()
+  })
+
+  it('ровно на звено — олл-ин звеном, следующий удваивает', () => {
+    const s = play(newTable(ids(6), CHAIN, { p5: 80 }), [...markAll(['p3', 'p4', 'p5', 'p0']), start('p0')], rt)
+    expect(links(s)).toEqual([
+      ['p3', 20, false],
+      ['p4', 40, false],
+      ['p5', 80, true],
+      ['p0', 160, false],
+    ])
+    expect(s.hand?.straddle).toBe(160)
+    expect(toAct(s)).toBe('p1')
+    expect(marked(s, 'p5')).toBeUndefined()
+  })
+
+  it('блайнды не участвуют: у SB и BB отметки — цепочка до кнопки без них; втроём — одно звено, вчетвером — два', () => {
+    const six = play(newTable(ids(6), CHAIN), [...markAll(ids(6)), start('p0')], rt)
+    expect(links(six)?.map((x) => x[0])).toEqual(['p3', 'p4', 'p5', 'p0'])
+    expect(toAct(six)).toBe('p1')
+    const three = play(newTable(ids(3), CHAIN), [...markAll(ids(3)), start('p0')], rt)
+    expect(links(three)).toEqual([['p0', 20, false]])
+    expect(toAct(three)).toBe('p1')
+    const four = play(newTable(ids(4), CHAIN), [...markAll(ids(4)), start('p0')], rt)
+    expect(links(four)).toEqual([
+      ['p3', 20, false],
+      ['p0', 40, false],
+    ])
+    expect(toAct(four)).toBe('p1')
+    expect([marked(four, 'p1'), marked(four, 'p2')]).toEqual([true, true])
+  })
+
+  it('игрок не страддлит дважды: у каждого не больше одной записи страддла за раздачу', () => {
+    for (const n of [3, 4, 6, 9]) {
+      const stacks = Object.fromEntries(ids(n).map((id) => [id, 2000]))
+      const s = play(newTable(ids(n), CHAIN, stacks), [...markAll(ids(n)), start('p0')], rt)
+      const who = s.hand!.log.filter((e) => e.type === 'straddle').map((e) => e.playerId)
+      expect(new Set(who).size).toBe(who.length)
+      expect(who.length).toBe(n - 2)
+    }
+  })
+
+  it('минимальный рейз — до удвоенного последнего звена; последний в цепочке может чек', () => {
+    const s = play(newTable(ids(6), CHAIN, { p0: 5000 }), [...markAll(ids(6)), start('p0')], rt)
+    expect(links(s)?.map((x) => x[1])).toEqual([20, 40, 80, 160])
+    expect(tryMsg(s, 'p1', { type: 'act', action: { type: 'raise', to: 319 } })).toEqual({ ok: false, error: 'Минимум — до 320' })
+    expect(play(s, [raise('p1', 320)], rt).hand?.currentBet).toBe(320)
+    const called = play(s, ['p1', 'p2', 'p3', 'p4', 'p5'].map(call), rt)
+    expect(toAct(called)).toBe('p0')
+    expect(play(called, [check('p0')], rt).hand?.stage).toBe('flop')
+  })
+
+  it('поставивший BB вслепую доставляет разницу до своего звена', () => {
+    // p4 вернулся с «Поставить BB и играть»: после блайндов у него 10, звено 2 — до 40
+    const back = [
+      { from: 'p4', msg: { type: 'sitOut', sittingOut: true } },
+      start('p0'),
+    ] as Step[]
+    let s = play(newTable(ids(6), CHAIN), back, rt)
+    s = foldOut(s, rt)
+    s = play(s, [{ from: 'p4', msg: { type: 'sitOut', sittingOut: false, back: 'post' } }, ...markAll(['p4', 'p5']), start('p0')], rt)
+    // Кнопка p1: малый p2, большой p3, UTG p4 (BB вслепую 10 → страддл 20), p5 — 40
+    expect(s.hand?.log.filter((e) => e.type !== 'ante').map((e) => [e.type, e.playerId, e.bet])).toEqual([
+      ['post', 'p4', 10],
+      ['straddle', 'p4', 20],
+      ['straddle', 'p5', 40],
+    ])
+    expect(s.hand?.seats.find((x) => x.id === 'p4')?.committed).toBe(20)
+  })
+
+  it('«Обязательный» с рестраддлом — UTG без отметки, звено 2 по отметке; UTG отметку не теряет', () => {
+    const forced = { straddle: true, restraddle: true as const }
+    const s = play(newTable(ids(6), forced), [...markAll(['p3', 'p4']), start('p0')], rt)
+    expect(links(s)).toEqual([
+      ['p3', 20, false],
+      ['p4', 40, false],
+    ])
+    expect(marked(s, 'p3')).toBe(true)
+    expect(marked(s, 'p4')).toBeUndefined()
+    const bare = play(newTable(ids(6), forced), [start('p0')], rt)
+    expect(links(bare)).toEqual([['p3', 20, false]])
+  })
+
+  it('без рестраддла — как в прошлой задаче: отметки следующих за UTG не ставят и ждут своей раздачи UTG', () => {
+    const s = play(newTable(ids(6), OPTIONAL), [...markAll(['p3', 'p4', 'p5']), start('p0')], rt)
+    expect(links(s)).toEqual([['p3', 20, false]])
+    expect([marked(s, 'p4'), marked(s, 'p5')]).toEqual([true, true])
+  })
+})
+
+describe('рестраддл: лимиты и настройка', () => {
+  it('фикс-лимит — одно звено при отметках у всех', () => {
+    const s = play(newTable(ids(6), { ...CHAIN, limit: 'fixed' }), [...markAll(ids(6)), start('p0')], false)
+    expect(s.hand?.limit).toBe('fixed')
+    expect(links(s)).toEqual([['p3', 20, false]])
+    expect(s.hand?.raises).toBe(2)
+    expect(toAct(s)).toBe('p4')
+    // Отметки остальных ждут
+    expect(['p4', 'p5', 'p0'].map((id) => marked(s, id))).toEqual([true, true, true])
+  })
+
+  it('«Микс» — по лимиту раздачи: фикс — одно звено, без лимита — цепочка', () => {
+    const mix = { ...CHAIN, cards: 'phones' as const, mix: true, limit: 'fixed' as const }
+    const fixed = play(newTable(ids(4), { ...mix, game: 'omaha' }), [...markAll(ids(4)), start('p0', deckFor(OMAHA_GAME))], false)
+    expect(fixed.hand?.limit).toBe('fixed')
+    expect(links(fixed)?.map((x) => x[1])).toEqual([20])
+    const free = play(newTable(ids(4), { ...mix, game: 'shortdeck' }), [...markAll(ids(4)), start('p0', deckFor(SHORT_DECK_GAME))], false)
+    expect(free.hand?.limit).toBeUndefined()
+    expect(links(free)?.map((x) => x[1])).toEqual([20, 40])
+  })
+
+  it('пот-лимит: звенья — ставки круга, минимальный рейз пускается всегда', () => {
+    // 4 за столом: банк 5 + 10 + 20 + 40 = 75; малый: колл 35 → до 40 + 75 + 35 = 150
+    const s = play(newTable(ids(4), { ...CHAIN, game: 'omaha' }), [...markAll(ids(4)), start('p0')], false)
+    expect(s.hand?.limit).toBe('pot')
+    expect(links(s)?.map((x) => x[1])).toEqual([20, 40])
+    expect(potLimit(s.hand!, s.hand!.seats[1])).toBe(150)
+  })
+
+  it('в турнире не действует', () => {
+    const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 500, levelMinutes: 10 }
+    const s = play(newTable(ids(6), { format: 'tournament', straddle: true, restraddle: true, tournament }), [start('p0')], false)
+    expect(s.hand?.log.some((e) => e.type === 'straddle')).toBe(false)
+  })
+
+  it('без страддла — отказ при создании; не true — отказ', () => {
+    for (const settings of [{ restraddle: true }, { straddle: false, restraddle: true }]) {
+      expect(createTable('p0', 'P0', settings as never, 0)).toEqual({ ok: false, error: 'Рестраддл — только вместе со страддлом' })
+    }
+    expect(createTable('p0', 'P0', { straddle: true, restraddle: 'да' } as never, 0)).toEqual({ ok: false, error: 'Рестраддл — включён или нет' })
+    expect(createTable('p0', 'P0', { straddle: true, restraddle: true }, 0)).toMatchObject({ ok: true, state: { settings: { restraddle: true } } })
+  })
+
+  it('отметка: у обязательного с рестраддлом — можно, у обязательного без него — отказ', () => {
+    const msg: ClientBody = { type: 'straddleNext', on: true }
+    expect(tryMsg(newTable(ids(4), { straddle: true, restraddle: true }), 'p1', msg)).toMatchObject({ ok: true })
+    expect(tryMsg(newTable(ids(4), { straddle: true }), 'p1', msg)).toEqual({ ok: false, error: 'Страддл за этим столом — не по желанию' })
   })
 })

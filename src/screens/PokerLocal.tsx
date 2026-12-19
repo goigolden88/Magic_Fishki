@@ -577,6 +577,7 @@ function PlayerList({ table, view: v, amounts, apply }: { table: TableState; vie
                 {v.canStraddle && (
                   <StraddleNextButton
                     on={p.straddleNext === true}
+                    mark={v.straddleMark}
                     onToggle={(on) => apply((t, now) => hostDo(t, { type: 'straddleNext', on, playerId: p.id }, now))}
                   />
                 )}

@@ -98,7 +98,7 @@ export type RoomChoice = {
   timeBank?: number | null
   autoStart: AutoStart
   look: Look
-  format: FormatSettings // кэш — с анте и страддлом (#222; true или 'optional', #377), турнир — со структурой
+  format: FormatSettings // кэш — с анте и страддлом (#222; true или 'optional', #377) и рестраддлом (#378), турнир — со структурой
   publicHud: boolean
   // «Ход раздачи по касанию банка» (#258): false — выкл; нет поля — вкл
   liveHand?: boolean
@@ -283,7 +283,12 @@ export function parseQuickRoom(raw: unknown): QuickRoom | null {
     const straddle = format.straddle
     if (straddle !== undefined && typeof straddle !== 'boolean' && straddle !== 'optional') return null
     const own = straddle === true ? { straddle: true } : straddle === 'optional' ? { straddle: 'optional' as const } : {}
-    f = { format: 'cash', ante: format.ante as number, ...own }
+    // Рестраддл (#378): у выбора до него поля нет — без рестраддла; только вместе со страддлом, без него — не действует.
+    // Приложение до него поле не читает, а комнату не отбрасывает — формат копии прежний
+    const restraddle = format.restraddle
+    if (restraddle !== undefined && restraddle !== true) return null
+    const re = restraddle === true && straddle !== undefined && straddle !== false ? { restraddle: true as const } : {}
+    f = { format: 'cash', ante: format.ante as number, ...own, ...re }
   } else if (format.format === 'tournament') {
     if (tournamentError(format.tournament) !== null) return null
     f = { format: 'tournament', tournament: format.tournament as TournamentSettings }

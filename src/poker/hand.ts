@@ -27,7 +27,8 @@ export type HandSeat = {
 
 // timeout — ход сделан за игрока: время на ход вышло (#75, ставит table.ts).
 // 'ante' — анте в начале раздачи (#78) и взнос бомб-пота (#338): bet — сколько поставил в банк, ставкой круга оно не считается.
-// 'straddle' — страддл UTG после блайндов (#222): bet — его ставка круга, 2 ББ.
+// 'straddle' — страддл UTG после блайндов (#222): bet — его ставка круга, 2 ББ; рестраддл (#378) — запись на каждое
+// звено цепочки по порядку, bet — сумма звена (4, 8, 16 ББ…).
 // 'post' — BB вслепую вернувшегося в кэш (#323, «Поставить BB и играть»), после блайндов: bet — его ставка круга, ББ
 export type HandLogEntry = {
   street: Street
@@ -55,7 +56,7 @@ export type Hand = {
   log: HandLogEntry[]
   cards?: HandCards // карты на телефонах; нет — живые карты (и у раздач до этапа 2)
   limit?: Limit // предел ставки (#80); у раздач до него поля нет — без лимита
-  straddle?: number // страддл этой раздачи (#222), 2 ББ; не было (и у раздач до него) — поля нет
+  straddle?: number // страддл этой раздачи (#222), 2 ББ; с рестраддлом (#378) — сумма последнего звена; не было (и у раздач до него) — поля нет
   // Фикс-лимит (#333): полных ставок на этом круге — ставка и повышения, в потолок (FIXED_CAP); до флопа BB — первая,
   // страддл — вторая; неполный олл-ин не считается. Сброс в nextStreet. Только у раздачи с фикс-лимитом
   raises?: number
@@ -95,8 +96,21 @@ export function utgOf(n: number, button: number): number {
   return (sbIndex + 2) % n
 }
 
+// Места цепочки страддла (#378, Р-135) раздачи на n местах с кнопкой button: от UTG по часовой до кнопки
+// включительно, звеньев — n − 2 (блайнды не участвуют); вдвоём — пусто, втроём — UTG (он же кнопка)
+export function straddleSeats(n: number, button: number): number[] {
+  if (n < 3) return []
+  const utg = utgOf(n, button)
+  return Array.from({ length: n - 2 }, (_, k) => (utg + k) % n)
+}
+
+// Страддл раздачи (#377, #378): forced — UTG ставит звено 1 сам («Обязательный»), иначе — если он в marked;
+// restraddle — дальше по цепочке (straddleSeats) звенья ставят отметившиеся (marked — id игроков).
+// true — обязательный без рестраддла (как до #378), false — страддла нет
+export type StraddleStart = boolean | { forced: boolean; restraddle: boolean; marked: string[] }
+
 // straddle — страддл (#222): UTG после блайндов вслепую ставит 2 ББ, если в раздаче трое и больше
-// и у него на это хватает фишек; posts — вернувшиеся в кэш с «Поставить BB и играть» (#323): после блайндов
+// и у него на это хватает фишек; рестраддл (#378) — следующие по цепочке удваивают (см. ниже); posts — вернувшиеся в кэш с «Поставить BB и играть» (#323): после блайндов
 // доставляют свою ставку круга до ББ вслепую (не хватает — олл-ин тем, что есть), это не ход: в свой ход
 // без повышения — чек. Кому выпал BB — ничего сверх.
 // bomb — бомб-пот (#338, Р-126), взнос с каждого в фишках (0 — обычная раздача): см. startBomb; ante, straddle
@@ -110,7 +124,7 @@ export function startHand(
   deal?: { game: GameDef; deck: Card[]; boards?: number },
   ante = 0,
   limit: Limit = 'nolimit',
-  straddle = false,
+  straddle: StraddleStart = false,
   posts: string[] = [],
   bomb = 0,
 ): Hand {
@@ -171,22 +185,37 @@ export function startHand(
   // Страддл — следующий за ББ (втроём — кнопка): ставка круга и полное повышение — 2 ББ, минимальный
   // рейз — ещё на 2 ББ. Он не ходил, поэтому круг до флопа закрывается на нём: может чек или рейз.
   // Поставил BB вслепую (#323) — доставляет до 2 ББ. В фикс-лимите страддл — первое повышение, рейз после него —
-  // на размер круга (до 3 ББ)
-  const utgIndex = utgOf(n, button)
-  const utg = hand.seats[utgIndex]
-  const amount = 2 * bb
-  if (straddle && n >= 3 && utg.chips >= amount - utg.bet) {
-    put(utg, amount - utg.bet)
-    hand.straddle = amount
-    hand.currentBet = amount
-    hand.fullBet = amount
-    hand.minRaise = limit === 'fixed' ? fixedSize(hand) : amount
-    if (limit === 'fixed') hand.raises = 2
-    hand.log.push({ street: 'preflop', playerId: utg.id, type: 'straddle', bet: amount, allIn: utg.allIn })
-    proceed(hand, (utgIndex + 1) % n)
+  // на размер круга (до 3 ББ).
+  // Рестраддл (#378, Р-135): за UTG по цепочке (straddleSeats) отметившийся ставит вдвое больше прошлого звена
+  // (звено k — 2^k ББ); цепочка обрывается на первом без отметки или без фишек на своё звено целиком (ровно — олл-ин
+  // звеном, дальше идёт). Ставка круга и полное повышение — последнее звено, минимальный рейз — ещё на него; первым
+  // ходит следующий за последним, круг закрывается на последнем. В фикс-лимите рестраддла нет — только звено 1
+  const plan = straddle === true ? { forced: true, restraddle: false, marked: [] } : straddle || null
+  const chain = plan ? straddleSeats(n, button) : []
+  const links = limit === 'fixed' || !plan?.restraddle ? chain.slice(0, 1) : chain
+  let last = -1
+  let amount = 2 * bb
+  for (const [k, i] of links.entries()) {
+    const seat = hand.seats[i]
+    const marked = plan?.marked.includes(seat.id) === true
+    if (!(k === 0 && plan?.forced) && !marked) break
+    if (seat.chips < amount - seat.bet) break
+    put(seat, amount - seat.bet)
+    hand.log.push({ street: 'preflop', playerId: seat.id, type: 'straddle', bet: amount, allIn: seat.allIn })
+    last = i
+    amount *= 2
+  }
+  if (last === -1) {
+    proceed(hand, utgOf(n, button))
     return hand
   }
-  proceed(hand, utgIndex)
+  const top = hand.seats[last].bet
+  hand.straddle = top
+  hand.currentBet = top
+  hand.fullBet = top
+  hand.minRaise = limit === 'fixed' ? fixedSize(hand) : top
+  if (limit === 'fixed') hand.raises = 2
+  proceed(hand, (last + 1) % n)
   return hand
 }
 

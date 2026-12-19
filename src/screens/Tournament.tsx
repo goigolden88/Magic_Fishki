@@ -73,6 +73,13 @@ export function FormatFields(props: { form: TournamentForm; players: number; sta
           {form.straddle === 'optional' && (
             <p className="muted">Кто хочет — отмечает «Страддл в мою раздачу UTG»; в ближайшей раздаче, где он UTG, ставит 2 ББ вслепую.</p>
           )}
+          {/* #378: рестраддл — цепочка удвоений за страддлом до кнопки; только со страддлом и при создании */}
+          {form.straddle !== 'off' && (
+            <label className="check">
+              <input type="checkbox" checked={form.restraddle} onChange={(e) => onChange({ ...form, restraddle: e.target.checked })} />
+              Рестраддл: следующие по кругу до кнопки могут удваивать (4, 8, 16 ББ…)
+            </label>
+          )}
         </>
       ) : (
         <TournamentFields form={form} players={players} stack={stack} onChange={onChange} />

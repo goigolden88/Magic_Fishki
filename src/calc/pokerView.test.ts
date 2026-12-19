@@ -25,6 +25,7 @@ import {
   positionLabels,
   shortHand,
   shortLow,
+  straddleLine,
   tableView,
   toggleWinner,
   tournamentView,
@@ -230,19 +231,54 @@ describe('страддл по желанию за столом (#377, Р-135)', 
 
   it('кнопка — у кэша «по желанию»; между раздачами строка ставок без страддла; отметка — у места', () => {
     const t = newTable(ids, { straddle: 'optional' })
-    expect(tableView(t, 'p1', 0)).toMatchObject({ canStraddle: true, straddle: 0 })
+    expect(tableView(t, 'p1', 0)).toMatchObject({ canStraddle: true, straddleMark: 'utg', straddle: [] })
     const marked = play(t, [{ from: 'p3', msg: { type: 'straddleNext', on: true } }], false)
     expect(tableView(marked, 'p1', 0).seats.find((x) => x.id === 'p3')?.straddleNext).toBe(true)
     expect(tableView(marked, 'p1', 0).seats.find((x) => x.id === 'p2')?.straddleNext).toBe(false)
     // В раздаче — её страддл
-    expect(tableView(play(marked, [start('p0')], false), 'p1', 0).straddle).toBe(20)
+    expect(tableView(play(marked, [start('p0')], false), 'p1', 0).straddle).toEqual([20])
   })
 
   it('обязательный — между раздачами 2 ББ, без кнопки; нет и турнир — без кнопки', () => {
-    expect(tableView(newTable(ids, { straddle: true }), 'p1', 0)).toMatchObject({ canStraddle: false, straddle: 20 })
-    expect(tableView(newTable(ids), 'p1', 0)).toMatchObject({ canStraddle: false, straddle: 0 })
+    expect(tableView(newTable(ids, { straddle: true }), 'p1', 0)).toMatchObject({ canStraddle: false, straddleMark: null, straddle: [20] })
+    expect(tableView(newTable(ids), 'p1', 0)).toMatchObject({ canStraddle: false, straddleMark: null, straddle: [] })
     const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 500, levelMinutes: 10 }
-    expect(tableView(newTable(ids, { format: 'tournament', straddle: 'optional', tournament }), 'p1', 0)).toMatchObject({ canStraddle: false, straddle: 0 })
+    const cup = newTable(ids, { format: 'tournament', straddle: 'optional', restraddle: true, tournament })
+    expect(tableView(cup, 'p1', 0)).toMatchObject({ canStraddle: false, straddleMark: null, straddle: [] })
+  })
+})
+
+describe('рестраддл за столом (#378, Р-135)', () => {
+  const six = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5']
+  const marks = (players: string[]) => players.map((id) => ({ from: id, msg: { type: 'straddleNext' as const, on: true } }))
+
+  it('отметка: по желанию с рестраддлом — «chain», обязательный с рестраддлом — «restraddle» (кнопка есть)', () => {
+    expect(tableView(newTable(six, { straddle: 'optional', restraddle: true }), 'p1', 0)).toMatchObject({ canStraddle: true, straddleMark: 'chain' })
+    expect(tableView(newTable(six, { straddle: true, restraddle: true }), 'p1', 0)).toMatchObject({
+      canStraddle: true,
+      straddleMark: 'restraddle',
+      straddle: [20],
+    })
+  })
+
+  it('в раздаче — суммы всех звеньев по журналу; между раздачами по желанию — пусто', () => {
+    const t = play(newTable(six, { straddle: 'optional', restraddle: true }), marks(six), false)
+    expect(tableView(t, 'p1', 0).straddle).toEqual([])
+    const s = play(t, [start('p0')], false)
+    expect(tableView(s, 'p1', 0).straddle).toEqual([20, 40, 80, 160])
+  })
+
+  it('строка над столом: до четырёх звеньев полностью, пять и больше — первое и последнее', () => {
+    expect(straddleLine([20])).toBe('страддл 20')
+    expect(straddleLine([20, 40, 80, 160])).toBe('страддл 20 → 40 → 80 → 160')
+    expect(straddleLine([20, 40, 80, 160, 320, 640])).toBe('страддл 20 → … → 640')
+    expect(straddleLine([20, 40, 80, 160, 320])).toBe('страддл 20 → … → 320')
+  })
+
+  it('ход раздачи: первое звено — «страддл», дальше — «рестраддл»', () => {
+    const t = play(newTable(six, { straddle: 'optional', restraddle: true }), marks(['p3', 'p4', 'p5']), false)
+    const live = liveHandView(play(t, [start('p0')], false))
+    expect(live?.streets[0].moves).toEqual(['P3: страддл 20', 'P4: рестраддл 40', 'P5: рестраддл 80'])
   })
 })
 

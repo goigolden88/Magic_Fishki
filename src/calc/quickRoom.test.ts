@@ -352,6 +352,20 @@ describe('своя «Быстрая комната» (Р-62)', () => {
     expect(parseQuickRoom({ ...ROOM, format: { format: 'cash', ante: 0, straddle: 'forced' } })).toBeNull()
   })
 
+  it('рестраддл (#378): в комнату и в память; без страддла — не действует; не true — негодно', () => {
+    const room: QuickRoom = { ...ROOM, format: { format: 'cash', ante: 0, straddle: 'optional', restraddle: true } }
+    expect(parseQuickRoom(JSON.parse(JSON.stringify(room)))).toEqual(room)
+    expect(quickRoomSettings(1000, room)).toMatchObject({ straddle: 'optional', restraddle: true })
+    expect(createTable('h', 'H', quickRoomSettings(1000, room), 0)).toMatchObject({ ok: true, state: { settings: { restraddle: true } } })
+    // Выбор до рестраддла — поля нет; без страддла поле не действует
+    expect(parseQuickRoom({ ...ROOM, format: { format: 'cash', ante: 0, straddle: true } })?.format).not.toHaveProperty('restraddle')
+    expect(parseQuickRoom({ ...ROOM, format: { format: 'cash', ante: 0, restraddle: true } })?.format).toEqual({ format: 'cash', ante: 0 })
+    expect(parseQuickRoom({ ...ROOM, format: { format: 'cash', ante: 0, straddle: true, restraddle: 'да' } })).toBeNull()
+    // Форма из выбора — галочка стоит, formSettings возвращает то же
+    expect(tournamentFormOf(room.format, 4).restraddle).toBe(true)
+    expect(formSettings(tournamentFormOf(room.format, 4))).toEqual({ ok: true, settings: room.format })
+  })
+
   it('бомб-пот (#339): сохранили — прочли с ним, в комнату уходит; старая запись без поля — без бомб-пота; негодное — null', () => {
     const room: QuickRoom = { ...ROOM, mix: null, bombPot: { bb: 3, every: 10, boards: 2 } }
     expect(parseQuickRoom(JSON.parse(JSON.stringify(room)))).toEqual(room)

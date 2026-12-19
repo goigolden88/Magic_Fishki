@@ -19,9 +19,11 @@ import {
   hiddenOf,
   HOST_TAKEOVER_MS,
   returnOwesBB,
+  straddleMarkable,
   straddleOptional,
   waitingRebuy,
   type AutoStart,
+  type Settings,
   type HandRecord, type HandResult, type TableState } from '../poker/table'
 import { allInOdds } from './allInOdds'
 import { BOMB_STREET, bombBadge, bombMoves } from './bombPot'
@@ -61,6 +63,23 @@ import type { BetSpot } from './pokerLayout'
 import { PRE_RERAISE, QUICK_BETS_DEFAULT, quickRaises, type QuickBets } from './quickBets'
 
 const NBSP = ' '
+
+// Отметка «Страддл в мою раздачу UTG» стола (#377, #378): см. TableView.straddleMark
+export type StraddleMark = 'utg' | 'chain' | 'restraddle'
+
+export function straddleMarkOf(settings: Settings): StraddleMark | null {
+  if (!straddleMarkable(settings)) return null
+  if (!straddleOptional(settings)) return 'restraddle'
+  return settings.restraddle ? 'chain' : 'utg'
+}
+
+// Страддл в строке над столом (#222, #378): «страддл 20», цепочка до четырёх звеньев — полностью, «страддл 20 → 40 →
+// 80 → 160»; пять и больше — первое и последнее, «страддл 20 → … → 640», чтобы строка на телефоне не росла
+export function straddleLine(links: number[]): string {
+  const text = links.map((x) => formatNumber(x))
+  const shown = text.length > 4 ? [text[0], '…', text[text.length - 1]] : text
+  return `страддл ${shown.join(' → ')}`
+}
 
 export type SeatView = {
   // Карты у места (карты на телефонах): в раздаче — рубашки (null), открытые всем — лицом,
@@ -250,12 +269,16 @@ export type TableView = {
   myBank: number | null
   nextHandLeft: number | null // секунд до раздачи «сама»; не начнётся сама — null
   ante: number // анте с каждого: в раздаче — её, между раздачами — следующей; 0 — нет
-  // Страддл (#222): в раздаче — её (у UTG не хватило — 0), между раздачами — 2 ББ следующей, если он у стола
-  // обязательный; по желанию (#377) и нет — 0
-  straddle: number
-  // Можно отмечать «Страддл в мою раздачу UTG» (#377, Р-135): кэш и стол «по желанию». По нему экраны показывают
-  // кнопку у игрока и у ведущего в управлении столом
+  // Страддл (#222): суммы звеньев цепочки по порядку (рестраддл, #378) — в раздаче её, по записям журнала (у UTG не
+  // хватило — пусто); между раздачами — [2 ББ] следующей, если он у стола обязательный (остальные звенья заранее не
+  // известны); по желанию (#377) и нет — пусто
+  straddle: number[]
+  // Можно отмечать «Страддл в мою раздачу UTG» (#377, Р-135): кэш и стол «по желанию» или обязательный с рестраддлом
+  // (#378). По нему экраны показывают кнопку у игрока и у ведущего в управлении столом
   canStraddle: boolean
+  // Какая отметка (#378): 'utg' — по желанию без рестраддла; 'chain' — по желанию с рестраддлом (и на страддл UTG, и на
+  // звенья); 'restraddle' — обязательный с рестраддлом (только на звенья 2 и дальше); отмечать нельзя — null
+  straddleMark: StraddleMark | null
   bb: number // большой блайнд: в раздаче — её, между раздачами — следующей; для показа сумм в ББ (Р-62)
   tournament: TournamentView | null // кэш — null
   cooler: Cooler | null // между раздачами — кулер прошлой (#262, coolerOf): у мест победителя и проигравшего; иначе null
@@ -438,8 +461,13 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
     myBank: table.settings.timeBank && table.players.some((p) => p.id === meId) ? Math.ceil(bankOf(table, meId) / 1000) : null,
     nextHandLeft: !hand && typeof table.nextHandAt === 'number' ? secondsLeft(table.nextHandAt, now) : null,
     ante: hand ? (hand.ante ?? 0) : (tournament?.blinds.ante ?? table.settings.ante ?? 0),
-    straddle: hand ? (hand.straddle ?? 0) : table.settings.straddle === true && table.settings.format !== 'tournament' ? 2 * table.settings.bb : 0,
-    canStraddle: straddleOptional(table.settings),
+    straddle: hand
+      ? hand.log.filter((e) => e.type === 'straddle').map((e) => e.bet)
+      : table.settings.straddle === true && table.settings.format !== 'tournament'
+        ? [2 * table.settings.bb]
+        : [],
+    canStraddle: straddleMarkable(table.settings),
+    straddleMark: straddleMarkOf(table.settings),
     bb: hand ? hand.bb : (tournament?.blinds.bb ?? table.settings.bb),
     tournament,
     // Борды игры (#337) — кулер и особая рука считают один борд: у таких раздач их нет (coolerOf, riverSpecial)
@@ -932,7 +960,7 @@ function roundsOf(
       rounds.push({ label: BOMB_STREET, moves: [...bombMoves(log, bomb, nameOf, (chips) => stackText(chips, null)), ...after] })
       continue
     }
-    const moves = streetMoves(log, street, reveals, nameOf, (e) => `${nameOf(e.playerId)}: ${moveText(e)}`)
+    const moves = streetMoves(log, street, reveals, nameOf, (e) => `${nameOf(e.playerId)}: ${moveText(e, log)}`)
     if (moves.length > 0) rounds.push({ label: STAGE_LABELS[street], moves })
   }
   return rounds
@@ -1078,7 +1106,8 @@ export function historyHandView(s: SavedHand): HistoryHandView {
   }
 }
 
-// Шапка: «Холдем, без лимита · блайнды 5/10, анте 1»; был страддл (#222) — «…, страддл 20» (из журнала);
+// Шапка: «Холдем, без лимита · блайнды 5/10, анте 1»; был страддл (#222) — «…, страддл 20», с рестраддлом (#378) —
+// «…, страддл 20 → 40 → 80» (из журнала);
 // в турнире — «Турнир · …»; блайнды неизвестны (живые карты в турнире) — без них; бомб-пот (#339) — вместо блайндов
 function headOf(s: SavedHand): string {
   const record = s.hand.record
@@ -1092,11 +1121,12 @@ function headOf(s: SavedHand): string {
   const game = `${own ?? GAME_LABELS[id] ?? GAME_LABELS.holdem}, ${limitText(limit)}${hiLo}`
   const blinds = record ? { sb: record.sb, bb: record.bb, ante: record.ante ?? 0 } : t && !t.tournament ? t : null
   const log = record?.log ?? s.hand.live?.log ?? []
-  const straddle = Array.isArray(log) ? log.find((e) => e.type === 'straddle') : undefined
+  // Рестраддл (#378) — вся цепочка: «, страддл 20 → 40 → 80» (в истории строка переносится)
+  const chain = Array.isArray(log) ? log.filter((e) => e.type === 'straddle').map((e) => formatNumber(e.bet)) : []
   // Бомб-пот (#339) — блайндов не было: «… · бомб-пот, взнос 20»
   const bomb = record?.bomb ?? s.hand.live?.bomb
   const blindsText = blinds
-    ? ` · блайнды ${formatNumber(blinds.sb)}/${formatNumber(blinds.bb)}${blinds.ante > 0 ? `, анте ${formatNumber(blinds.ante)}` : ''}${straddle ? `, страддл ${formatNumber(straddle.bet)}` : ''}`
+    ? ` · блайнды ${formatNumber(blinds.sb)}/${formatNumber(blinds.bb)}${blinds.ante > 0 ? `, анте ${formatNumber(blinds.ante)}` : ''}${chain.length > 0 ? `, страддл ${chain.join(' → ')}` : ''}`
     : ''
   if (typeof bomb === 'number' && bomb > 0) return `${game} · бомб-пот, взнос ${formatNumber(bomb)}`
   return `${t?.tournament ? 'Турнир · ' : ''}${game}${blindsText}`
@@ -1159,7 +1189,7 @@ function streetsFrom(
     // Бомб-пот: ходов первого круга нет — после взноса только открытия после него (#341)
     const moves = bombed
       ? [...bombMoves(log, bomb, nameOf, (chips) => stackText(chips, bb)), ...streetMoves([], street, reveals, nameOf, () => '')]
-      : streetMoves(log, street, reveals, nameOf, (e) => `${nameOf(e.playerId)}: ${moveText(e, bb)}`)
+      : streetMoves(log, street, reveals, nameOf, (e) => `${nameOf(e.playerId)}: ${moveText(e, log, bb)}`)
     const at = boardAt[street]
     if (street !== 'preflop' && moves.length === 0 && (board.length < at || !streetOpen(streets, boardAt, i, opened, at0))) return
     const label = bombed
@@ -1218,19 +1248,22 @@ function namesOf(h: HistoryHand): Map<string, string> {
   return new Map((h.record?.seats ?? h.live?.seats ?? []).map((s) => [s.id, s.name]))
 }
 
-// Ход словами; сумма — до какой ставки на этой улице (bb — в ББ, null — в фишках); за игрока по таймеру — «время вышло»
-function moveText(e: HandLogEntry, bb: number | null = null): string {
-  const text = betText(e, bb)
+// Ход словами; сумма — до какой ставки на этой улице (bb — в ББ, null — в фишках); за игрока по таймеру — «время вышло».
+// log — журнал раздачи: звено страддла после первого (#378) — «рестраддл 40»
+function moveText(e: HandLogEntry, log: HandLogEntry[], bb: number | null = null): string {
+  const text = betText(e, bb, e.type === 'straddle' && log.find((x) => x.type === 'straddle') !== e)
   return e.timeout ? `${text}, время вышло` : text
 }
 
-function betText(e: HandLogEntry, bb: number | null): string {
+function betText(e: HandLogEntry, bb: number | null, re: boolean): string {
   const to = stackText(e.bet, bb)
   switch (e.type) {
     case 'ante':
       return e.allIn ? `анте ${to}, олл-ин` : `анте ${to}`
-    case 'straddle':
-      return e.allIn ? `страддл ${to}, олл-ин` : `страддл ${to}`
+    case 'straddle': {
+      const word = re ? 'рестраддл' : 'страддл'
+      return e.allIn ? `${word} ${to}, олл-ин` : `${word} ${to}`
+    }
     case 'post':
       return e.allIn ? `BB вслепую ${to}, олл-ин` : `BB вслепую ${to}`
     case 'fold':

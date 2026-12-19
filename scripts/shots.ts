@@ -40,7 +40,7 @@
 // Разделы «Настроек» сворачиваются (#234): «Настройки» — снимок по умолчанию (05) и с одним развёрнутым «Учётом игр»
 // (05a); шаги, которым нужны карточки свёрнутого раздела, разворачивают его касанием заголовка (openSettings).
 // Страддл (#222): стол на этом телефоне на 4 гостей — форма с галочкой (09c) и первая раздача со страддлом (09d);
-// npm run shots -- straddl — только он.
+// npm run shots -- straddl — только он и рестраддл (#378): стол на 6 гостей, цепочка до кнопки (09f-restraddl).
 // Свои игры (#225): «Настройки» → «Добавить игру», правка (05c) и список (05d), форма «Новая комната» со своей игрой
 // (03h-novaya-komnata-svoya-igra); npm run shots -- svoi — только они.
 // Открытые карты своей игры (#226): правка «Три с открытой» (05e), список (05f) и стол против ботов, собранный
@@ -3723,8 +3723,8 @@ async function localTable(d: Device): Promise<void> {
   await sleep(1500) // раздача долетела
 }
 
-// Страддл (#222, #377): стол на этом телефоне на 4 гостей — форма со страддлом «По желанию» (09c, ряд из трёх кнопок —
-// замер choicesFit), затем ведущий отмечает «Страддл в мою раздачу UTG» у всех в карточках игроков: первая раздача (09d)
+// Страддл (#222, #377): стол на этом телефоне на 4 гостей — форма со страддлом «По желанию» и отмеченным «Рестраддлом»
+// (#378; 09c, ряд из трёх кнопок — замер choicesFit; перед «Начать» галочка снята), затем ведущий отмечает «Страддл в мою раздачу UTG» у всех в карточках игроков: первая раздача (09d)
 // — у UTG 2 ББ, над столом «· страддл …», ход — у следующего после него; все пас, банк — ему; вторая (09e) — страддл
 // у следующего UTG. Своё хранилище; npm run shots -- straddl — только он, на всех трёх размерах
 async function straddleStep(cdp: Cdp, size: Size): Promise<void> {
@@ -3746,8 +3746,13 @@ async function straddleStep(cdp: Cdp, size: Size): Promise<void> {
     await d.click('По желанию')
     await d.waitText('Кто хочет — отмечает')
     await choicesFit(d, 'Страддл: нет, обязательный, по желанию')
+    // Рестраддл (#378): галочка под выбором страддла — на снимке формы отмечена; раздачи этого шага — без неё
+    await d.click('Рестраддл')
+    await waitChecked(d, 'Рестраддл', true)
     await d.eval(`([...document.querySelectorAll('button[aria-pressed]')].find((b) => b.innerText.trim() === 'По желанию')?.scrollIntoView({ block: 'center' }), true)`)
     await d.shot('09c-straddl-forma', false)
+    await d.click('Рестраддл')
+    await waitChecked(d, 'Рестраддл', false)
     await d.click('Начать')
     await d.waitText('Удалить стол')
     // Ведущий — в карточке каждого игрока «Страддл в мою раздачу UTG»
@@ -3785,6 +3790,85 @@ async function straddleStep(cdp: Cdp, size: Size): Promise<void> {
     await d.waitText('· страддл')
     await sleep(1500) // раздача долетела
     await d.tableShot('09e-straddl-po-zhelaniyu')
+  })
+}
+
+// Галочка с подписью label (начало текста) отмечена (on) или снята — ждать, пока так
+async function waitChecked(d: Device, label: string, on: boolean): Promise<void> {
+  for (let i = 0; i < 25; i++) {
+    const checked = await d.eval<boolean | null>(`(() => {
+      const l = [...document.querySelectorAll('label')].find((x) => x.innerText.trim().startsWith(${JSON.stringify(label)}))
+      const box = l && l.querySelector('input[type="checkbox"]')
+      return box ? box.checked : null
+    })()`)
+    if (checked === null) throw new Error(`нет галочки «${label}»`)
+    if (checked === on) return
+    await sleep(200)
+  }
+  throw new Error(`галочка «${label}» не ${on ? 'отметилась' : 'снялась'}`)
+}
+
+// Рестраддл (#378): стол на этом телефоне на 6 гостей, страддл «По желанию» с «Рестраддлом», ведущий отмечает всех —
+// первая раздача (09f): цепочка до кнопки 20 → 40 → 80 → 160, над столом — вся. Замер строки над столом: не шире
+// своего блока и окна, не больше двух строк. npm run shots -- straddl — вместе со страддлом
+async function restraddleStep(cdp: Cdp, size: Size): Promise<void> {
+  console.log(`Рестраддл, ${size.width} × ${size.height}`)
+  await screen('Рестраддл', size, async () => {
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await d.goto('#/poker')
+    await d.waitText('Войти по ссылке')
+    await d.click('Открыть стол')
+    await d.waitText('Ведущий ходит за каждого')
+    const guests = GUESTS.slice(0, 6)
+    for (const name of guests) {
+      await d.type('input[aria-label="Имя гостя"]', name)
+      await sleep(100)
+      await d.click('Добавить')
+      await sleep(100)
+    }
+    await d.waitText('За столом: 6')
+    await d.click('По желанию')
+    await d.waitText('Кто хочет — отмечает')
+    await d.click('Рестраддл')
+    await waitChecked(d, 'Рестраддл', true)
+    await d.click('Начать')
+    await d.waitText('Удалить стол')
+    for (const name of guests) {
+      const opened = await d.eval<boolean>(`(() => {
+        const b = [...document.querySelectorAll('.player-toggle')].find((x) => x.innerText.trim().startsWith(${JSON.stringify(name)}))
+        if (!b) return false
+        if (b.getAttribute('aria-expanded') !== 'true') b.click()
+        return true
+      })()`)
+      if (!opened) throw new Error(`нет карточки игрока «${name}»`)
+      await sleep(200)
+      await d.click('Страддл в мою раздачу UTG')
+      await d.waitText('если перед игроком страддл')
+    }
+    await d.click('Начать раздачу')
+    await d.waitFor('.dock.actions')
+    await d.waitText('· страддл')
+    await sleep(1500) // раздача долетела
+    const line = await d.eval<{ text: string; lines: number; wide: boolean; out: boolean; page: number }>(`(() => {
+      const el = document.querySelector('.table-info')
+      const box = el.getBoundingClientRect()
+      const lh = parseFloat(getComputedStyle(el).lineHeight) || 1.2 * parseFloat(getComputedStyle(el).fontSize)
+      const pad = parseFloat(getComputedStyle(el).paddingTop) + parseFloat(getComputedStyle(el).paddingBottom)
+      return {
+        text: el.innerText.trim(),
+        lines: Math.round((box.height - pad) / lh),
+        wide: el.scrollWidth > el.clientWidth,
+        out: box.left < -0.5 || box.right > innerWidth + 0.5,
+        page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }
+    })()`)
+    console.log(`  строка над столом: «${line.text}» — строк ${line.lines}`)
+    if ((line.text.match(/→/g) ?? []).length !== 3) throw new Error(`над столом не цепочка из четырёх звеньев: «${line.text}»`)
+    if (line.wide || line.out) throw new Error(`строка над столом вылезает: «${line.text}»`)
+    if (line.lines > 2) throw new Error(`строка над столом — ${line.lines} строки: «${line.text}»`)
+    if (line.page > 0) throw new Error(`прокрутка вбок: ${line.page} px`)
+    await d.tableShot('09f-restraddl')
   })
 }
 
@@ -4779,6 +4863,7 @@ async function main(): Promise<void> {
     if (onlyCooler) await coolerOnly(cdp)
     if (onlyReport) await reportOnly(cdp)
     if (onlyStraddle) for (const size of SIZES) await straddleStep(cdp, size)
+    if (onlyStraddle) for (const size of SIZES) await restraddleStep(cdp, size)
     if (onlyOwnBack) await ownBackOnly(cdp)
     if (onlyNames) await namesOnly(cdp)
     if (onlyTimeBank) await timeBankOnly(cdp)
@@ -4791,6 +4876,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !part) for (const size of SIZES) await scenario(cdp, size, theme, uchet)
     if (!onlyTable && !part) await namesOnly(cdp)
     if (!onlyTable && !uchet && !part) for (const size of SIZES) await straddleStep(cdp, size)
+    if (!onlyTable && !uchet && !part) for (const size of SIZES) await restraddleStep(cdp, size)
     if (!onlyTable && !uchet && !part) for (const size of SIZES) await lateRegStep(cdp, size)
     if (!uchet && !part) for (const size of SIZES) await wideTableStep(cdp, size)
     if (!onlyTable && !uchet && !part) await gearOnly(cdp)
