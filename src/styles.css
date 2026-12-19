@@ -3528,6 +3528,11 @@ input.own-back-file {
   background: none;
 }
 
+/* «Раунд · Весь вечер» в «Итоге раунда» (#376): ряд выбора под заголовком, отступ до итога */
+.summary-scope {
+  margin: 0.5rem 0 0.75rem;
+}
+
 .casino-table {
   position: relative;
   z-index: 0; /* надписи особых рук (#296) — внутри стола: не поверх панели кнопок снизу */

@@ -1,6 +1,11 @@
 import { AUTO_OPEN_CHOICES, DEFAULT_AUTO_OPEN } from '../calc/casinoReveal'
 import { CARD_BACK_LABELS, FELT_LABELS, lookOf, type Look } from '../calc/pokerLook'
-import { parseSavedCasinoRound, type SavedCasinoRound } from '../calc/savedCasino'
+import {
+  parseLastCasino,
+  parseSavedCasinoRound,
+  type LastCasino,
+  type SavedCasinoRound,
+} from '../calc/savedCasino'
 
 // Ставка прошлого раунда казино с картами (#76) — в модели раунда её нет, помнится на устройстве:
 // в localStorage, не в IndexedDB и не в копии
@@ -87,6 +92,26 @@ export function clearRound(gameId: string) {
     localStorage.removeItem(roundKey(gameId))
   } catch {
     // память недоступна — и стирать нечего
+  }
+}
+
+// «Прошлый раз» (#376, Р-134): последняя раздача казино-стола — так же на устройстве, не в копии и не в синхронизации.
+// Нет, битая или память недоступна — null: в «Играть» кнопки «Как в прошлый раз» нет
+const LAST_KEY = 'fishki.casino.last'
+
+export function loadLastCasino(): LastCasino | null {
+  try {
+    return parseLastCasino(localStorage.getItem(LAST_KEY) ?? '')
+  } catch {
+    return null
+  }
+}
+
+export function saveLastCasino(last: LastCasino) {
+  try {
+    localStorage.setItem(LAST_KEY, JSON.stringify(last))
+  } catch {
+    // так же — не запомним
   }
 }
 
