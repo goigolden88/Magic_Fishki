@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { formatNumber, formatRub } from '../calc/format'
 import { BREAK_MORE_LABEL, clockText, dayTimeText, type DealShare, type TournamentView } from '../calc/pokerView'
 import { tournamentResults } from '../calc/pokerGame'
-import { levelText, prizeRuleText, prizesSum, SCHEME_LABELS, withAddon, type TournamentForm } from '../calc/tournamentForm'
+import { levelText, prizeRuleText, prizesSum, SCHEME_LABELS, STRADDLE_LABELS, withAddon, type TournamentForm } from '../calc/tournamentForm'
 import type { TableState } from '../poker/table'
 import {
   BREAK_EVERY_MAX,
@@ -52,13 +52,26 @@ export function FormatFields(props: { form: TournamentForm; players: number; sta
             <input inputMode="numeric" pattern="[0-9 ]*" value={form.ante} onChange={(e) => onChange({ ...form, ante: e.target.value })} />
             <span className="muted">Анте ставят все в раздаче до блайндов, в банк.</span>
           </label>
-          {/* #222: страддл — только при создании стола, в турнире его нет */}
-          <label className="check">
-            <input type="checkbox" checked={form.straddle} onChange={(e) => onChange({ ...form, straddle: e.target.checked })} />
-            Страддл: UTG ставит 2 ББ вслепую
-          </label>
-          {form.straddle && (
+          {/* #222, #377: страддл — только при создании стола, в турнире его нет */}
+          <p className="muted">Страддл: UTG ставит 2 ББ вслепую</p>
+          <div className="row">
+            {STRADDLE_LABELS.map(([straddle, label]) => (
+              <button
+                key={straddle}
+                type="button"
+                className={form.straddle === straddle ? 'big primary grow' : 'big grow'}
+                aria-pressed={form.straddle === straddle}
+                onClick={() => onChange({ ...form, straddle })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {form.straddle === 'forced' && (
             <p className="muted">Каждую раздачу следующий после большого блайнда. Ходит до флопа последним и может повысить. Вдвоём или у UTG меньше 2 ББ — без страддла.</p>
+          )}
+          {form.straddle === 'optional' && (
+            <p className="muted">Кто хочет — отмечает «Страддл в мою раздачу UTG»; в ближайшей раздаче, где он UTG, ставит 2 ББ вслепую.</p>
           )}
         </>
       ) : (

@@ -225,6 +225,27 @@ describe('открытия своих карт в ходе раздачи и и�
   })
 })
 
+describe('страддл по желанию за столом (#377, Р-135)', () => {
+  const ids = ['p0', 'p1', 'p2', 'p3']
+
+  it('кнопка — у кэша «по желанию»; между раздачами строка ставок без страддла; отметка — у места', () => {
+    const t = newTable(ids, { straddle: 'optional' })
+    expect(tableView(t, 'p1', 0)).toMatchObject({ canStraddle: true, straddle: 0 })
+    const marked = play(t, [{ from: 'p3', msg: { type: 'straddleNext', on: true } }], false)
+    expect(tableView(marked, 'p1', 0).seats.find((x) => x.id === 'p3')?.straddleNext).toBe(true)
+    expect(tableView(marked, 'p1', 0).seats.find((x) => x.id === 'p2')?.straddleNext).toBe(false)
+    // В раздаче — её страддл
+    expect(tableView(play(marked, [start('p0')], false), 'p1', 0).straddle).toBe(20)
+  })
+
+  it('обязательный — между раздачами 2 ББ, без кнопки; нет и турнир — без кнопки', () => {
+    expect(tableView(newTable(ids, { straddle: true }), 'p1', 0)).toMatchObject({ canStraddle: false, straddle: 20 })
+    expect(tableView(newTable(ids), 'p1', 0)).toMatchObject({ canStraddle: false, straddle: 0 })
+    const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 500, levelMinutes: 10 }
+    expect(tableView(newTable(ids, { format: 'tournament', straddle: 'optional', tournament }), 'p1', 0)).toMatchObject({ canStraddle: false, straddle: 0 })
+  })
+})
+
 describe('бомб-пот за столом и в истории (#339, Р-126)', () => {
   // Трое, взнос 2 ББ = 20, само каждые 3 раздачи, 2 борда; у P2 — 12: олл-ин взносом
   const t = newTable(['p0', 'p1', 'p2'], { cards: 'phones', bombPot: { bb: 2, every: 3, boards: 2 } }, { p2: 12 })

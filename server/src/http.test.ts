@@ -191,7 +191,7 @@ describe('создание комнаты', () => {
     const bad = deps('p', { init: (code, name, settings, roster, regularId) => initRoom(badRoom.env, code, name, settings, 0, roster, regularId) })
     expect(await createRoom(body('p', { settings: { straddle: 'да' } }), bad.d)).toEqual({
       status: 400,
-      body: { v: PROTOCOL_VERSION, error: 'Страддл — включён или выключен' },
+      body: { v: PROTOCOL_VERSION, error: 'Страддл — нет, обязательный или по желанию' },
     })
     expect(await badRoom.storage.get<RoomRecord>('room')).toBeUndefined()
     expect(bad.calls.released).toEqual(['KQ7MZP'])

@@ -343,6 +343,15 @@ describe('своя «Быстрая комната» (Р-62)', () => {
     expect(parseQuickRoom({ ...ROOM, format: { format: 'cash', ante: 0, straddle: 'да' } })).toBeNull()
   })
 
+  it('страддл по желанию (#377): в комнату и в память; обязательный (true) читается как прежде', () => {
+    const room: QuickRoom = { ...ROOM, format: { format: 'cash', ante: 0, straddle: 'optional' } }
+    expect(parseQuickRoom(JSON.parse(JSON.stringify(room)))).toEqual(room)
+    expect(quickRoomSettings(1000, room)).toMatchObject({ format: 'cash', straddle: 'optional' })
+    expect(createTable('h', 'H', quickRoomSettings(1000, room), 0)).toMatchObject({ ok: true, state: { settings: { straddle: 'optional' } } })
+    expect(parseQuickRoom({ ...ROOM, format: { format: 'cash', ante: 0, straddle: true } })?.format).toEqual({ format: 'cash', ante: 0, straddle: true })
+    expect(parseQuickRoom({ ...ROOM, format: { format: 'cash', ante: 0, straddle: 'forced' } })).toBeNull()
+  })
+
   it('бомб-пот (#339): сохранили — прочли с ним, в комнату уходит; старая запись без поля — без бомб-пота; негодное — null', () => {
     const room: QuickRoom = { ...ROOM, mix: null, bombPot: { bb: 3, every: 10, boards: 2 } }
     expect(parseQuickRoom(JSON.parse(JSON.stringify(room)))).toEqual(room)
@@ -363,11 +372,14 @@ describe('своя «Быстрая комната» (Р-62)', () => {
     const cash = { format: 'cash' as const, ante: 5 }
     expect(formSettings(tournamentFormOf(cash, 4))).toEqual({ ok: true, settings: cash })
     const straddle = { format: 'cash' as const, ante: 0, straddle: true }
-    expect(tournamentFormOf(straddle, 4).straddle).toBe(true)
+    expect(tournamentFormOf(straddle, 4).straddle).toBe('forced')
     expect(formSettings(tournamentFormOf(straddle, 4))).toEqual({ ok: true, settings: straddle })
-    // Турнир — без страддла, даже если галочка осталась от кэша
-    expect(formSettings({ ...tournamentForm(4), format: 'tournament', straddle: true })).toMatchObject({ ok: true, settings: { format: 'tournament' } })
-    expect(formSettings({ ...tournamentForm(4), format: 'tournament', straddle: true })).not.toHaveProperty('settings.straddle')
+    const optional = { format: 'cash' as const, ante: 0, straddle: 'optional' as const }
+    expect(tournamentFormOf(optional, 4).straddle).toBe('optional')
+    expect(formSettings(tournamentFormOf(optional, 4))).toEqual({ ok: true, settings: optional })
+    // Турнир — без страддла, даже если выбор остался от кэша
+    expect(formSettings({ ...tournamentForm(4), format: 'tournament', straddle: 'forced' })).toMatchObject({ ok: true, settings: { format: 'tournament' } })
+    expect(formSettings({ ...tournamentForm(4), format: 'tournament', straddle: 'forced' })).not.toHaveProperty('settings.straddle')
     const own = formSettings({ ...tournamentForm(4), format: 'tournament', prizesOwn: true, prizes: ['70', '30'], rebuy: true, rebuyLevels: '3' })
     if (!own.ok) throw new Error(own.error)
     expect(formSettings(tournamentFormOf(own.settings, 4))).toEqual(own)

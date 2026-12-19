@@ -6,7 +6,7 @@ import { DEFAULT_TOURNAMENT } from '../poker/tournament'
 import { formatNumber } from './format'
 import { startLocalTable, tournamentAddonFor, tournamentRebuyFor } from './localTable'
 import { clockText, tableView } from './pokerView'
-import { formSettings, levelText, prizeRuleText, prizesSum, tournamentForm, tournamentFormOf, withAddon } from './tournamentForm'
+import { formSettings, levelText, prizeRuleText, prizesSum, STRADDLE_LABELS, tournamentForm, tournamentFormOf, withAddon } from './tournamentForm'
 
 const MIN = 60_000
 
@@ -14,6 +14,24 @@ describe('форма «Кэш» / «Турнир»', () => {
   it('сначала — кэш без анте', () => {
     expect(formSettings(tournamentForm(4))).toEqual({ ok: true, settings: { format: 'cash', ante: 0 } })
     expect(formSettings({ ...tournamentForm(4), ante: '2,5' })).toEqual({ ok: false, error: 'Анте — целое число фишек, не меньше нуля' })
+  })
+
+  it('страддл (#377): сначала «Нет»; «Обязательный» — true, «По желанию» — optional; туда и обратно; в турнире нет', () => {
+    expect(tournamentForm(4).straddle).toBe('off')
+    expect(STRADDLE_LABELS.map(([, label]) => label)).toEqual(['Нет', 'Обязательный', 'По желанию'])
+    const forced = formSettings({ ...tournamentForm(4), straddle: 'forced' })
+    expect(forced).toEqual({ ok: true, settings: { format: 'cash', ante: 0, straddle: true } })
+    const optional = formSettings({ ...tournamentForm(4), straddle: 'optional' })
+    expect(optional).toEqual({ ok: true, settings: { format: 'cash', ante: 0, straddle: 'optional' } })
+    for (const r of [forced, optional]) {
+      if (!r.ok) throw new Error(r.error)
+      expect(formSettings(tournamentFormOf(r.settings, 4))).toEqual(r)
+    }
+    // Старое «да» стола и «нет» — обязательный и нет
+    expect(tournamentFormOf({ format: 'cash', ante: 0, straddle: true }, 4).straddle).toBe('forced')
+    expect(tournamentFormOf({ format: 'cash', ante: 0, straddle: false }, 4).straddle).toBe('off')
+    expect(tournamentFormOf({ format: 'cash', ante: 0 }, 4).straddle).toBe('off')
+    expect(formSettings({ ...tournamentForm(4), format: 'tournament', straddle: 'optional' })).not.toHaveProperty('settings.straddle')
   })
 
   it('турнир: поля — в настройки; призы по умолчанию — по числу игроков', () => {
