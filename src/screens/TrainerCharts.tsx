@@ -542,6 +542,16 @@ function OwnView(props: { chart: OwnChart; onEdit: () => void }) {
   )
 }
 
+// Заголовок группы: слово с дефисом («3-бета») не рвётся на «3-» и «бета» — переносится целиком
+function wholeWords(text: string) {
+  return text.split(' ').map((word, i) => (
+    <span key={i}>
+      {i > 0 && ' '}
+      {word.includes('-') ? <span className="whole-word">{word}</span> : word}
+    </span>
+  ))
+}
+
 type Mode = 'builtin' | 'mine'
 type Editing = { start: ChartDraft; ownId: string | null }
 
@@ -693,7 +703,7 @@ export function TrainerCharts() {
                     <div key={group} className="chart-group">
                       <h3 className="chart-group-title">
                         <button type="button" className="group-toggle" aria-expanded={open} onClick={() => toggleGroup(group)}>
-                          <span className="grow">{title}</span>
+                          <span className="grow">{wholeWords(title)}</span>
                           <span className="muted chart-group-count">{list.length}</span>
                           <span className="muted" aria-hidden="true">
                             {open ? '▾' : '▸'}

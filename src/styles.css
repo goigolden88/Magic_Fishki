@@ -1267,6 +1267,10 @@ a.button-link.primary {
   font-size: 1.05rem;
 }
 
+.chart-group-title .whole-word {
+  white-space: nowrap;
+}
+
 .chart-group-count {
   font-weight: 400;
 }
