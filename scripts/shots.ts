@@ -528,14 +528,16 @@ async function seatsClearOfDock(d: Device): Promise<void> {
 // Иначе сбой — с текстом кнопки и шириной окна
 const CHOICE_WIDTHS = [320, 360, 390, 768]
 
-async function choicesFit(d: Device, where: string): Promise<void> {
+// rows — свой ряд кнопок (не выбора), например '.mode-buttons' карточек «Играть» (#376): замер тот же
+async function choicesFit(d: Device, where: string, rows?: string): Promise<void> {
   const widths = d.size.width < 600 ? CHOICE_WIDTHS : [d.size.width]
   const bad: string[] = []
   let checked = 0
   for (const width of widths) {
     if (width !== d.size.width) await d.setWidth(width)
     const r = await d.eval<{ buttons: number; bad: string[] }>(`(() => {
-      const rows = [...document.querySelectorAll('.amounts, .row, .dock-row')].filter(
+      const own = ${JSON.stringify(rows ?? '')}
+      const rows = own ? [...document.querySelectorAll(own)] : [...document.querySelectorAll('.amounts, .row, .dock-row')].filter(
         (row) => row.classList.contains('amounts') || row.querySelector(':scope > button[aria-pressed]'),
       )
       const bad = []
@@ -3431,8 +3433,65 @@ async function casinoAndHelpSteps(d: Device): Promise<void> {
   })
 
   await ownBackStep(d)
+  await casinoLastStep(d, casino)
 
   await screen('Справка', size, () => helpStep(d))
+}
+
+// «Весь вечер» и «Как в прошлый раз» (#376, Р-134). Казино «Демо: игра идёт» (casino): его незаписанный раунд —
+// открыть все столы и записать; «Ещё раунд» — новая раздача (она же «прошлый раз»), открыть, записать, «Весь вечер»;
+// замер ряда выбора. Затем «Играть»: на «Казино» — строка и «Как в прошлый раз» (замер кнопок карточек), касание —
+// казино-стол той же игры с готовой «Раздать»
+async function casinoLastStep(d: Device, casino: string): Promise<void> {
+  const size = d.size
+  await screen('Казино: весь вечер', size, async () => {
+    await d.goto(casino)
+    await d.waitText('карты раздаёт программа, всё в открытую')
+    await roundRecorded(d)
+    await d.click('Ещё раунд')
+    await roundRecorded(d)
+    await d.click('Весь вечер')
+    await d.waitText('Раундов: ')
+    await d.waitFor('.summary-scope button[aria-pressed="true"]')
+    await choicesFit(d, 'Итог раунда, «Весь вечер»')
+    await d.shot('04j-kazino-ves-vecher')
+  })
+  await screen('Играть: как в прошлый раз', size, async () => {
+    await d.goto('#/poker')
+    await d.waitText('Как в прошлый раз')
+    await d.waitText('участников ')
+    await choicesFit(d, 'кнопки карточек «Играть»', '.mode-buttons')
+    await d.shot('02-igrat-kazino-proshlyj')
+    await d.click('Как в прошлый раз')
+    await d.waitText('карты раздаёт программа, всё в открытую')
+    await d.waitFor('.casino-dock button.primary:not([disabled])')
+    await d.shot('04k-kazino-kak-v-proshlyj')
+  })
+}
+
+// Раунд казино до конца: столы — «Открыть стол N» / «Открыть сейчас», открыты все — «Записать раунд»;
+// конец — «Ещё раунд» на экране (записан или все при своих)
+async function roundRecorded(d: Device): Promise<void> {
+  const started = Date.now()
+  while (Date.now() - started < TIMEOUT * 3) {
+    const state = await d.eval<string>(`(() => {
+      const buttons = [...document.querySelectorAll('.casino-dock button')].filter((b) => !b.disabled && b.offsetParent !== null)
+      const text = (b) => b.innerText.trim()
+      if (buttons.some((b) => text(b) === 'Ещё раунд')) return 'готово'
+      const next =
+        buttons.find((b) => text(b) === 'Записать раунд') ||
+        buttons.find((b) => text(b).startsWith('Открыть стол')) ||
+        buttons.find((b) => text(b) === 'Открыть сейчас')
+      if (next) next.click()
+      return next ? text(next) : 'ждём'
+    })()`)
+    if (state === 'готово') {
+      await sleep(400)
+      return
+    }
+    await sleep(state === 'ждём' ? 300 : 700)
+  }
+  throw new Error('раунд казино не дошёл до «Ещё раунд»')
 }
 
 // Раздел справки для снимка: чип группы, строка раздела, его id и имя снимка
