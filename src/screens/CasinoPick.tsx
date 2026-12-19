@@ -2,12 +2,58 @@ import { useEffect, useState } from 'react'
 import { allPicked, toggleAll } from '../calc/pick'
 import { createGame, type Game, type Regular } from '../model'
 import { formatDate, today } from '../dates'
-import { getSettings, listGames, saveGame } from '../store/db'
+import type { LastCasino } from '../calc/savedCasino'
+import { getGame, getSettings, listGames, saveGame } from '../store/db'
 import { ulid } from '../ulid'
+import { saveLastCasino } from './casinoStake'
 import { GuestField, GuestList } from './GuestField'
 import { openGameYear } from './openYears'
 
-const dealHash = (id: string) => `#/game/${encodeURIComponent(id)}/deal`
+export const dealHash = (id: string) => `#/game/${encodeURIComponent(id)}/deal`
+
+// Новая игра «только казино» (Р-29, Р-44): сегодняшняя дата, курс по умолчанию, отмеченные постоянные и гости
+// по имени — сохранена, год её открыт в «Играх». Одна для «Новая игра — только казино» и «Как в прошлый раз» (#376)
+export async function startCasinoGame(picked: Regular[], guests: string[], regulars: Regular[], rate: number): Promise<Game> {
+  const date = today()
+  const game = createGame(
+    {
+      name: formatDate(date),
+      date,
+      rate,
+      players: picked,
+      guests,
+      regulars,
+      buyin: null,
+      mode: 'casino',
+      now: new Date().toISOString(),
+    },
+    () => ulid(),
+  )
+  await saveGame(game)
+  openGameYear(date)
+  return game
+}
+
+// «Как в прошлый раз» (#376): игра записи есть и не закрыта — её казино-стол; иначе новая «только казино» из тех же
+// людей (постоянные — по id, с нынешним именем; кого среди постоянных нет — гость по имени), запись — на неё
+export async function startLastCasino(last: LastCasino): Promise<void> {
+  const [game, s] = await Promise.all([getGame(last.gameId), getSettings()])
+  if (game && !game.closed) {
+    location.hash = dealHash(game.id)
+    return
+  }
+  const byId = new Map(s.players.map((r) => [r.id, r]))
+  const picked: Regular[] = []
+  const guests: string[] = []
+  for (const p of last.players) {
+    const r = p.regularId ? byId.get(p.regularId) : undefined
+    if (r && !picked.includes(r)) picked.push(r)
+    else if (!r) guests.push(p.name)
+  }
+  const next = await startCasinoGame(picked, guests, s.players, s.defaultRate)
+  saveLastCasino({ ...last, gameId: next.id })
+  location.hash = dealHash(next.id)
+}
 
 // «Играть» → «Казино» (#129): куда писать раунды — открытая игра или новая «только казино»
 // из отмеченных постоянных и гостей по имени (Р-29, Р-44). Дальше — казино-стол игры
@@ -41,23 +87,7 @@ export function CasinoPickCard({ onCancel }: { onCancel: () => void }) {
   async function start() {
     setBusy(true)
     try {
-      const date = today()
-      const game = createGame(
-        {
-          name: formatDate(date),
-          date,
-          rate,
-          players: pickedRegulars,
-          guests,
-          regulars,
-          buyin: null,
-          mode: 'casino',
-          now: new Date().toISOString(),
-        },
-        () => ulid(),
-      )
-      await saveGame(game)
-      openGameYear(date)
+      const game = await startCasinoGame(pickedRegulars, guests, regulars, rate)
       location.hash = dealHash(game.id)
     } catch {
       setError('Не удалось создать игру — попробуйте ещё раз')

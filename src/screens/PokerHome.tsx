@@ -40,7 +40,9 @@ import { useRemoteVersion } from '../sync/instance'
 import { download } from './download'
 import { ulid } from '../ulid'
 import { LookFields } from './LookFields'
-import { CasinoPickCard } from './CasinoPick'
+import { CasinoPickCard, startLastCasino } from './CasinoPick'
+import { loadLastCasino } from './casinoStake'
+import { casinoLine, type LastCasino } from '../calc/savedCasino'
 import { BOTS_HASH, FINISH_BOTS } from './PokerBots'
 import { LOCAL_HASH, NO_STORAGE } from './PokerLocal'
 import { TRAINER_HASH } from './Trainer'
@@ -88,6 +90,10 @@ export function PokerHomeScreen() {
   const quickSending = useRef(false) // двойное касание — одна комната
   const [local, setLocal] = useState(() => loadLocalTable() !== null)
   const [bots, setBots] = useState(() => loadBotTable() !== null)
+  // «Прошлый раз» казино на этом устройстве (#376): есть — «Как в прошлый раз» на карточке «Казино»
+  const [lastCasino] = useState(loadLastCasino)
+  const [lastBusy, setLastBusy] = useState(false)
+  const [lastError, setLastError] = useState<string | null>(null)
   const [linkText, setLinkText] = useState('')
   const rooms = Object.entries(loadSeats())
   const parsed = parseRoomLink(linkText)
@@ -96,6 +102,17 @@ export function PokerHomeScreen() {
   useEffect(() => {
     void getSettings().then((s) => setQuick({ players: s.players, buyin: s.defaultBuyin, room: loadQuickRoom() }))
   }, [])
+
+  // «Как в прошлый раз» (#376): казино-стол той же игры или новая «только казино» из тех же людей
+  async function sameAsLast(last: LastCasino) {
+    setLastBusy(true)
+    try {
+      await startLastCasino(last)
+    } catch {
+      setLastError('Не удалось открыть казино — попробуйте ещё раз')
+      setLastBusy(false)
+    }
+  }
 
   function openForm(first: boolean) {
     setFirstTime(first)
@@ -254,10 +271,21 @@ export function PokerHomeScreen() {
 
           {/* #129: казино — своя игра на этом телефоне; раунды пишутся в игру учёта */}
           <ModeCard suit="♣" title="Казино" text="Раунды на одном телефоне, итог — в игру учёта">
+            {lastCasino && (
+              <p className="mode-note">
+                {casinoLine(lastCasino.kind, lastCasino.tables, lastCasino.stake, lastCasino.players.length)}
+              </p>
+            )}
+            {lastError && <p className="warn">{lastError}</p>}
             <div className="mode-buttons">
               <button type="button" className="big primary" onClick={() => setCreating('casino')}>
                 В казино
               </button>
+              {lastCasino && (
+                <button type="button" className="big" disabled={lastBusy} onClick={() => void sameAsLast(lastCasino)}>
+                  Как в прошлый раз
+                </button>
+              )}
             </div>
           </ModeCard>
 

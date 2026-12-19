@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type MouseEvent,
 } from 'react'
-import { addRound } from '../calc/casino'
+import { addRound, gameResult } from '../calc/casino'
 import {
   allShown,
   AUTO_OPEN_CHOICES,
@@ -66,15 +66,17 @@ import type { Card } from '../poker/cards'
 import { getGame, getSettings, saveGame } from '../store/db'
 import { ulid } from '../ulid'
 import { useCasinoOdds } from './casinoOddsClient'
-import { restoredReveal, savedCasinoRound } from '../calc/savedCasino'
+import { casinoLine, lastCasino, lastCasinoPicked, restoredReveal, savedCasinoRound } from '../calc/savedCasino'
 import {
   clearRound,
   loadAutoOpen,
+  loadLastCasino,
   loadLook,
   loadOdds,
   loadRound,
   loadStake,
   saveAutoOpen,
+  saveLastCasino,
   saveOdds,
   saveRound,
   saveStake,
@@ -121,6 +123,8 @@ export function CasinoDealScreen({ id }: { id: string }) {
   const [now, setNow] = useState(() => Date.now()) // часы экрана: по ним переворот карт и отсчёт
   const [recorded, setRecorded] = useState(false) // раунд записан в игру
   const [summaryOpen, setSummaryOpen] = useState(true)
+  // «Раунд» или «Весь вечер» в «Итоге раунда» (#376): держится до ухода с экрана, и через «Ещё раунд»; не хранится
+  const [scope, setScope] = useState<SummaryScope>('round')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -135,7 +139,14 @@ export function CasinoDealScreen({ id }: { id: string }) {
       }
       const saved = loadRound(id, g.players.map((p) => p.id))
       if (!saved) {
-        setPicked(new Set(g.players.map((p) => p.id)))
+        // «Прошлый раз» этой игры (#376): те же участники, вариант, столы и ставка; другой игры — как раньше
+        const last = loadLastCasino()
+        if (last && last.gameId === id) {
+          setPicked(new Set(lastCasinoPicked(last, g.players)))
+          setKind(last.kind)
+          setTables(last.tables)
+          setStakeText(String(last.stake / 100))
+        } else setPicked(new Set(g.players.map((p) => p.id)))
         return
       }
       const { deal: d, stake: s, opened: o } = saved
@@ -235,6 +246,9 @@ export function CasinoDealScreen({ id }: { id: string }) {
     const fly = anim ? dealFlights(d.ids.map((_, i) => i), 0, DEAL_KINDS[k].hand) : null
     const t = Date.now()
     setDealt({ deal: d, results: d.boards.map((_, i) => boardResult(d, i)), stake, fly })
+    // «Прошлый раз» на устройстве (#376): каждая раздача — для «Как в прошлый раз» в «Играть»
+    const seated = d.ids.flatMap((pid) => game?.players.filter((p) => p.id === pid) ?? [])
+    saveLastCasino(lastCasino(id, k, d.boards.length, stake, seated, new Date(t).toISOString()))
     setNow(t)
     setReveal(
       revealStart(d.boards.length, autoOpen > 0 ? autoOpen * 1000 : null, anim ? BOARD_FLIP_MS : 0, t, fly ? flightsEnd(fly) : 0),
@@ -385,15 +399,7 @@ export function CasinoDealScreen({ id }: { id: string }) {
     dealWith(dealt.deal.kind, dealt.deal.ids, dealt.deal.boards.length, dealt.stake)
   }
 
-  const line = [
-    label,
-    tablesOf(count),
-    stake === null ? 'ставка ?' : formatRub(stake),
-    `участников ${formatNumber(n)}`,
-    autoOpen > 0 && `сами через ${autoOpen} с`,
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const line = casinoLine(kind, count, stake, n, autoOpen)
 
   const counting = reveal !== null && reveal.every !== null && reveal.opened < reveal.total
   const autoLine = !reveal
@@ -597,7 +603,16 @@ export function CasinoDealScreen({ id }: { id: string }) {
       )}
 
       {dealt && allOpen && (
-        <Summary dealt={dealt} nameById={nameById} open={summaryOpen} onToggle={() => setSummaryOpen(!summaryOpen)} />
+        <Summary
+          dealt={dealt}
+          game={game}
+          unrecorded={!finished}
+          nameById={nameById}
+          open={summaryOpen}
+          onToggle={() => setSummaryOpen(!summaryOpen)}
+          scope={scope}
+          onScope={setScope}
+        />
       )}
 
       <div className="casino-dock">
@@ -1079,9 +1094,25 @@ function CasinoTable(props: {
   )
 }
 
-// «Итог раунда» — раскрыт, касание заголовка сворачивает
-function Summary(props: { dealt: Dealt; nameById: Map<string, string>; open: boolean; onToggle: () => void }) {
-  const { dealt, nameById, open, onToggle } = props
+type SummaryScope = 'round' | 'evening'
+const SCOPES: [SummaryScope, string][] = [
+  ['round', 'Раунд'],
+  ['evening', 'Весь вечер'],
+]
+
+// «Итог раунда» — раскрыт, касание заголовка сворачивает. Под заголовком — «Раунд» или «Весь вечер» (#376):
+// итог этого раунда или раунды казино игры, как они записаны в неё, — тем же счётом, что экран игры
+function Summary(props: {
+  dealt: Dealt
+  game: Game
+  unrecorded: boolean // раунд не записан и будет записан (не все при своих)
+  nameById: Map<string, string>
+  open: boolean
+  onToggle: () => void
+  scope: SummaryScope
+  onScope: (scope: SummaryScope) => void
+}) {
+  const { dealt, game, unrecorded, nameById, open, onToggle, scope, onScope } = props
   const { deal, results, stake } = dealt
   const pot = stake * deal.ids.length
   const shares = roundShares(
@@ -1096,6 +1127,22 @@ function Summary(props: { dealt: Dealt; nameById: Map<string, string>; open: boo
         <span className="muted">{open ? '▾' : '▸'}</span>
       </button>
       {open && (
+        <div className="row summary-scope">
+          {SCOPES.map(([s, title]) => (
+            <button
+              key={s}
+              type="button"
+              className={scope === s ? 'big primary grow' : 'big grow'}
+              aria-pressed={scope === s}
+              onClick={() => onScope(s)}
+            >
+              {title}
+            </button>
+          ))}
+        </div>
+      )}
+      {open && scope === 'evening' && <Evening game={game} unrecorded={unrecorded} nameById={nameById} />}
+      {open && scope === 'round' && (
         <>
           <p className="ok">
             Раунд в ноль: роздано {formatRub(shares.reduce((s, x) => s + x.won, 0))} из {formatRub(pot)}
@@ -1125,5 +1172,44 @@ function Summary(props: { dealt: Dealt; nameById: Map<string, string>; open: boo
         </>
       )}
     </section>
+  )
+}
+
+// «Весь вечер» (#376): раунды казино игры, как записаны в неё (и вписанные строкой), — счёт экрана игры
+// (gameResult): «Раундов: N», сходится ли, итог казино у каждого с долей в раундах, в порядке участников игры.
+// Этот раунд ещё не записан — строкой, в сумме его нет
+function Evening(props: { game: Game; unrecorded: boolean; nameById: Map<string, string> }) {
+  const { game, unrecorded, nameById } = props
+  const rounds = game.casino ?? []
+  const result = gameResult(game)
+  const rows = result.players.filter((r) => r.inCasino)
+  return (
+    <>
+      {unrecorded && <p className="muted">Этот раунд ещё не записан</p>}
+      {rounds.length === 0 ? (
+        <p className="muted">Раундов в этой игре ещё нет</p>
+      ) : (
+        <>
+          <p>Раундов: {formatNumber(rounds.length)}</p>
+          <p className={result.casinoOk ? 'ok' : 'warn'}>
+            {result.casinoOk ? 'Казино сходится: все раунды в ноль' : 'Казино не сходится — проверьте раунды'}
+          </p>
+          {rows.length > 0 && (
+            <table className="totals">
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.playerId}>
+                    <td>{nameById.get(r.playerId) ?? '?'}</td>
+                    <td className={'num ' + (r.casino > 0 ? 'plus' : r.casino < 0 ? 'minus' : '')}>
+                      <strong>{formatRub(r.casino, true)}</strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </>
   )
 }
