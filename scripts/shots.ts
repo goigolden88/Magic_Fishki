@@ -3723,9 +3723,10 @@ async function localTable(d: Device): Promise<void> {
   await sleep(1500) // раздача долетела
 }
 
-// Страддл (#222): стол на этом телефоне на 4 гостей — форма с галочкой «Страддл» (09c), затем первая раздача (09d):
-// у UTG — 2 ББ, над столом «· страддл …», ход — у следующего после него. Своё хранилище;
-// npm run shots -- straddl — только он, на всех трёх размерах
+// Страддл (#222, #377): стол на этом телефоне на 4 гостей — форма со страддлом «По желанию» (09c, ряд из трёх кнопок —
+// замер choicesFit), затем ведущий отмечает «Страддл в мою раздачу UTG» у всех в карточках игроков: первая раздача (09d)
+// — у UTG 2 ББ, над столом «· страддл …», ход — у следующего после него; все пас, банк — ему; вторая (09e) — страддл
+// у следующего UTG. Своё хранилище; npm run shots -- straddl — только он, на всех трёх размерах
 async function straddleStep(cdp: Cdp, size: Size): Promise<void> {
   console.log(`Страддл, ${size.width} × ${size.height}`)
   await screen('Страддл', size, async () => {
@@ -3742,16 +3743,48 @@ async function straddleStep(cdp: Cdp, size: Size): Promise<void> {
       await sleep(100)
     }
     await d.waitText('За столом: 4')
-    await d.click('Страддл: UTG ставит 2 ББ вслепую')
-    await d.waitText('Ходит до флопа последним')
-    await d.shot('09c-straddl-forma')
+    await d.click('По желанию')
+    await d.waitText('Кто хочет — отмечает')
+    await choicesFit(d, 'Страддл: нет, обязательный, по желанию')
+    await d.eval(`([...document.querySelectorAll('button[aria-pressed]')].find((b) => b.innerText.trim() === 'По желанию')?.scrollIntoView({ block: 'center' }), true)`)
+    await d.shot('09c-straddl-forma', false)
     await d.click('Начать')
     await d.waitText('Удалить стол')
+    // Ведущий — в карточке каждого игрока «Страддл в мою раздачу UTG»
+    for (const name of GUESTS.slice(0, 4)) {
+      const opened = await d.eval<boolean>(`(() => {
+        const b = [...document.querySelectorAll('.player-toggle')].find((x) => x.innerText.trim().startsWith(${JSON.stringify(name)}))
+        if (!b) return false
+        if (b.getAttribute('aria-expanded') !== 'true') b.click()
+        return true
+      })()`)
+      if (!opened) throw new Error(`нет карточки игрока «${name}»`)
+      await sleep(200)
+      await d.click('Страддл в мою раздачу UTG')
+      await d.waitText('где игрок UTG')
+    }
+    const pressed = await d.eval<number>(`[...document.querySelectorAll('button[aria-pressed="true"]')].filter((b) => b.innerText.trim() === 'Страддл в мою раздачу UTG').length`)
+    if (pressed !== 1) throw new Error(`в открытой карточке нажатых «Страддл в мою раздачу UTG» — ${pressed}, а не одна`)
     await d.click('Начать раздачу')
     await d.waitFor('.dock.actions')
     await d.waitText('· страддл')
     await sleep(1500) // раздача долетела
     await d.tableShot('09d-straddl-razdacha')
+    // Все пас — банк страддлу; между раздачами у «по желанию» над столом страддла нет; вторая раздача — страддл
+    // у следующего UTG (его отметка ждала)
+    for (let i = 0; i < 6 && (await d.eval<boolean>(`!!document.querySelector('.dock.actions')`)); i++) {
+      await d.click('Пас')
+      await sleep(300)
+    }
+    await d.waitText('Раздать банки')
+    await d.click('Раздать банки')
+    await d.waitText('Начать раздачу')
+    await waitGone(d, '· страддл')
+    await d.click('Начать раздачу')
+    await d.waitFor('.dock.actions')
+    await d.waitText('· страддл')
+    await sleep(1500) // раздача долетела
+    await d.tableShot('09e-straddl-po-zhelaniyu')
   })
 }
 
