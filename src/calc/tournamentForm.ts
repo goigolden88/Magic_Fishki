@@ -22,6 +22,7 @@ export type TournamentForm = {
   format: TableFormat
   ante: string // кэш: анте, фишек; пусто — 0
   straddle: StraddleChoice // кэш: страддл (#222, #377) — нет, обязательный или по желанию
+  restraddle: boolean // кэш: рестраддл (#378) — галочка под страддлом; при «Нет» не действует
   buyIn: string // ₽
   scheme: BlindScheme
   growth: string // % за уровень — для «процентов»
@@ -62,6 +63,7 @@ export function tournamentForm(players: number): TournamentForm {
     format: 'cash',
     ante: '0',
     straddle: 'off',
+    restraddle: false,
     buyIn: String(t.buyIn),
     scheme: t.scheme,
     growth: String(t.growthPct),
@@ -83,8 +85,8 @@ export function tournamentForm(players: number): TournamentForm {
 }
 
 // Настройки стола, которые задаёт форма «Кэш» / «Турнир»; straddle — только у кэша и только true или 'optional'
-// (#222, #377)
-export type FormatSettings = Pick<Settings, 'format' | 'ante' | 'straddle' | 'tournament'>
+// (#222, #377); restraddle — только вместе с ним (#378)
+export type FormatSettings = Pick<Settings, 'format' | 'ante' | 'straddle' | 'restraddle' | 'tournament'>
 
 // Форма из уже разобранного выбора — своя «Быстрая комната» в «Настройках» (Р-62): formSettings вернёт то же
 export function tournamentFormOf(s: FormatSettings, players: number): TournamentForm {
@@ -92,7 +94,7 @@ export function tournamentFormOf(s: FormatSettings, players: number): Tournament
   const t = s.tournament
   if (s.format !== 'tournament' || !t) {
     const straddle: StraddleChoice = s.straddle === true ? 'forced' : s.straddle === 'optional' ? 'optional' : 'off'
-    return { ...base, ante: String(s.ante ?? 0), straddle }
+    return { ...base, ante: String(s.ante ?? 0), straddle, restraddle: straddle !== 'off' && s.restraddle === true }
   }
   return {
     ...base,
@@ -126,13 +128,15 @@ export function withAddon(form: TournamentForm, on: boolean, stack: string): Tou
 }
 
 // Настройки стола из формы; ошибка — та же строка, что скажет стол. Страддл — полем только когда он есть
-// (обязательный — true, по желанию — 'optional', #377): без него настройки — как до #222
+// (обязательный — true, по желанию — 'optional', #377): без него настройки — как до #222. Рестраддл (#378) —
+// restraddle: true, только вместе со страддлом; галочка при «Нет» не действует
 export function formSettings(form: TournamentForm): { ok: true; settings: FormatSettings } | { ok: false; error: string } {
   if (form.format === 'cash') {
     const ante = wholeOf(form.ante)
     if (ante === null) return { ok: false, error: 'Анте — целое число фишек, не меньше нуля' }
     const straddle = form.straddle === 'forced' ? { straddle: true } : form.straddle === 'optional' ? { straddle: 'optional' as const } : {}
-    return { ok: true, settings: { format: 'cash', ante, ...straddle } }
+    const restraddle = form.straddle !== 'off' && form.restraddle ? { restraddle: true as const } : {}
+    return { ok: true, settings: { format: 'cash', ante, ...straddle, ...restraddle } }
   }
   const buyIn = wholeOf(form.buyIn)
   if (buyIn === null || buyIn === 0) return { ok: false, error: 'Бай-ин — целое число рублей больше нуля' }
