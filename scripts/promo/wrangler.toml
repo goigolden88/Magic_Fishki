@@ -1,0 +1,16 @@
+# Сервер комнат для съёмки ролика (scripts/promo/worker.ts): только wrangler dev на своей машине, не выкладывается
+name = "fishki-poker-promo"
+main = "worker.ts"
+compatibility_date = "2026-10-01"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[durable_objects.bindings]]
+name = "REGISTRY"
+class_name = "Registry"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room", "Registry"]
