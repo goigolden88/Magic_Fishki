@@ -7,7 +7,8 @@ import type { HistoryHand } from '../../src/poker/history'
 import type { OwnGame } from '../../src/poker/ownGame'
 import { PING_MS, PROTOCOL_VERSION, VERSION_ERROR } from '../../src/poker/protocol'
 import { RUN_VOTE_MS } from '../../src/poker/runs'
-import { AUTO_START_MS, hiddenOf, HOST_TAKEOVER_MS, type Settings, type TableState } from '../../src/poker/table'
+import { AUTO_START_MS, hiddenOf, HOST_TAKEOVER_MS, SHOWDOWN_MIN_MS, type Settings, type TableState } from '../../src/poker/table'
+import { STREET_TOTAL_MS } from '../../src/calc/dealAnimation'
 import {
   alarm,
   CHECK_MS,
@@ -1080,6 +1081,27 @@ describe('время на ход и раздача «сама» — будиль
       const text = JSON.stringify(peer.sent.slice(sentBefore[i]).map((m) => (m.table as TableState | undefined)?.hand))
       expect(secretsFor(room, id).filter((c) => text.includes(`"${c}"`))).toEqual([])
     })
+  })
+
+  it('ва-банк с докруткой: раздача «сама» — после докрутки и 6 с вскрытия (#384)', async () => {
+    const { r, host, guest, hostId, guestId } = await twoPlayers({ cards: 'phones', autoStart: 'fast' })
+    const peers = new Map([
+      [hostId, host],
+      [guestId, guest],
+    ])
+    await send(r, host, { type: 'start' }, 1000)
+    // У взявшего (слева от кнопки, тузы) фишек меньше — у проигравшей кнопки после раздачи остаются
+    await rig(r, [['Ah', 'Ad'], ['Kh', 'Qh']], ['2s', '7h', '9d', 'Jc', '3c'], [300, null])
+    for (const [type, now] of [['allin', 2000], ['call', 3000]] as const) {
+      const hand = (await stored(r))?.table.hand as NonNullable<TableState['hand']>
+      await send(r, peers.get(hand.seats[hand.toAct].id) as FakePeer, { type: 'act', action: { type } }, now)
+    }
+    const table = (await stored(r))?.table as TableState
+    expect(table.hand).toBeNull()
+    expect(table.lastHand?.record?.board).toHaveLength(5)
+    expect(table.players.every((p) => p.chips > 0)).toBe(true)
+    expect(table.nextHandAt).toBe(3000 + 3 * STREET_TOTAL_MS + SHOWDOWN_MIN_MS)
+    expect(r.storage.alarmAt).toBe(3000 + 3 * STREET_TOTAL_MS + SHOWDOWN_MIN_MS)
   })
 
   it('брошенная комната: все ушли — раздачи идут, пока не пропускают, и через сутки комната стирается', async () => {

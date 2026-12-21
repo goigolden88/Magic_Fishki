@@ -14,11 +14,15 @@ import {
   MUCK_WAIT,
   nextDeadline,
   onTime,
+  SHOWDOWN_MIN_MS,
+  showdownPause,
   viewFor,
   type Settings,
   type TableState,
 } from './table'
-import { allin, call, check, MODES, newTable, play, raise, stackedDeck, start, type Step } from './testing'
+import { STREET_TOTAL_MS } from '../calc/dealAnimation'
+import type { ClientBody } from './protocol'
+import { allin, call, check, fold, MODES, newTable, play, raise, stackedDeck, start, type Step } from './testing'
 
 const MUCK: Partial<Settings> = { cards: 'phones', muck: 'auto' }
 const BOARD: Card[] = ['2s', '7h', '9d', 'Jc', '3c']
@@ -336,5 +340,71 @@ describe.each(MODES)('мак по выбору (%s)', (_, rt) => {
     const t = onTime(s, 1000 + MUCK_VOTE_MS) as TableState
     expect(t.timeBank).toEqual(s.timeBank)
     expect(t.turn ?? null).toBeNull()
+  })
+})
+
+// Пауза после вскрытия (#384, Р-136): итог со вскрытием успевают увидеть
+describe.each(MODES)('пауза после вскрытия (%s)', (_, rt) => {
+  const PHONES: Partial<Settings> = { cards: 'phones' }
+  const allIn: Step[] = [allin('p0'), call('p1')]
+  const choose = (from: string, times: number): Step => ({ from, msg: { type: 'runChoice', times } as ClientBody })
+  // Ва-банк: у проигравшего p0 фишек больше — после раздачи играть ещё есть кому
+  const allInHand = (settings: Partial<Settings>, steps: Step[] = allIn) =>
+    play(newTable(['p0', 'p1'], settings, { p0: 2000 }), [start('p0', stackedDeck(HU_HOLE, BOARD)), ...steps.map((x) => ({ ...x, now: 1000 }))], rt)
+
+  it('все сбросили — пауза из настроек', () => {
+    const s = headsUp({ ...PHONES, autoStart: 'fast' }, rt, [fold('p0')])
+    expect(s.nextHandAt).toBe(1000 + AUTO_START_MS.fast)
+  })
+
+  it('одной функцией: пас — пауза из настроек, двое дошли до флопа без ходов — 6 с и три улицы', () => {
+    const hand = play(newTable(['p0', 'p1'], PHONES), [start('p0', stackedDeck(HU_HOLE, BOARD))], rt).hand!
+    const folded = { ...hand, seats: hand.seats.map((x) => (x.id === 'p0' ? { ...x, folded: true } : x)) }
+    expect(showdownPause(folded, 'slow')).toBe(AUTO_START_MS.slow)
+    expect(showdownPause(folded, 'fast')).toBe(AUTO_START_MS.fast)
+    expect(showdownPause(hand, 'fast')).toBe(SHOWDOWN_MIN_MS + 3 * STREET_TOTAL_MS)
+    const { cards: _, ...live } = hand
+    expect(showdownPause(live, 'fast')).toBe(AUTO_START_MS.fast)
+  })
+
+  it('вскрытие на ривере, «Быстро» — 6 с; «Средне» — тоже 6 с', () => {
+    expect(SHOWDOWN_MIN_MS).toBe(6000)
+    expect(headsUp({ ...PHONES, autoStart: 'fast' }, rt).nextHandAt).toBe(1000 + 6000)
+    expect(headsUp({ ...PHONES, autoStart: 'medium' }, rt).nextHandAt).toBe(1000 + 6000)
+  })
+
+  it('ва-банк до флопа, «Быстро» — 6 с и докрутка трёх улиц', () => {
+    expect(STREET_TOTAL_MS).toBe(1000)
+    const s = allInHand({ ...PHONES, autoStart: 'fast' })
+    expect(s.players.map((p) => p.chips)).toEqual([1000, 2000])
+    expect(s.nextHandAt).toBe(1000 + 6000 + 3 * 1000)
+  })
+
+  it('ва-банк на флопе — докрутка двух улиц', () => {
+    const steps: Step[] = [call('p0'), check('p1'), allin('p1'), call('p0')]
+    expect(allInHand({ ...PHONES, autoStart: 'fast' }, steps).nextHandAt).toBe(1000 + 6000 + 2 * STREET_TOTAL_MS)
+  })
+
+  it('«Медленно» — 10 с и докрутка', () => {
+    expect(allInHand({ ...PHONES, autoStart: 'slow' }).nextHandAt).toBe(1000 + AUTO_START_MS.slow + 3 * STREET_TOTAL_MS)
+    expect(headsUp({ ...PHONES, autoStart: 'slow' }, rt).nextHandAt).toBe(1000 + AUTO_START_MS.slow)
+  })
+
+  it('прогон дважды — плюс борд', () => {
+    const settings: Partial<Settings> = { ...PHONES, maxRuns: 2, autoStart: 'fast' }
+    const s = allInHand(settings, [...allIn, choose('p0', 2), choose('p1', 2)])
+    expect(s.lastHand?.record?.runs).toHaveLength(2)
+    expect(s.nextHandAt).toBe(1000 + 6000 + (3 + 1) * STREET_TOTAL_MS)
+  })
+
+  it('выкл — раздача сама не взводится', () => {
+    expect(allInHand(PHONES).nextHandAt ?? null).toBeNull()
+  })
+
+  it('живые карты: банк раздаёт ведущий — пауза из настроек', () => {
+    const t = newTable(['p0', 'p1'], { autoStart: 'fast' })
+    const s = play(t, [start('p0'), call('p0'), check('p1'), ...Array.from({ length: 6 }, (_, k) => check(['p1', 'p0'][k % 2])), { from: 'p0', msg: { type: 'award', winners: [['p1']] }, now: 1000 }], rt)
+    expect(s.hand).toBeNull()
+    expect(s.nextHandAt).toBe(1000 + AUTO_START_MS.fast)
   })
 })

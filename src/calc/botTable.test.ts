@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { AUTO_START_MS, viewFor } from '../poker/table'
+import { AUTO_START_MS, SHOWDOWN_MIN_MS, viewFor } from '../poker/table'
+import { STREET_TOTAL_MS } from './dealAnimation'
 import type { RandomBytes } from '../poker/tokens'
 import { botMove, seededRandom, type Random } from './bot'
 import { hudView } from './pokerView'
@@ -564,10 +565,16 @@ describe('стол против ботов: доиграть сразу', () => 
         expect(a).toEqual(b)
         expect(a.table.hand).toBeNull()
         expect(botsPlayOn(a)).toBe(false)
-        // Конец — как у обычной раздачи: следующая сама взведена, фишки сходятся, раздача — в истории
-        expect(botNextHandAt(a)).toBe(iAmBroke(a) ? null : AUTO_START_MS.fast)
-        expect(chipsInPlay(a)).toBe(boughtIn(a))
+        // Конец — как у обычной раздачи: следующая сама взведена, фишки сходятся, раздача — в истории.
+        // Вскрытие (#384) — пауза не короче SHOWDOWN_MIN_MS и не дольше докрутки трёх улиц
         const last = a.history[a.history.length - 1]
+        const at = botNextHandAt(a)
+        if (iAmBroke(a)) expect(at).toBeNull()
+        else if (Object.keys(last.record?.hands ?? {}).length > 1) {
+          expect(at).toBeGreaterThanOrEqual(SHOWDOWN_MIN_MS)
+          expect(at).toBeLessThanOrEqual(SHOWDOWN_MIN_MS + 3 * STREET_TOTAL_MS)
+        } else expect(at).toBe(AUTO_START_MS.fast)
+        expect(chipsInPlay(a)).toBe(boughtIn(a))
         expect(last.number).toBe(k + 1)
         if (Object.keys(last.record?.hands ?? {}).length > 1) showdowns++
         if (last.record?.log.some((e) => e.allIn && e.playerId !== a.meId)) allIns++

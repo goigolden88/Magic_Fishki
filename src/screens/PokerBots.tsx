@@ -42,7 +42,7 @@ import { PreActionsDock, usePreAction } from './PreActions'
 import { handFor } from '../poker/history'
 import { NO_STORAGE } from './PokerLocal'
 import { BotFlagFields } from './BotFlagFields'
-import { ActionsCard, blindsLine, HandHistory, HostDock, LastHand, PokerTable, PotList, useBigBlinds, useLookVersion } from './PokerRoom'
+import { ActionsCard, blindsLine, HandHistory, HostDock, LastHand, LastHandLine, PokerTable, PotList, useBigBlinds, useLookVersion } from './PokerRoom'
 import { TableInfo } from './GameRules'
 import { LiveHandField } from './RoomFields'
 import { SessionReport } from './SessionReport'
@@ -249,6 +249,7 @@ function BotTableCard(props: {
             {blindsLine(table, v)} · {v.handNumber > 0 ? `раздача ${v.handNumber} · ` : ''}
             {v.stageLabel}
           </TableInfo>
+          <LastHandLine table={table} />
           {/* Свои карты — лицом: телефон только мой */}
           <PokerTable view={v} table={table} open avatarKey="id" />
         </div>
