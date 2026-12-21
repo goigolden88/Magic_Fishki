@@ -6,6 +6,8 @@
 // Карты на телефонах (Р-23): колоду тасует сервер и подаёт в handle; после торгов банки
 // раздаются сами по силе руки; каждому телефону — свой вид стола (viewFor)
 import { bestHand, bestLow, lowWinners, winners as bestHands, type Card } from './cards'
+// Время докрутки улицы на экране (#384) — только константа анимации; правила стола анимацию не знают
+import { STREET_TOTAL_MS } from '../calc/dealAnimation'
 import {
   boardRunout,
   boardsOf,
@@ -175,6 +177,8 @@ export type CardBack = (typeof CARD_BACKS)[number]
 
 // Пауза перед раздачей «сама», мс
 export const AUTO_START_MS: Record<Exclude<AutoStart, 'off'>, number> = { fast: 3000, medium: 6000, slow: 10_000 }
+// Пауза после вскрытия (#384, Р-136) — не короче, мс; к ней — время докрутки общих карт (showdownPause)
+export const SHOWDOWN_MIN_MS = 6000
 
 export const TURN_MIN_S = 10
 export const TURN_MAX_S = 300
@@ -701,9 +705,29 @@ function refillBanks(state: TableState, handNumber: number): void {
 // турнир окончен или ждёт ребая, играть некому (кэш — с фишками и не пропускают меньше двоих; турнир, #323 —
 // с фишками меньше двоих или все отошли), идёт голосование «Микса» (#166), за сделку (#359) или пауза «Мак по выбору»
 // (#286: ждёт её конца) — нет
-function armNext(state: TableState, now: number): void {
+// ended — только что кончившаяся раздача (finishHand): пауза — по showdownPause; иначе — из настроек
+function armNext(state: TableState, now: number, ended?: Hand): void {
   const mode = state.settings.autoStart ?? 'off'
-  state.nextHandAt = mode !== 'off' && autoReady(state) ? now + AUTO_START_MS[mode] : null
+  const pause = mode === 'off' ? 0 : ended ? showdownPause(ended, mode) : AUTO_START_MS[mode]
+  state.nextHandAt = mode !== 'off' && autoReady(state) ? now + pause : null
+}
+
+// Пауза перед раздачей «сама» после раздачи hand (#384, Р-136), мс. Кончилась вскрытием (карты на телефонах, в раздаче
+// к концу больше одного) — не короче SHOWDOWN_MIN_MS и плюс докрутка: улицы с общими картами, открытые после
+// последнего хода, по STREET_TOTAL_MS; бордов несколько (прогон несколько раз, #167; борды игры, #336) — плюс по улице
+// на каждый следующий, как в dealPlan. Все сбросили, живые карты — пауза из настроек
+export function showdownPause(hand: Hand, mode: Exclude<AutoStart, 'off'>): number {
+  const pause = AUTO_START_MS[mode]
+  const cards = hand.cards
+  if (!cards || hand.seats.filter((s) => !s.folded).length < 2) return pause
+  const rounds = cards.game.rounds
+  // Последний ход — не анте и не взнос бомб-пота; ходов не было — бомб-пот начался с флопа (#338), иначе — до флопа
+  const last = hand.log.filter((e) => e.type !== 'ante').at(-1)
+  const at = last ? rounds.findIndex((r) => r.street === last.street) : hand.bomb ? 1 : 0
+  const streets = rounds.slice(Math.max(0, at) + 1).filter((r) => r.deal.some((d) => d.kind === 'board' && d.count > 0)).length
+  const boards = Math.max(boardsOf(cards), cards.boards?.length ?? 1)
+  const runout = streets > 0 ? (streets + boards - 1) * STREET_TOTAL_MS : 0
+  return Math.max(pause, SHOWDOWN_MIN_MS) + runout
 }
 
 function autoReady(state: TableState): boolean {
@@ -1721,7 +1745,7 @@ function finishHand(
     .map((s) => ({ playerId: s.id, hand: hand.number, chips: s.chips - (payouts[s.id] ?? 0) + s.committed }))
   settleTournament(state, busts, now)
   refillBanks(state, hand.number)
-  armNext(state, now)
+  armNext(state, now, hand)
 }
 
 // «Перерыв»: новая раздача не начинается, идущая доигрывается без таймера. «Продолжить» —
