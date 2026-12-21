@@ -1077,17 +1077,31 @@ function WinsLine({ wins }: { wins: ReturnType<typeof lastHandWins> }) {
 
 // Итог прошлой раздачи строкой над столом (#384, Р-136) — у ботов, на одном телефоне и в комнате: всю следующую
 // раздачу и между раздачами, место под неё держится — стол ниже не прыгает. Касание — под строкой та же карточка, что
-// между раздачами (HandBody; мои карты — только мне, #278), ещё касание — свернуть; новая раздача — свёрнута.
-// Раздач ещё не было — строки нет
+// между раздачами (HandBody; мои карты — только мне, #278), поверх стола, не ниже его края — листается внутри;
+// ещё касание — свернуть; новая раздача — свёрнута. Раздач ещё не было — строки нет
 export function LastHandLine({ table }: { table: TableState }) {
   const [open, setOpen] = useState<number | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const [room, setRoom] = useState<number | null>(null)
   const line = lastHandLine(table)
   const number = table.lastHand?.number ?? null
+  const expanded = line !== null && open !== null && open === number
+  // Высота карточки — до низа места стола (.table-stage): панель хода под ним не закрывается
+  useLayoutEffect(() => {
+    if (!expanded) return
+    const fit = () => {
+      const el = box.current
+      const stage = el?.closest('.table-stage')
+      if (el && stage) setRoom(Math.max(0, stage.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom - 8))
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [expanded])
   if (!line) return null
-  const expanded = open !== null && open === number
   const record = expanded ? lastHandRecord(table) : null
   return (
-    <div className="last-line">
+    <div className="last-line" ref={box}>
       <button
         type="button"
         className="last-line-button"
@@ -1101,7 +1115,7 @@ export function LastHandLine({ table }: { table: TableState }) {
         </span>
       </button>
       {expanded && (
-        <section className="card last-hand last-line-card">
+        <section className="card last-hand last-line-card" style={room !== null ? { maxHeight: room } : undefined}>
           {record ? <HandBody view={record} /> : <WinsLine wins={lastHandWins(table)} />}
         </section>
       )}

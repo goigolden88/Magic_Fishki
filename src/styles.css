@@ -3300,11 +3300,12 @@ input.own-back-file {
 
 /* «Прошлая N · Имя +сумма · комбинация ▸» над столом (#384, Р-136): кнопка-строка во всю ширину, от 44 px, в одну
    линию — длинное многоточием (так в задаче; полный текст — в title); место держится всю следующую раздачу.
-   Раскрытая карточка — под строкой, не выше 40 % окна, листается внутри: стол под ней ужимается, но остаётся */
+   Раскрытая карточка — под строкой поверх стола, как выпадающий список (стол не сжимается и не сдвигается), высотой
+   до низа места стола (экран ставит max-height), листается внутри; на широком окне — не шире 30 rem, слева:
+   панель хода справа внизу не закрыта */
 .last-line {
+  position: relative;
   flex: none;
-  display: flex;
-  flex-direction: column;
   min-width: 0;
   margin: 0 0 0.25rem;
 }
@@ -3317,7 +3318,7 @@ button.last-line-button {
   min-width: 0;
   min-height: 2.75rem;
   padding: 0 0.75rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--muted); /* край — от 3 : 1 к фону в каждой гамме */
   border-radius: 0.6rem;
   background: var(--card);
   color: var(--text);
@@ -3339,10 +3340,16 @@ button.last-line-button {
 }
 
 .last-hand.last-line-card {
-  max-height: 40dvh;
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  z-index: 10;
+  width: min(100%, 30rem);
+  max-height: 60dvh;
   overflow-y: auto;
-  margin: 0.25rem 0 0;
+  margin: 0;
   padding: 0.6rem 0.75rem;
+  box-shadow: 0 0.4rem 1.5rem var(--pop-shadow);
 }
 
 /* История раздач (#113): заголовок с кнопкой в строку; раздача — строкой-кнопкой во всю ширину,

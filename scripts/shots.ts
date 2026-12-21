@@ -3000,6 +3000,145 @@ async function runoutTable(): Promise<string> {
   return JSON.stringify({ id: 'shots-dokrutka', table: state, meId: 'me', level: 'amateur', open: false, showStyles: true, autoFinish: false, hudAll: false, history: [] })
 }
 
+// npm run shots -- proshlaya: итог прошлой раздачи строкой над столом (#384, Р-136) — стол против ботов, раздача 1
+// кончилась вскрытием (у меня две пары). Между раздачами — строка над столом, под столом — карточка; затем раздача 2,
+// мой ход: строка «Прошлая 1 · Вы +150 · Две пары…» свёрнутой (20) и раскрытой касанием (20a). Замер (lastLineFit)
+// на телефоне — на 320, 360 и 390 px, на широком — на своей ширине: стол не сдвинулся при смене раздачи
+async function lastLineOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Прошлая раздача строкой, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await screen('Против ботов, «Прошлая …» над столом', size, async () => {
+      await themeOnly(d)
+      const open = async (phase: 'between' | 'next') => {
+        const text = await lastLineTable(phase)
+        await d.goto('#/poker')
+        await d.waitText('Войти по ссылке')
+        await d.eval(`(localStorage.setItem('fishki.poker.bots', ${JSON.stringify(text)}), true)`)
+        await d.goto('#/poker/bots')
+        await d.reload()
+        await d.waitFor('.last-line-button')
+      }
+      await open('between')
+      await d.waitText('Прошлая раздача 1')
+      const before = await lastLineFit(d, 'между раздачами', false)
+      await open('next')
+      await d.waitFor('.dock.actions')
+      await sleep(1500) // раздача долетела
+      if (await d.eval<boolean>("document.querySelector('.card.last-hand:not(.last-line-card)') !== null")) {
+        throw new Error('карточка «Прошлая раздача» под столом в ходе раздачи')
+      }
+      const during = await lastLineFit(d, 'в раздаче', false)
+      const moved = during.map((top, i) => `${top - before[i]}`).filter((x) => Math.abs(Number(x)) > 1)
+      if (moved.length > 0) throw new Error(`стол под строкой сдвинулся при смене раздачи: ${moved.join(', ')} px`)
+      await d.shot('20-proshlaya', false)
+      await d.click('Прошлая 1')
+      await d.waitFor('.last-line-card')
+      await d.waitText('Две пары, короли и валеты')
+      const opened = await lastLineFit(d, 'раскрыта', true)
+      if (opened.some((top, i) => Math.abs(top - during[i]) > 1)) throw new Error('стол сдвинулся, когда строку раскрыли')
+      await d.shot('20a-proshlaya-raskryta', false)
+      // Ещё касание — свёрнута
+      await d.click('Прошлая 1')
+      await sleep(400)
+      if (await d.eval<boolean>("document.querySelector('.last-line-card') !== null")) throw new Error('второе касание не свернуло строку')
+    })
+  }
+}
+
+// Замер строки «Прошлая …» (#384): прокрутки вбок нет; кнопка-строка — от 44 px, в окне, текст в одну линию, над
+// столом, не налезает на него; раскрытая карточка — поверх стола, в окне, не ниже места стола и не на панели хода.
+// Возвращает на каждой ширине, сколько от верха строки до стола: между раздачами, в раздаче и с раскрытой — одно,
+// стол под строкой не прыгает
+async function lastLineFit(d: Device, where: string, expanded: boolean): Promise<number[]> {
+  const widths = d.size.width < 600 ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  const tops: number[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<{ top: number; bad: string[] }>(`(() => {
+      const bad = []
+      const doc = document.documentElement
+      if (doc.scrollWidth - doc.clientWidth > 0) bad.push('прокрутка вбок: ' + (doc.scrollWidth - doc.clientWidth) + ' px')
+      const button = document.querySelector('.last-line-button')
+      const text = document.querySelector('.last-line-text')
+      const felt = document.querySelector('.felt-box')
+      if (!button || button.offsetParent === null || !text || !felt) return { top: 0, bad: ['нет строки или стола'] }
+      const b = button.getBoundingClientRect()
+      const label = text.textContent.trim()
+      if (b.height < 44) bad.push('«' + label + '» ниже 44 px: ' + Math.round(b.height))
+      if (b.left < -0.5 || b.right > innerWidth + 0.5) bad.push('«' + label + '» за краем окна')
+      const line = parseFloat(getComputedStyle(text).lineHeight) || 20
+      if (text.getBoundingClientRect().height > line * 1.5) bad.push('«' + label + '» не в одну линию')
+      const f = felt.getBoundingClientRect()
+      const card = document.querySelector('.last-line-card')
+      const c = card ? card.getBoundingClientRect() : null
+      if (${expanded} && !c) bad.push('карточка не раскрылась')
+      if (!${expanded} && c) bad.push('карточка раскрыта')
+      if (b.bottom > f.top + 0.5) bad.push('строка налезает на стол: ' + Math.round(b.bottom - f.top) + ' px')
+      // Раскрытая — поверх стола: в окне, не ниже места стола и не на панели хода (на широком она поверх угла стола)
+      const stage = document.querySelector('.table-stage').getBoundingClientRect()
+      const dock = document.querySelector('.table-dock')?.getBoundingClientRect()
+      if (c && (c.left < -0.5 || c.right > innerWidth + 0.5)) bad.push('карточка за краем окна')
+      if (c && c.bottom > stage.bottom + 0.5) bad.push('карточка ниже места стола: ' + Math.round(c.bottom - stage.bottom) + ' px')
+      if (c && dock && dock.width > 0 && c.left < dock.right && dock.left < c.right && c.top < dock.bottom && dock.top < c.bottom) {
+        bad.push('карточка на панели хода')
+      }
+      if (c && card.scrollHeight > card.clientHeight + 1 && getComputedStyle(card).overflowY !== 'auto') bad.push('карточка обрезана')
+      if (f.height < 120) bad.push('стол сжат: ' + Math.round(f.height) + ' px')
+      // От верха строки до стола: строка блайндов над ней (TableInfo) между раздачами и в раздаче бывает разной высоты
+      return { top: Math.round(f.top - b.top), bad }
+    })()`)
+    tops.push(r.top)
+    bad.push(...r.bad.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  console.log(`  «Прошлая …», ${where}: замер на ${widths.join(', ')} px, от строки до стола ${tops.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`строка «Прошлая …» (${where}):\n${bad.join('\n')}`)
+  return tops
+}
+
+// Стол против ботов (BotTable строкой): я, Бот Север, Бот Юг. Раздача 1 — вскрытие: у меня K♠J♥ (две пары, короли и
+// валеты), у Севера дамы, у Юга 7♥3♦; Север ставит на флопе 40, все уравнивают, дальше чеки. between — после неё;
+// next — раздача 2 начата, Север и Юг уравняли, мой ход на большом блайнде
+async function lastLineTable(phase: 'between' | 'next'): Promise<string> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 4, cards: 'phones', autoStart: 'off' }
+  const created = table.createTable('me', 'Вы', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  const deck = (top: string[]) => [...top, ...rules.deckFor(rules.HOLDEM_GAME).filter((c: string) => !top.includes(c))]
+  ;['Бот Север', 'Бот Юг'].forEach((name, i) => send(`bot${i + 1}`, { type: 'sit', name }))
+  // Кнопка — у меня, сдают с Севера по кругу: Север, Юг, я; затем флоп, тёрн, ривер
+  send('me', { type: 'start' }, deck(['Qd', '7h', 'Ks', 'Qc', '3d', 'Jh', 'Kd', '9s', '4c', 'Jc', '2h']))
+  for (let i = 0; i < 30 && state.hand; i++) {
+    const hand = state.hand
+    const seat = hand.seats[hand.toAct]
+    const opens = seat.id === 'bot1' && hand.stage === 'flop' && hand.currentBet === 0
+    send(seat.id, { type: 'act', action: opens ? { type: 'raise', to: 40 } : { type: seat.bet < hand.currentBet ? 'call' : 'check' } })
+  }
+  if (state.hand || !state.lastHand?.record?.hands?.me) throw new Error('раздача 1 не дошла до вскрытия')
+  if (phase === 'next') {
+    // Раздача 2: кнопка — у Севера, сдают с Юга: Юг, я, Север
+    send('me', { type: 'start' }, deck(['8d', 'Ah', '5c', '6s', 'Ac', 'Td']))
+    for (let i = 0; i < 5 && state.hand && state.hand.seats[state.hand.toAct].id !== 'me'; i++) {
+      send(state.hand.seats[state.hand.toAct].id, { type: 'act', action: { type: 'call' } })
+    }
+    if (state.hand?.number !== 2 || state.hand.seats[state.hand.toAct].id !== 'me') throw new Error('не дошёл мой ход в раздаче 2')
+  }
+  return JSON.stringify({ id: 'shots-proshlaya', table: state, meId: 'me', level: 'amateur', open: false, showStyles: true, autoFinish: false, hudAll: false, history: [] })
+}
+
 // npm run shots -- ruki: особые руки в казино (#296) — новая игра «только казино» с четырьмя гостями, холдем,
 // колода разложена заранее: у Ани тузы, у Бори туз-король пик, у Вики короли, на первом столе — роял-флеш Бори.
 // Сразу после раздачи — надписи у трёх мест (04h), открылся первый стол — крупно «Роял-флеш · Боря» на нём (04i)
@@ -4797,7 +4936,9 @@ async function main(): Promise<void> {
     const onlyAddon = process.argv.includes('addon') // npm run shots -- addon: аддон турнира (#358)
     const onlyDeal = process.argv.includes('sdelka') // npm run shots -- sdelka: сделка турнира (#360)
     const onlyFeedback = process.argv.includes('otzyv') // npm run shots -- otzyv: «Сообщить об ошибке или идее» (#363)
+    const onlyLastLine = process.argv.includes('proshlaya') // npm run shots -- proshlaya: «Прошлая …» над столом (#384)
     const part =
+      onlyLastLine ||
       onlyFeedback ||
       onlyDeal ||
       onlyAddon ||
@@ -4835,6 +4976,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyLastLine) await lastLineOnly(cdp)
     if (onlyFeedback) await feedbackOnly(cdp)
     if (onlyDeal) await dealOnly(cdp)
     if (onlyAddon) await addonOnly(cdp)
@@ -4885,6 +5027,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await handLogOnly(cdp)
     if (!onlyTable && !uchet && !part) await coolerOnly(cdp)
     if (!onlyTable && !uchet && !part) await runoutOnly(cdp)
+    if (!onlyTable && !uchet && !part) await lastLineOnly(cdp)
     if (!onlyTable && !uchet && !part) await avatarsOnly(cdp)
     if (!onlyTable && !part) await casinoHandsOnly(cdp)
     if (!onlyTable && !uchet && !part) await reportOnly(cdp)
