@@ -42,6 +42,7 @@ import {
   defaultWinners,
   finalStacks,
   historyHandView,
+  lastHandLine,
   lastHandRecord,
   lastHandWins,
   liveHandView,
@@ -455,6 +456,7 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
           ) : (
             v.bombNext && <p className="bomb-next">Следующая раздача — бомб-пот</p>
           )}
+          <LastHandLine table={table} />
           <PokerTable
             view={v}
             table={table}
@@ -1059,13 +1061,51 @@ export function LastHand({ table, view: v }: { table: TableState; view: TableVie
   const wins = lastHandWins(table)
   const record = lastHandRecord(table)
   if (v.stage !== null || wins.length === 0) return null
-  if (!record) return <p className="muted">Прошлая раздача: {wins.map((w) => `${w.name} +${formatNumber(w.amount)}`).join(', ')}</p>
+  if (!record) return <WinsLine wins={wins} />
   return (
     <section className="card last-hand">
       <h2>Прошлая раздача {record.number}</h2>
       <HandBody view={record} />
       <RunoutButton view={v} />
     </section>
+  )
+}
+
+function WinsLine({ wins }: { wins: ReturnType<typeof lastHandWins> }) {
+  return <p className="muted">Прошлая раздача: {wins.map((w) => `${w.name} +${formatNumber(w.amount)}`).join(', ')}</p>
+}
+
+// Итог прошлой раздачи строкой над столом (#384, Р-136) — у ботов, на одном телефоне и в комнате: всю следующую
+// раздачу и между раздачами, место под неё держится — стол ниже не прыгает. Касание — под строкой та же карточка, что
+// между раздачами (HandBody; мои карты — только мне, #278), ещё касание — свернуть; новая раздача — свёрнута.
+// Раздач ещё не было — строки нет
+export function LastHandLine({ table }: { table: TableState }) {
+  const [open, setOpen] = useState<number | null>(null)
+  const line = lastHandLine(table)
+  const number = table.lastHand?.number ?? null
+  if (!line) return null
+  const expanded = open !== null && open === number
+  const record = expanded ? lastHandRecord(table) : null
+  return (
+    <div className="last-line">
+      <button
+        type="button"
+        className="last-line-button"
+        aria-expanded={expanded}
+        title={line}
+        onClick={() => setOpen(expanded ? null : number)}
+      >
+        <span className="last-line-text">{line}</span>
+        <span className="last-line-mark" aria-hidden="true">
+          {expanded ? '▾' : '▸'}
+        </span>
+      </button>
+      {expanded && (
+        <section className="card last-hand last-line-card">
+          {record ? <HandBody view={record} /> : <WinsLine wins={lastHandWins(table)} />}
+        </section>
+      )}
+    </div>
   )
 }
 

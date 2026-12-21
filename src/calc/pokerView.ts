@@ -843,6 +843,22 @@ export function lastHandWins(table: TableState): { name: string; amount: number 
     .map(([id, amount]) => ({ name: names.get(id) ?? 'Ушёл', amount }))
 }
 
+// Итог прошлой раздачи строкой над столом (#384, Р-136): «Прошлая 12 · Аня +1 200 · Две пары, тузы и короли».
+// Взявший — первый в главном банке, сумма — всё, что он забрал; комбинация — его на вскрытии (прогнали несколько
+// раз или взял без вскрытия — без неё); взяли несколько — «· ещё N». Раздач не было или никто не взял — null
+export function lastHandLine(table: TableState): string | null {
+  const last = table.lastHand
+  if (!last) return null
+  const takers = Object.keys(last.payouts).filter((id) => (last.payouts[id] ?? 0) > 0)
+  const main = last.pots[0]?.winners.find((id) => takers.includes(id)) ?? takers[0]
+  if (main === undefined) return null
+  const record = last.record
+  const name = table.players.find((p) => p.id === main)?.name ?? record?.seats.find((s) => s.id === main)?.name ?? 'Ушёл'
+  const hand = record && !record.runs ? withLow(record.hands[main] ?? null, record.lows?.[main]) : null
+  const more = takers.length - 1
+  return [`Прошлая ${last.number}`, `${name} +${formatNumber(last.payouts[main])}`, ...(hand ? [hand] : []), ...(more > 0 ? [`ещё ${more}`] : [])].join(' · ')
+}
+
 // Карта на экране: ранг и масть значком; черви и бубны — красные
 export function cardFace(card: Card): { rank: string; suit: string; red: boolean } {
   const suits: Record<string, string> = { s: '♠', h: '♥', d: '♦', c: '♣' }
@@ -882,11 +898,11 @@ export type LastHandView = {
 }
 
 // Прошлая раздача с картами на телефонах — вся запись: места, карты, ходы, кто что взял.
-// Пока идёт новая раздача или карт не было — null
+// И во время новой раздачи (#384: строка «Прошлая …» над столом раскрывается в неё); карт не было — null
 export function lastHandRecord(table: TableState): LastHandView | null {
   const last = table.lastHand
   const record = last?.record
-  if (!last || !record || table.hand) return null
+  if (!last || !record) return null
   const fives = fivesOf(last)
   const labels = potLabels(last.pots.length)
   const runs = runBoards(record, labels)

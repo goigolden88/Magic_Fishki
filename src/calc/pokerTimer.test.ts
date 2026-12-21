@@ -26,7 +26,7 @@ describe('форма времени на ход', () => {
   it('стол без полей таймера — выкл; подпись паузы', () => {
     const { turnSeconds: _t, autoStart: _a, ...old } = DEFAULT_SETTINGS
     expect(timerSettings(old)).toEqual({ turnSeconds: null, timeBank: null, autoStart: 'off' })
-    expect(autoStartNote('fast')).toBe('Новая раздача начнётся сама через 3 с после раздачи банков')
+    expect(autoStartNote('fast')).toBe('Новая раздача начнётся сама через 3 с после раздачи банков, после вскрытия — дольше')
     expect(autoStartNote('slow')).toContain('10 с')
     expect(autoStartNote('off')).toBe('Новую раздачу начинает ведущий')
   })

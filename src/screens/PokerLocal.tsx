@@ -47,6 +47,7 @@ import {
   HandHistory,
   HostDock,
   LastHand,
+  LastHandLine,
   MoveSeat,
   PokerTable,
   PotList,
@@ -276,6 +277,7 @@ function LocalTableCard(props: {
             {blindsLine(table, v)} · {v.handNumber > 0 ? `раздача ${v.handNumber} · ` : ''}
             {v.stageLabel}
           </TableInfo>
+          <LastHandLine table={table} />
           <PokerTable view={v} table={table} />
         </div>
 

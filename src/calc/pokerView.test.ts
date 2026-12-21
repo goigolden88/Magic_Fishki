@@ -17,6 +17,7 @@ import {
   finalStacks,
   historyHandView,
   historyList,
+  lastHandLine,
   lastHandRecord,
   lastHandWins,
   liveHandView,
@@ -611,6 +612,37 @@ describe('экран стола: карты на телефонах', () => {
       ],
       odds: null, // торги закрылись на ривере
     })
+  })
+
+  it('строка «Прошлая …» (#384): взявший, сумма, комбинация; и в следующей раздаче — с той же записью', () => {
+    const steps = [start('p0', deck), call('p0'), fold('p1'), check('p2'), raise('p2', 20), call('p0')]
+    for (let k = 0; k < 2; k++) steps.push(check('p2'), check('p0'))
+    const s = play(newTable(['p0', 'p1', 'p2'], PHONES), steps, false)
+    expect(lastHandLine(viewFor(s, 'p1'))).toBe('Прошлая 1 · P2 +65 · Две пары, семёрки и двойки')
+    // Новая раздача: строка и запись прошлой — те же; чужих закрытых карт новой в ней нет
+    const next = play(s, [start('p0', deck)], false)
+    expect(next.hand?.number).toBe(2)
+    const view = viewFor(next, 'p1')
+    expect(lastHandLine(view)).toBe('Прошлая 1 · P2 +65 · Две пары, семёрки и двойки')
+    expect(lastHandRecord(view)).toEqual(lastHandRecord(viewFor(s, 'p1')))
+  })
+
+  it('строка «Прошлая …»: без вскрытия — без комбинации, карт взявшего у других нет; раздач не было — строки нет', () => {
+    expect(lastHandLine(newTable(['p0', 'p1'], PHONES))).toBeNull()
+    const s = play(newTable(['p0', 'p1', 'p2'], PHONES), [start('p0', deck), raise('p0', 30), fold('p1'), fold('p2')], false)
+    // Банк 25: неуравненное из рейза вернулось P0 до банка
+    expect(lastHandLine(viewFor(s, 'p1'))).toBe('Прошлая 1 · P0 +25')
+    const next = viewFor(play(s, [start('p0', deck)], false), 'p1')
+    expect(lastHandRecord(next)?.players[0].cards).toBeNull()
+    // Живые карты: итог — по банкам, без записи
+    const live = play(three(), [start('p0'), fold('p0'), fold('p1'), award('p0', [['p2']])], false)
+    expect(lastHandLine(live)).toBe('Прошлая 1 · P2 +10')
+  })
+
+  it('строка «Прошлая …»: взяли несколько — первым главный банк и «ещё N»', () => {
+    const side = stackedDeck([['Tc', 'Js'], ['Kd', 'Kh'], ['Ah', 'Ad']], ['As', 'Th', 'Jd', '4c', '3s'])
+    const s = play(newTable(['p0', 'p1', 'p2'], PHONES, { p0: 100, p1: 300, p2: 300 }), [start('p0', side), allin('p0'), allin('p1'), call('p2')], false)
+    expect(lastHandLine(viewFor(s, 'p2'))).toBe('Прошлая 1 · P0 +300 · Тройка, тузы · ещё 1')
   })
 
   it('ва-банк до ривера (#116): шансы дошедших — в прошлой раздаче и в той же раздаче из истории', () => {
