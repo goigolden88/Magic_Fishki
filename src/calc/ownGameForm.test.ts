@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { ownGameError, seatsFor, type OwnGame } from '../poker/ownGame'
 import {
+  betRoundsChoices,
+  betRoundsOf,
   boardCount,
   boardsAllowed,
   boardsChoices,
@@ -24,21 +26,23 @@ import {
   fromHandAllowed,
   fromHandChoices,
   hiLoHint,
+  holeChoices,
   limitText,
   lowChoiceOf,
   OWN_BOARDS_HINT,
   OWN_FIXED_HINT,
   OWN_GAME_NEW,
+  OWN_KIND_LABELS,
   OWN_LIMIT_LABELS,
   OWN_LOW_LABELS,
   OWN_NO_CARDS_LABEL,
   OWN_PRESETS,
-  OWN_ROUNDS_FORM_MAX,
   OWN_ROUNDS_HINT,
   ownFormError,
   ownGameFormOf,
   ownGameLine,
   ownGameOf,
+  ownKindOf,
   ownPresetOf,
   ownSeatsLine,
   preBoardChoices,
@@ -46,10 +50,12 @@ import {
   removeOwnGame,
   roundCardChoices,
   upChoices,
+  withBetRounds,
   withBoards,
   withDeck,
   withHiLo,
   withHole,
+  withKind,
   withLowMax,
   withoutRound,
   withPreBoard,
@@ -88,6 +94,7 @@ describe('готовые игры (#332)', () => {
       ['Irish', 10],
       ['Холдем 2-7', 10],
       ['Омаха лоу', 10],
+      ['Пять карт', 10],
     ])
   })
 
@@ -105,6 +112,7 @@ describe('готовые игры (#332)', () => {
       Irish: '4 карты, любые из руки · стол 3-1-1 · без лимита · до 10 игроков · сброс 2 после флопа',
       'Холдем 2-7': '2 карты, любые из руки · стол 3-1-1 · без лимита · лоуболл 2-7 · до 10 игроков',
       'Омаха лоу': '4 карты, ровно 2 из руки · стол 3-1-1 · пот-лимит · лоуболл A-5 · до 10 игроков',
+      'Пять карт': '5 карт (2 открытые) · без общих карт · 2 круга торгов · без лимита · до 10 игроков',
     })
   })
 
@@ -146,7 +154,7 @@ describe('готовые игры (#332)', () => {
   })
 
   it('игры с лоуболлом (#398) узнаются; другая шкала или старшая рука — другая игра', () => {
-    const [low27, lowA5] = OWN_PRESETS.slice(-2)
+    const [low27, lowA5] = OWN_PRESETS.filter((p) => p.form.lowball)
     for (const p of [low27, lowA5]) expect(ownPresetOf(ownGameOf({ ...p.form, name: 'Наша' }, 'own-x'))).toBe(p)
     expect(ownPresetOf(withLowball(low27.form, 'A-5'))).toBeNull()
     expect(ownPresetOf(withLowball(low27.form, null))).toBeNull()
@@ -206,11 +214,19 @@ describe('форма своей игры (#225)', () => {
     expect(withDeck({ ...OMAHA6, deck: 36, order: 'shortdeck' }, 52)).toMatchObject({ deck: 52, order: 'standard' })
   })
 
-  it('круги стола: «+ круг» — в одну карту, до трёх кругов; при пяти картах стола — круг без карт (#335); «− круг» — пока кругов больше одного', () => {
+  it('круги стола: «+ круг» — в одну карту, до четырёх кругов (#399); при пяти картах стола — круг без карт (#335); «− круг» — пока кругов больше одного', () => {
     const flop = { ...OMAHA6, board: [3] }
     expect(withRound(flop).board).toEqual([3, 1])
-    expect(canAddRound({ ...OMAHA6, board: [3, 1, 1] })).toBe(false)
-    expect(withRound({ ...OMAHA6, board: [3, 1, 1] }).board).toEqual([3, 1, 1])
+    const fifth = withRound({ ...OMAHA6, board: [3, 1, 1] })
+    expect(fifth.board).toEqual([3, 1, 1, 0])
+    expect(ownFormError(fifth)).toBeNull()
+    expect(canAddRound(fifth)).toBe(false)
+    expect(withRound(fifth)).toBe(fifth)
+    // Пять торгов: сброс и открытие — после любого, кроме последнего, словами стола
+    expect(revealAfterChoices(fifth)).toEqual([1, 2, 3, 4])
+    expect([1, 2, 3, 4].map((n) => revealAfterSub(n))).toEqual(['префлоп', 'флоп', 'тёрн', 'ривер'])
+    expect(discardAfterChoices(fifth).map((n) => discardAfterLabel(n))).toEqual(['После префлопа', 'После флопа', 'После тёрна', 'После ривера'])
+    expect(ownFormError(withDiscardAfter(fifth, 4))).toBeNull()
     // Пять карт стола, кругов два — «+ круг» доступен, новый круг — без карт
     expect(canAddRound({ ...OMAHA6, board: [3, 2] })).toBe(true)
     expect(withRound({ ...OMAHA6, board: [3, 2] }).board).toEqual([3, 2, 0])
@@ -233,8 +249,8 @@ describe('форма своей игры (#225)', () => {
     expect(full.board).toEqual([3, 0, 2])
     expect(ownFormError(full)).toBeNull()
     expect(ownGameLine(full)).toBe('2 карты, любые из руки · стол 3-0-2 · без лимита · до 10 игроков')
-    // Три круга — «+ круг» недоступен и с кругом без карт
-    expect(canAddRound(full)).toBe(false)
+    // Четыре круга — «+ круг» недоступен и с кругом без карт
+    expect(canAddRound(withRound(full))).toBe(false)
     // Без карт во всех кругах, кроме одного из двух карт, — карт стола мало, ошибка под кругами
     expect(ownFormError(withRoundCards(withRoundCards(full, 0, 0), 2, 2))).toEqual({
       field: 'board',
@@ -242,18 +258,129 @@ describe('форма своей игры (#225)', () => {
     })
   })
 
-  it('редактор не открывает новое правило (#391): кругов — до трёх, игру без карт стола не сохранить', () => {
-    const none: OwnGameForm = { ...OWN_GAME_NEW, name: 'Без стола', hole: 5, board: [0, 0, 0] }
-    expect(ownGameError(ownGameOf(none, 'own-x'))).toBeNull()
-    const error = { field: 'board', text: '„Без стола“: карт стола — от 3 до 5, а не 0' }
-    expect(ownFormError(none)).toEqual(error)
-    // Ошибка о картах стола — первой, что бы ни стояло в других полях
-    expect(ownFormError({ ...none, hole: 2 })).toEqual(error)
-    expect(ownFormError({ ...none, fromHand: 2, boards: 2 })).toEqual(error)
-    expect(ownFormError({ ...none, discard: { after: 1, count: 1 } })).toEqual(error)
-    expect(ownFormError({ ...none, reveal: { after: 1, count: 1 } })).toEqual(error)
-    expect(ownFormError({ ...none, name: '' })).toEqual({ field: 'name', text: 'У своей игры нет названия' })
-    expect(OWN_ROUNDS_FORM_MAX).toBe(3)
+  describe('какая игра (#399, Р-142)', () => {
+    const base: OwnGameForm = { ...OWN_GAME_NEW, name: 'Наша' }
+
+    it('вид — по картам стола: прежние игры — с общими, все круги без карт — без общих', () => {
+      expect(OWN_KIND_LABELS).toEqual([
+        ['board', 'С общими картами'],
+        ['noBoard', 'Без общих карт'],
+      ])
+      expect(OWN_PRESETS.filter((p) => ownKindOf(p.form) === 'noBoard').map((p) => p.form.name)).toEqual(['Пять карт'])
+      for (const board of [[3, 1, 1], [3, 0, 2], [0, 3], [3, 1, 1, 0]]) expect(ownKindOf({ board })).toBe('board')
+      for (const board of [[0], [0, 0, 0, 0]]) expect(ownKindOf({ board })).toBe('noBoard')
+      expect(ownKindOf({ board: [0, 0], preBoard: 1 })).toBe('board')
+      // Сохранённая игра открывается со своим видом
+      const dry = OWN_PRESETS[OWN_PRESETS.length - 1].form
+      expect(ownKindOf(ownGameFormOf(ownGameOf(dry, 'own-x')))).toBe('noBoard')
+      expect(ownKindOf(ownGameFormOf(ownGameOf(OMAHA6, 'own-x')))).toBe('board')
+    })
+
+    it('без общих карт: от пяти карт, поля скрытых групп сняты, кругов торгов столько же, остальное цело', () => {
+      const from: OwnGameForm = { ...withLowball(base, '2-7'), hole: 4, up: 1, fromHand: 2, preBoard: 1, board: [2, 1], boards: 2, limit: 'pot', reveal: { after: 1, count: 1 }, flipAny: true }
+      expect(ownFormError(from)).toBeNull()
+      const to = withKind(from, 'board', 'noBoard')
+      expect(to).toEqual({ ...withLowball(base, '2-7'), hole: 5, up: 1, fromHand: 'any', board: [0, 0], limit: 'pot', reveal: { after: 1, count: 1 }, flipAny: true })
+      expect(to).not.toHaveProperty('preBoard')
+      expect(to).not.toHaveProperty('boards')
+      expect(ownFormError(to, 'noBoard')).toBeNull()
+      expect(withKind(OMAHA6, 'board', 'noBoard')).toMatchObject({ hole: 6, board: [0, 0, 0] })
+      expect(holeChoices('noBoard')).toEqual([5, 6, 7])
+      expect(holeChoices('board')).toEqual([2, 3, 4, 5, 6, 7])
+    })
+
+    it('обратно: стол 3-1-1; название, колода, старшинство, лимит, хай/лоу и кто берёт банк — как были', () => {
+      const forms: OwnGameForm[] = [
+        { ...withDeck(base, 36), limit: 'fixed' },
+        { ...withLowMax(withHiLo(base, true), 9), limit: 'pot' },
+        withLowball(base, 'A-5'),
+      ]
+      for (const form of forms) {
+        const back = withKind(withKind(form, 'board', 'noBoard'), 'noBoard', 'board')
+        expect(back).toEqual({ ...form, hole: 5, board: [3, 1, 1] })
+        expect(ownFormError(back, 'board')).toBeNull()
+      }
+      // Тот же вид — форма не меняется
+      expect(withKind(OMAHA6, 'board', 'board')).toBe(OMAHA6)
+      // Круги — копией: стол новой игры не портится
+      withKind({ ...base, hole: 5, board: [0] }, 'noBoard', 'board').board.push(1)
+      expect(OWN_GAME_NEW.board).toEqual([3, 1, 1])
+    })
+
+    it('кругов торгов — 2, 3, 4 или 5; любая такая игра проходит проверку описания', () => {
+      expect(betRoundsChoices()).toEqual([2, 3, 4, 5])
+      for (const hole of holeChoices('noBoard')) {
+        for (const n of betRoundsChoices()) {
+          const form = withBetRounds({ ...base, hole, board: [0] }, n)
+          expect(betRoundsOf(form)).toBe(n)
+          expect(ownFormError(form)).toBeNull()
+          expect(ownGameError(ownGameOf(form, 'own-x'))).toBeNull()
+          expect(revealAfterChoices(form)).toHaveLength(n - 1)
+        }
+      }
+    })
+
+    it('сброс: на руках остаётся не меньше пяти, иначе — строка у группы сброса; кнопки — ровно допустимые', () => {
+      const dry: OwnGameForm = { ...base, hole: 7, board: [0, 0] }
+      expect(discardCountChoices(dry)).toEqual([1, 2])
+      const two = withDiscardCount(withDiscardAfter(dry, 1), 2)
+      expect(ownFormError(two)).toBeNull()
+      expect(ownFormError(withHole(two, 6))).toEqual({
+        field: 'discard',
+        text: '„Наша“: без карт стола рука — из своих, а после сброса на руках останется 4 — на 5 карт не хватит',
+      })
+      expect(discardOff({ ...dry, hole: 5 })).toBe('После сброса на руках должно остаться не меньше 5 карт, а сейчас их 5')
+      // Перешли с игры, где сброс помещался
+      const pine = withKind({ ...base, hole: 3, discard: { after: 1, count: 1 } }, 'board', 'noBoard')
+      expect(pine.discard).toEqual({ after: 1, count: 1 })
+      expect(ownFormError(pine, 'noBoard')?.field).toBe('discard')
+      // Вернули стол, а сброс — после четвёртого круга, которого уже нет
+      const late = withKind({ ...dry, board: [0, 0, 0, 0], discard: { after: 4, count: 1 } }, 'noBoard', 'board')
+      expect(ownFormError(late, 'board')?.field).toBe('discard')
+    })
+
+    it('круги — словами стола: «первый круг», а не «префлоп»; и в подписях, и в строке игры', () => {
+      expect([1, 2, 3, 4].map((n) => revealAfterSub(n, true))).toEqual(['первый круг', 'второй круг', 'третий круг', 'четвёртый круг'])
+      expect([1, 2, 3, 4].map((n) => discardAfterLabel(n, true))).toEqual([
+        'После первого круга',
+        'После второго круга',
+        'После третьего круга',
+        'После четвёртого круга',
+      ])
+      expect(revealHint({ after: 1, count: 1 }, true)).toContain('После первого круга каждый открывает 1 карту')
+      expect(discardHint({ after: 2, count: 1 }, true)).toContain('После торгов на втором круге каждый сбрасывает 1 карту')
+      const dry: OwnGameForm = { ...base, hole: 6, board: [0, 0, 0, 0] }
+      expect(ownGameLine(withDiscardAfter(dry, 4))).toBe(
+        '6 карт · без общих карт · 5 кругов торгов · без лимита · до 8 игроков · сброс 1 после четвёртого круга',
+      )
+      expect(ownGameLine(withRevealAfter(withBetRounds(dry, 3), 1))).toBe(
+        '6 карт · без общих карт · 3 круга торгов · без лимита · до 8 игроков · открыть 1 после первого круга',
+      )
+    })
+
+    it('с общими картами, а во всех кругах «0» — ошибка о картах стола, вид сам не меняется', () => {
+      const none: OwnGameForm = { ...base, name: 'Без стола', hole: 5, board: [0, 0, 0] }
+      expect(ownFormError(none, 'noBoard')).toBeNull()
+      const error = { field: 'board', text: '„Без стола“: карт стола — от 3 до 5, а не 0' }
+      expect(ownFormError(none, 'board')).toEqual(error)
+      // Ошибка о картах стола — первой, что бы ни стояло в других полях
+      expect(ownFormError({ ...none, hole: 2 }, 'board')).toEqual(error)
+      expect(ownFormError({ ...none, fromHand: 2, boards: 2 }, 'board')).toEqual(error)
+      expect(ownFormError({ ...none, discard: { after: 1, count: 1 } }, 'board')).toEqual(error)
+      expect(ownFormError({ ...none, reveal: { after: 1, count: 1 } }, 'board')).toEqual(error)
+      for (const kind of ['board', 'noBoard'] as const) {
+        expect(ownFormError({ ...none, name: '' }, kind)).toEqual({ field: 'name', text: 'У своей игры нет названия' })
+      }
+    })
+
+    it('«Пять карт» узнаётся; другой круг или число открытых — другая игра', () => {
+      const five = OWN_PRESETS[OWN_PRESETS.length - 1]
+      expect(five.form.name).toBe('Пять карт')
+      expect(ownPresetOf(ownGameOf({ ...five.form, name: 'Наша' }, 'own-x'))).toBe(five)
+      expect(ownPresetOf(withBetRounds(five.form, 3))).toBeNull()
+      expect(ownPresetOf({ ...five.form, up: 1 })).toBeNull()
+      expect(ownPresetOf(withKind(five.form, 'noBoard', 'board'))).toBeNull()
+    })
   })
 
   it('строки: игра в списке и места за столом', () => {
@@ -373,7 +500,7 @@ describe('форма своей игры (#225)', () => {
     const base: OwnGameForm = { ...OWN_GAME_NEW, name: 'Холдем с открытием' }
     // Кругов торгов 4 (префлоп и три круга стола) — открыть после 1, 2 или 3; закрытых две — по 1 или 2
     expect(revealAfterChoices(base)).toEqual([1, 2, 3])
-    expect([1, 2, 3].map(revealAfterSub)).toEqual(['префлоп', 'флоп', 'тёрн'])
+    expect([1, 2, 3].map((n) => revealAfterSub(n))).toEqual(['префлоп', 'флоп', 'тёрн'])
     expect(revealCountChoices(base)).toEqual([1, 2])
     expect(revealCountChoices({ ...base, hole: 4, up: 1 })).toEqual([1, 2, 3])
     const forced = withRevealAfter(base, 2)
@@ -408,7 +535,7 @@ describe('форма своей игры (#225)', () => {
     it('круги — все, кроме последнего; число карт — сколько можно; «Нет» — без поля; слова', () => {
       expect(discardAfterChoices(base)).toEqual([1, 2, 3])
       expect(discardAfterChoices({ board: [3, 1] })).toEqual([1, 2])
-      expect([1, 2, 3].map(discardAfterLabel)).toEqual(['После префлопа', 'После флопа', 'После тёрна'])
+      expect([1, 2, 3].map((n) => discardAfterLabel(n))).toEqual(['После префлопа', 'После флопа', 'После тёрна'])
       expect(discardOff(base)).toBeNull()
       const on = withDiscardAfter(base, 2)
       expect(on.discard).toEqual({ after: 2, count: 1 })

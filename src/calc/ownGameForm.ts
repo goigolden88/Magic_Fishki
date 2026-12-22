@@ -12,9 +12,12 @@ import {
   OWN_BOARDS_MAX,
   OWN_GAMES_MAX,
   OWN_KEPT_MIN,
+  OWN_HOLE_MAX,
+  OWN_HOLE_MIN,
   OWN_PRE_BOARD_MAX,
   OWN_ROUND_MAX,
   OWN_ROUND_MIN,
+  OWN_ROUNDS_MAX,
   ownGameError,
   preBoardOf,
   seatsFor,
@@ -94,7 +97,71 @@ export const OWN_PRESETS: OwnPreset[] = [
     form: { ...OMAHA_5, name: 'Омаха лоу', hole: 4, lowball: 'A-5' },
     about: 'Омаха, где банк берёт младшая рука: лучшая — 5-4-3-2-A, стриты и флеши не мешают',
   },
+  // Без общих карт (#399, Р-142): один круг стола без карт — два круга торгов
+  {
+    form: { ...OWN_GAME_NEW, name: 'Пять карт', hole: 5, up: 2, board: [0] },
+    about: 'Общих карт нет: пять карт каждому, две из них видят все. Два круга ставок — и вскрытие',
+  },
 ]
+
+// «Какая игра» (#399, Р-142): с общими картами или без них. В описании поля нет — вид виден по картам стола
+// (ownKindOf); в редакторе он выбран явно: «0» во всех кругах стола — ошибка о картах стола, а не другой вид
+export type OwnKind = 'board' | 'noBoard'
+
+export const OWN_KIND_LABELS: [OwnKind, string][] = [
+  ['board', 'С общими картами'],
+  ['noBoard', 'Без общих карт'],
+]
+
+// Подпись под «Какая игра»
+export const OWN_KIND_HINTS: Record<OwnKind, string> = {
+  board: 'На столе — карты, общие для всех, как в холдеме.',
+  noBoard: 'На столе карт нет: рука — лучшие пять из своих.',
+}
+
+export function ownKindOf(form: Pick<OwnGameForm, 'board' | 'preBoard'>): OwnKind {
+  return boardTotal(form) === 0 ? 'noBoard' : 'board'
+}
+
+// Без общих карт рука — из своих: на руках, и после сброса, — не меньше пяти (та же граница у ownGameError)
+const NO_BOARD_HOLE_MIN = 5
+
+// Сменили вид. Без общих карт: кругов торгов столько же, карт на руках — не меньше пяти, поля скрытых групп сняты.
+// Снова с общими: стол — как у новой игры. Остальное (название, колода, лимит, кто берёт банк…) — как было; сброс или
+// открытие больше не помещается — остаётся, под группой строка ошибки
+export function withKind(form: OwnGameForm, from: OwnKind, to: OwnKind): OwnGameForm {
+  if (from === to) return form
+  if (to === 'board') return { ...form, board: [...OWN_GAME_NEW.board] }
+  const { preBoard: _p, boards: _b, ...rest } = form
+  return { ...rest, hole: Math.max(form.hole, NO_BOARD_HOLE_MIN), fromHand: 'any', board: form.board.map(() => 0) }
+}
+
+// Кнопки «Карт на руках»
+export function holeChoices(kind: OwnKind): number[] {
+  const min = kind === 'noBoard' ? NO_BOARD_HOLE_MIN : OWN_HOLE_MIN
+  return Array.from({ length: OWN_HOLE_MAX - min + 1 }, (_, i) => min + i)
+}
+
+// «Кругов торгов» у игры без общих карт: первый — после раздачи рук, остальные — круги стола без карт
+export function betRoundsOf(form: Pick<OwnGameForm, 'board'>): number {
+  return form.board.length + 1
+}
+
+export function betRoundsChoices(): number[] {
+  return Array.from({ length: OWN_ROUNDS_MAX }, (_, i) => i + 2)
+}
+
+export function withBetRounds(form: OwnGameForm, rounds: number): OwnGameForm {
+  return { ...form, board: Array.from({ length: rounds - 1 }, () => 0) }
+}
+
+// Подпись под «Кругов торгов»
+export const OWN_BET_ROUNDS_HINT = 'Первый круг — сразу после раздачи карт, после последнего — вскрытие.'
+
+// «2 круга торгов» — в строке игры и в правилах за столом
+export function betRoundsText(rounds: number): string {
+  return `${rounds} ${pluralForm(rounds, 'круг', 'круга', 'кругов')} торгов`
+}
 
 // Готовая игра, с которой описание совпадает по всем полям, кроме id и названия; нет такой — null.
 // Переименовали — описание остаётся, поменяли поле — пропадает. Поля без значения и их «нет» (открытых 0,
@@ -171,31 +238,33 @@ export function ownGameOf(form: OwnGameForm, id: OwnGameId): OwnGame {
 }
 
 // Под каким полем строка ошибки: остальные поля — кнопками, неверными они не бывают
-export type OwnField = 'name' | 'fromHand' | 'board' | 'boards' | 'reveal' | 'discard'
+export type OwnField = 'name' | 'hole' | 'fromHand' | 'board' | 'boards' | 'reveal' | 'discard'
 
 // Почему «Сохранить» неактивна: строка ownGameError и поле, под которым её показать; всё верно — null.
 // С одним бордом ошибки нет — дело в бордах (#337: карт на всех не хватает); без обязательного открытия нет —
 // дело в нём (#341: кругов или закрытых карт стало меньше). Без сброса строка другая или её нет — она о сбросе (#389:
-// он больше не помещается); нет — дальше разбираем форму без него: свою ошибку он не подмешает
-export function ownFormError(draft: OwnGameForm): { field: OwnField; text: string } | null {
-  const text = draftError(draft)
+// он больше не помещается); нет — дальше разбираем форму без него: свою ошибку он не подмешает.
+// Без общих карт (#399) групп стола нет: прочее — к картам на руках (в редакторе не бывает: withKind и кнопки не дают)
+export function ownFormError(draft: OwnGameForm, kind: OwnKind = ownKindOf(draft)): { field: OwnField; text: string } | null {
+  const text = draftError(draft, kind)
   if (text === null) return null
-  if (draftError({ ...OWN_GAME_NEW, name: draft.name }) !== null) return { field: 'name', text }
+  if (draftError({ ...OWN_GAME_NEW, name: draft.name }, 'board') !== null) return { field: 'name', text }
   const form = withDiscardAfter(draft, null)
-  if (draftError(form) !== text) return { field: 'discard', text }
-  if (form.reveal && draftError(withRevealAfter(form, null)) === null) return { field: 'reveal', text }
-  if (boardsOfOwn(form) > 1 && draftError(withBoards(form, 1)) === null) {
+  if (draftError(form, kind) !== text) return { field: 'discard', text }
+  if (form.reveal && draftError(withRevealAfter(form, null), kind) === null) return { field: 'reveal', text }
+  if (kind === 'noBoard') return { field: 'hole', text }
+  if (boardsOfOwn(form) > 1 && draftError(withBoards(form, 1), kind) === null) {
     return { field: 'boards', text }
   }
   // С «любыми» из руки ошибки нет — дело в «ровно N»; иначе — в картах стола
-  const boardOk = draftError({ ...form, fromHand: 'any' }) === null
+  const boardOk = draftError({ ...form, fromHand: 'any' }, kind) === null
   return { field: boardOk ? 'fromHand' : 'board', text }
 }
 
-// Ошибка формы — строка ownGameError, и одно сверх неё: игру без общих карт (#391) редактор пока не сохраняет, хотя
-// правило стола её уже пропускает, — строка о картах стола, как до #391
-function draftError(form: OwnGameForm): string | null {
-  if (boardTotal(form) > 0) return ownGameError(ownGameOf(form, DRAFT_ID))
+// Ошибка формы — строка ownGameError, и одно сверх неё: вид «С общими картами» (#399), а во всех кругах стола — «0».
+// Правило стола прочло бы это игрой без общих карт; в редакторе её выбирают наверху, здесь — строка о картах стола
+function draftError(form: OwnGameForm, kind: OwnKind): string | null {
+  if (kind === 'noBoard' || boardTotal(form) > 0) return ownGameError(ownGameOf(form, DRAFT_ID))
   return (
     ownGameError(ownGameOf({ ...OWN_GAME_NEW, name: form.name }, DRAFT_ID)) ??
     `„${form.name.trim()}“: карт стола — от ${OWN_BOARD_MIN} до ${OWN_BOARD_MAX}, а не 0`
@@ -357,13 +426,10 @@ export const OWN_NO_CARDS_LABEL = 'без карт'
 // Подпись под полем «Карты стола по кругам»
 export const OWN_ROUNDS_HINT = '0 — круг торгов без новых карт'
 
-// Кругов стола в редакторе — пока до трёх: четвёртый (#391) правило стола уже знает (OWN_ROUNDS_MAX), полей для него
-// ещё нет. Игры без общих карт в редакторе тоже нет — draftError
-export const OWN_ROUNDS_FORM_MAX = 3
-
-// «+ круг» — пока кругов меньше OWN_ROUNDS_FORM_MAX (#335: и при полном столе — тогда круг без карт)
+// «+ круг» — пока кругов стола меньше OWN_ROUNDS_MAX (#335: и при полном столе — тогда круг без карт). Четвёртый (#399)
+// — пятые торги
 export function canAddRound(form: OwnGameForm): boolean {
-  return form.board.length < OWN_ROUNDS_FORM_MAX
+  return form.board.length < OWN_ROUNDS_MAX
 }
 
 export function canRemoveRound(form: OwnGameForm): boolean {
@@ -417,9 +483,9 @@ export function revealCountChoices(form: Pick<OwnGameForm, 'hole' | 'up'>): numb
   return Array.from({ length: form.hole - upOf(form) }, (_, i) => i + 1)
 }
 
-// Кнопка круга: «1» и под ней «префлоп» — круг торгов, после которого открывают
-export function revealAfterSub(after: number): string {
-  return STAGE_NAMES[after - 1] ?? ''
+// Кнопка круга: «1» и под ней «префлоп» — круг торгов, после которого открывают; без общих карт (#399) — «первый круг»
+export function revealAfterSub(after: number, noBoard = false): string {
+  return (noBoard ? ROUND_NAMES : STAGE_NAMES)[after - 1] ?? ''
 }
 
 // Обязательно: null — «Нет» (без поля); круг — с прежним числом карт (нет — 1). Со сбросом (#389) — не включается
@@ -441,8 +507,9 @@ export function withFlipAny(form: OwnGameForm, on: boolean): OwnGameForm {
 }
 
 // Круг торгов в родительном — «после префлопа», «после флопа»: по номеру круга (1 — префлоп); у игры без общих карт
-// (#391, noBoard) — «после первого круга»
+// (#391, noBoard) — «после первого круга». Слова — те же, что за столом (STAGE_LABELS, ROUND_LABELS в pokerView)
 const STAGE_NAMES = ['префлоп', 'флоп', 'тёрн', 'ривер', 'пятый круг']
+const ROUND_NAMES = ['первый круг', 'второй круг', 'третий круг', 'четвёртый круг', 'пятый круг']
 const STAGE_AFTER = ['префлопа', 'флопа', 'тёрна', 'ривера', 'пятого круга']
 const ROUND_AFTER = ['первого круга', 'второго круга', 'третьего круга', 'четвёртого круга', 'пятого круга']
 
@@ -452,17 +519,17 @@ export function afterRoundText(after: number, noBoard = false): string {
 
 // Подпись обязательного открытия — в редакторе и в правилах за столом: «После флопа каждый открывает 1 карту —
 // выбирает сам за 10 секунд, не выбрал — первая по порядку»
-export function revealHint(reveal: NonNullable<OwnGameForm['reveal']>): string {
+export function revealHint(reveal: NonNullable<OwnGameForm['reveal']>, noBoard = false): string {
   const first = reveal.count === 1 ? 'первая' : 'первые'
-  return `${capital(afterRoundText(reveal.after))} каждый открывает ${cardsText(reveal.count)} — выбирает сам за ${PICK_MS / 1000} секунд, не выбрал — ${first} по порядку`
+  return `${capital(afterRoundText(reveal.after, noBoard))} каждый открывает ${cardsText(reveal.count)} — выбирает сам за ${PICK_MS / 1000} секунд, не выбрал — ${first} по порядку`
 }
 
 // Подпись «по желанию» — в редакторе и в правилах за столом
 export const OWN_FLIP_ANY_HINT = 'В свой ход до действия можно открыть любые свои закрытые — всем и навсегда'
 
 // В строке игры: «открыть 1 после флопа», «открыть по желанию»
-export function revealText(reveal: NonNullable<OwnGameForm['reveal']>): string {
-  return `открыть ${reveal.count} ${afterRoundText(reveal.after)}`
+export function revealText(reveal: NonNullable<OwnGameForm['reveal']>, noBoard = false): string {
+  return `открыть ${reveal.count} ${afterRoundText(reveal.after, noBoard)}`
 }
 
 export const FLIP_ANY_TEXT = 'открыть по желанию'
@@ -474,13 +541,14 @@ export const NOT_WITH_REVEAL = 'Вместе с «Открыть свои кар
 
 // Сколько карт можно сбросить при этих полях: только закрытые, и оставшихся хватает на игру — те же границы, что у
 // ownGameError (сверяет тест). Круги и карты стола — свои ошибки, здесь не в счёт
-function discardCounts(form: Pick<OwnGameForm, 'hole' | 'up' | 'fromHand'>): number[] {
-  const most = Math.min(form.hole - upOf(form), form.hole - discardKept(form))
+function discardCounts(form: Pick<OwnGameForm, 'hole' | 'up' | 'fromHand'>, kind: OwnKind): number[] {
+  const most = Math.min(form.hole - upOf(form), form.hole - discardKept(form, kind))
   return Array.from({ length: Math.max(0, most) }, (_, i) => i + 1)
 }
 
-// Сколько карт должно остаться на руках после сброса
-function discardKept(form: Pick<OwnGameForm, 'fromHand'>): number {
+// Сколько карт должно остаться на руках после сброса; без общих карт (#399) — вся рука, пять
+function discardKept(form: Pick<OwnGameForm, 'fromHand'>, kind: OwnKind): number {
+  if (kind === 'noBoard') return NO_BOARD_HOLE_MIN
   return form.fromHand === 'any' ? OWN_KEPT_MIN : Math.max(OWN_KEPT_MIN, form.fromHand)
 }
 
@@ -490,8 +558,8 @@ export function discardAfterChoices(form: Pick<OwnGameForm, 'board' | 'discard'>
   return withChosen(revealAfterChoices(form), form.discard?.after)
 }
 
-export function discardCountChoices(form: OwnGameForm): number[] {
-  return withChosen(discardCounts(form), form.discard?.count)
+export function discardCountChoices(form: OwnGameForm, kind: OwnKind = ownKindOf(form)): number[] {
+  return withChosen(discardCounts(form, kind), form.discard?.count)
 }
 
 function withChosen(choices: number[], chosen: number | undefined): number[] {
@@ -499,10 +567,10 @@ function withChosen(choices: number[], chosen: number | undefined): number[] {
 }
 
 // Почему включить сброс нельзя — пояснение под группой; можно — null. «Нет» нажимается всегда
-export function discardOff(form: OwnGameForm): string | null {
+export function discardOff(form: OwnGameForm, kind: OwnKind = ownKindOf(form)): string | null {
   if (form.reveal || form.flipAny) return NOT_WITH_REVEAL
-  if (discardCounts(form).length > 0) return null
-  return `После сброса на руках должно остаться не меньше ${discardKept(form)} карт, а сейчас их ${form.hole}`
+  if (discardCounts(form, kind).length > 0) return null
+  return `После сброса на руках должно остаться не меньше ${discardKept(form, kind)} карт, а сейчас их ${form.hole}`
 }
 
 // null — «Нет» (без поля); круг — с прежним числом карт (нет — 1)
@@ -517,22 +585,23 @@ export function withDiscardCount(form: OwnGameForm, count: number): OwnGameForm 
 }
 
 const STAGE_ON = ['префлопе', 'флопе', 'тёрне', 'ривере']
+const ROUND_ON = ['первом круге', 'втором круге', 'третьем круге', 'четвёртом круге']
 
-// Подпись кнопки круга: «После флопа»
-export function discardAfterLabel(after: number): string {
-  return capital(afterRoundText(after))
+// Подпись кнопки круга: «После флопа»; без общих карт (#399) — «После первого круга»
+export function discardAfterLabel(after: number, noBoard = false): string {
+  return capital(afterRoundText(after, noBoard))
 }
 
 // Подпись сброса — в редакторе и в правилах за столом: «После торгов на флопе каждый сбрасывает 1 карту закрытой —
 // у каждого 10 секунд. Не выбрал — уходит последняя из сданных»
-export function discardHint(discard: NonNullable<OwnGameForm['discard']>): string {
+export function discardHint(discard: NonNullable<OwnGameForm['discard']>, noBoard = false): string {
   const [closed, last] = discard.count === 1 ? ['закрытой', 'уходит последняя'] : ['закрытыми', 'уходят последние']
-  return `После торгов на ${STAGE_ON[discard.after - 1] ?? `круге ${discard.after}`} каждый сбрасывает ${cardsText(discard.count)} ${closed} — у каждого ${PICK_MS / 1000} секунд. Не выбрал — ${last} из сданных`
+  return `После торгов на ${(noBoard ? ROUND_ON : STAGE_ON)[discard.after - 1] ?? `круге ${discard.after}`} каждый сбрасывает ${cardsText(discard.count)} ${closed} — у каждого ${PICK_MS / 1000} секунд. Не выбрал — ${last} из сданных`
 }
 
 // В строке игры: «сброс 1 после флопа»
-export function discardText(discard: NonNullable<OwnGameForm['discard']>): string {
-  return `сброс ${discard.count} ${afterRoundText(discard.after)}`
+export function discardText(discard: NonNullable<OwnGameForm['discard']>, noBoard = false): string {
+  return `сброс ${discard.count} ${afterRoundText(discard.after, noBoard)}`
 }
 
 function capital(text: string): string {
@@ -585,11 +654,13 @@ const LIMIT_WORDS: Record<Limit, string> = { nolimit: 'без лимита', pot
 // хай/лоу (#227) — «… · пот-лимит · хай/лоу · до 9 игроков»; квалификатор не «8» (#331) — «хай/лоу 9»,
 // «хай/лоу без квалиф.»; карта стола с руками (#331) — «стол 2-1-1 · 1 карта стола с руками»; бордов больше
 // одного (#337) — «стол 3-1-1 · 2 борда»; открыть свои (#341) — в конце: «… · открыть 1 после флопа · открыть по желанию»;
-// сброс (#389) — там же: «… · сброс 1 после флопа»; лоуболл (#398) — на месте хай/лоу: «… · без лимита · лоуболл 2-7 · …»
+// сброс (#389) — там же: «… · сброс 1 после флопа»; лоуболл (#398) — на месте хай/лоу: «… · без лимита · лоуболл 2-7 · …»;
+// без общих карт (#399) — «5 карт (2 открытые) · без общих карт · 2 круга торгов · без лимита · до 10 игроков»
 export function ownGameLine(form: OwnGameForm): string {
   const up = upOf(form)
   const open = up > 0 ? ` (${openText(up)})` : ''
-  const hand = `${holeText(form.hole)}${open}, ${fromHandText(form.fromHand)}`
+  const noBoard = ownKindOf(form) === 'noBoard'
+  const hand = `${holeText(form.hole)}${open}${noBoard ? '' : `, ${fromHandText(form.fromHand)}`}`
   const deck =
     form.deck === 36
       ? form.order === 'shortdeck'
@@ -600,7 +671,7 @@ export function ownGameLine(form: OwnGameForm): string {
         : null
   return [
     hand,
-    `стол ${form.board.join('-')}`,
+    ...(noBoard ? ['без общих карт', betRoundsText(betRoundsOf(form))] : [`стол ${form.board.join('-')}`]),
     ...(preBoardOf(form) > 0 ? [preBoardText(preBoardOf(form))] : []),
     ...(boardsOfOwn(form) > 1 ? [boardsText(boardsOfOwn(form))] : []),
     ...(deck ? [deck] : []),
@@ -608,9 +679,9 @@ export function ownGameLine(form: OwnGameForm): string {
     ...(form.hiLo ? [hiLoText(lowChoiceOf(form))] : []),
     ...(form.lowball ? [lowballText(form.lowball)] : []),
     `до ${seatsFor(ownGameOf(form, DRAFT_ID))} игроков`,
-    ...(form.reveal ? [revealText(form.reveal)] : []),
+    ...(form.reveal ? [revealText(form.reveal, noBoard)] : []),
     ...(form.flipAny ? [FLIP_ANY_TEXT] : []),
-    ...(form.discard ? [discardText(form.discard)] : []),
+    ...(form.discard ? [discardText(form.discard, noBoard)] : []),
   ].join(' · ')
 }
 

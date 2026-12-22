@@ -3,6 +3,8 @@
 // холдем с фикс-лимитом (#334) или с бомб-потом (#339) — карточка «Холдем» со своей строкой.
 // Слова своей игры — те же кусочки, что в её строке (ownGameLine): одно описание игры, а не два
 import {
+  betRoundsOf,
+  betRoundsText,
   boardsText,
   discardHint,
   fromHandText,
@@ -12,6 +14,7 @@ import {
   lowChoiceOf,
   openText,
   OWN_FLIP_ANY_HINT,
+  ownKindOf,
   ownPresetOf,
   ownSeatsLine,
   revealHint,
@@ -50,8 +53,13 @@ export function hiLoRule(low: OwnLowChoice): string {
   return `Хай/лоу: банк пополам — старшей руке и ${what}; лоу нет — весь банк старшей`
 }
 
-// Стол холдема: флоп, тёрн, ривер
+// Без общих карт (#399, Р-142)
+export const RULE_NO_BOARD = 'Общих карт нет'
+export const RULE_OWN_FIVE = 'Рука — лучшие пять из своих карт'
+
+// Стол холдема: флоп, тёрн, ривер. Кругов стола больше — пятые торги
 const HOLDEM_BOARD = [3, 1, 1]
+const HOLDEM_ROUNDS = HOLDEM_BOARD.length
 
 // Бомб-пот (#339, Р-126) — последней строкой у любой игры стола; у холдема без лимита карточка есть, когда он включён
 export function gameRules(settings: Settings): GameRules | null {
@@ -94,11 +102,13 @@ function ownRules(game: OwnGame, bb: number | null): string[] {
     lines.push(`${holeText(game.hole)} на руках${up > 0 ? `, ${openText(up)} — ${up === 1 ? 'её' : 'их'} видят все` : ''}`)
   }
   // «Любые» из двух карт — как в холдеме; из большего числа — сказать
-  if (game.fromHand !== 'any') lines.push(fromHandLine(game.fromHand, game.fromHand === 2))
+  const noBoard = ownKindOf(game) === 'noBoard'
+  if (noBoard) lines.push(RULE_NO_BOARD, betRoundsText(betRoundsOf(game)), RULE_OWN_FIVE)
+  else if (game.fromHand !== 'any') lines.push(fromHandLine(game.fromHand, game.fromHand === 2))
   else if (game.hole !== 2) lines.push(`Рука — ${fromHandText('any')} и стола`)
   // Карта стола с руками — не больше одной (OWN_PRE_BOARD_MAX)
   if (preBoardOf(game) > 0) lines.push(RULE_PRE_BOARD)
-  if (game.board.join('-') !== HOLDEM_BOARD.join('-')) lines.push(boardLine(game.board))
+  if (!noBoard && game.board.join('-') !== HOLDEM_BOARD.join('-')) lines.push(boardLine(game.board))
   if (boardsOfOwn(game) > 1) lines.push(boardsRule(boardsOfOwn(game)))
   if (game.deck === 36) lines.push(RULE_DECK_36, RULE_LOW_STRAIGHT_36)
   if (game.order === 'shortdeck') lines.push(RULE_SHORT_ORDER)
@@ -108,10 +118,10 @@ function ownRules(game: OwnGame, bb: number | null): string[] {
   // Лоуболл (#398, Р-140): кто берёт банк — теми же словами, что подпись в редакторе
   if (game.lowball) lines.push(lowballHint(game.lowball))
   // Открыть свои карты (#341, Р-127) — теми же словами, что подписи в редакторе
-  if (game.reveal) lines.push(revealHint(game.reveal))
+  if (game.reveal) lines.push(revealHint(game.reveal, noBoard))
   if (game.flipAny) lines.push(OWN_FLIP_ANY_HINT)
   // Сброс (#389, Р-138) — так же
-  if (game.discard) lines.push(discardHint(game.discard))
+  if (game.discard) lines.push(discardHint(game.discard, noBoard))
   lines.push(ownSeatsLine(game))
   return lines
 }
@@ -122,8 +132,13 @@ function fromHandLine(n: number, likeOmaha: boolean): string {
 }
 
 // «Стол: после раздачи — 2 карты, затем 2 и 1»; один круг — «…, других кругов нет».
-// Круг без карт (#335, Р-124) — словами: «3 карты, затем торги без новых карт, затем 2»; первым — «ещё торги без карт»
+// Круг без карт (#335, Р-124) — словами: «3 карты, затем торги без новых карт, затем 2»; первым — «ещё торги без карт».
+// Пятые торги (#399) — теми же словами, что круг за столом: «…, затем 1 и 1, пятый круг — торги без новых карт»
 function boardLine(board: number[]): string {
+  if (board.length > HOLDEM_ROUNDS) {
+    const fifth = board[HOLDEM_ROUNDS]
+    return `${boardLine(board.slice(0, HOLDEM_ROUNDS))}, пятый круг — ${fifth === 0 ? 'торги без новых карт' : holeText(fifth)}`
+  }
   if (board.includes(0)) {
     let counted = false
     const parts = board.map((n, i) => {

@@ -30,6 +30,8 @@ import {
 import { QUICK_ROOM_DEFAULT, quickRoomError, quickRoomLine, quickRoomSettings, type QuickRoom } from '../calc/quickRoom'
 import { RoomFields, roomChoiceOf, roomFormOf, type RoomForm } from './RoomFields'
 import {
+  betRoundsChoices,
+  betRoundsOf,
   boardsAllowed,
   boardsChoices,
   canAddOwnGame,
@@ -44,13 +46,17 @@ import {
   fromHandAllowed,
   fromHandChoices,
   hiLoHint,
+  holeChoices,
   lowballOff,
   lowChoiceOf,
   DECK_NOT_WITH_LOWBALL,
   ORDER_NOT_WITH_LOWBALL,
+  OWN_BET_ROUNDS_HINT,
   OWN_DECK_LABELS,
   OWN_GAME_NEW,
   OWN_FIXED_HINT,
+  OWN_KIND_HINTS,
+  OWN_KIND_LABELS,
   OWN_LIMIT_LABELS,
   OWN_BOARDS_HINT,
   OWN_LOW_LABELS,
@@ -63,6 +69,7 @@ import {
   ownGameFormOf,
   ownGameLine,
   ownGameOf,
+  ownKindOf,
   ownPresetOf,
   ownSeatsLine,
   preBoardChoices,
@@ -72,10 +79,12 @@ import {
   roundCardChoices,
   upChoices,
   winHint,
+  withBetRounds,
   withBoards,
   withDeck,
   withHiLo,
   withHole,
+  withKind,
   withLowball,
   withLowMax,
   withOrder,
@@ -103,8 +112,6 @@ import {
   OWN_BOARD_MAX,
   OWN_BOARD_MIN,
   OWN_GAMES_MAX,
-  OWN_HOLE_MAX,
-  OWN_HOLE_MIN,
   OWN_NAME_MAX,
   OWN_PREFIX,
   preBoardOf,
@@ -1036,7 +1043,7 @@ function OwnGamesCard({ games, onChange }: { games: OwnGame[]; onChange: (games:
     <section className="card">
       <h3>Свои игры</h3>
       <p className="muted">
-        Свои варианты покера: сколько карт на руках и сколько из них играть, колода, карты стола по кругам и лимит. Они
+        Свои варианты покера: с общими картами или без них, сколько карт на руках, колода, круги торгов и лимит. Они
         появляются в «Покере» при создании комнаты с картами на телефонах. Только на этом телефоне; есть в копии.
       </p>
       {games.length === 0 ? (
@@ -1090,8 +1097,6 @@ function Pick(props: { on: boolean; disabled?: boolean; onClick: () => void; chi
   )
 }
 
-const OWN_HOLES = Array.from({ length: OWN_HOLE_MAX - OWN_HOLE_MIN + 1 }, (_, i) => OWN_HOLE_MIN + i)
-
 // Правка одной своей игры: поля кнопками, как в форме комнаты; ошибка — под своим полем, «Сохранить» тогда
 // неактивна. onDelete null — игра ещё не сохранена. presets — ряд «Готовые игры» (#332): только у новой игры;
 // выбранная — та, с которой поля совпадают (ownPresetOf), её описание — под рядом
@@ -1103,7 +1108,10 @@ function OwnGameEditor(props: {
   onCancel: () => void
 }) {
   const [form, setForm] = useState(props.initial)
-  const error = ownFormError(form)
+  // «Какая игра» (#399): сначала — по описанию, дальше — что выбрали; вид показывает только свои группы
+  const [kind, setKind] = useState(() => ownKindOf(props.initial))
+  const noBoard = kind === 'noBoard'
+  const error = ownFormError(form, kind)
   const set = (change: Partial<OwnGameForm>) => setForm({ ...form, ...change })
   const warn = (field: OwnField) => error?.field === field && <p className="warn">{error.text}</p>
 
@@ -1112,8 +1120,9 @@ function OwnGameEditor(props: {
     if (!error) props.onSave(form)
   }
 
-  const preset = props.presets ? ownPresetOf(form) : null
-  const noDiscard = discardOff(form)
+  const same = props.presets ? ownPresetOf(form) : null
+  const preset = same && ownKindOf(same.form) === kind ? same : null
+  const noDiscard = discardOff(form, kind)
   const noLowball = lowballOff(form)
 
   return (
@@ -1123,7 +1132,14 @@ function OwnGameEditor(props: {
           <legend className="muted">Готовые игры</legend>
           <div className="row own-presets">
             {OWN_PRESETS.map((p) => (
-              <Pick key={p.form.name} on={preset === p} onClick={() => setForm(withPreset(p))}>
+              <Pick
+                key={p.form.name}
+                on={preset === p}
+                onClick={() => {
+                  setForm(withPreset(p))
+                  setKind(ownKindOf(p.form))
+                }}
+              >
                 {p.form.name}
               </Pick>
             ))}
@@ -1138,15 +1154,36 @@ function OwnGameEditor(props: {
       </label>
       {warn('name')}
 
+      {/* #399, Р-142 */}
+      <fieldset className="players-pick">
+        <legend className="muted">Какая игра</legend>
+        <div className="row">
+          {OWN_KIND_LABELS.map(([k, label]) => (
+            <Pick
+              key={k}
+              on={kind === k}
+              onClick={() => {
+                setForm(withKind(form, kind, k))
+                setKind(k)
+              }}
+            >
+              {label}
+            </Pick>
+          ))}
+        </div>
+        <p className="muted">{OWN_KIND_HINTS[kind]}</p>
+      </fieldset>
+
       <fieldset className="players-pick">
         <legend className="muted">Карт на руках</legend>
         <div className="row">
-          {OWN_HOLES.map((n) => (
+          {holeChoices(kind).map((n) => (
             <Pick key={n} on={form.hole === n} onClick={() => setForm(withHole(form, n))}>
               {String(n)}
             </Pick>
           ))}
         </div>
+        {warn('hole')}
       </fieldset>
 
       <fieldset className="players-pick">
@@ -1165,25 +1202,27 @@ function OwnGameEditor(props: {
         </p>
       </fieldset>
 
-      <fieldset className="players-pick">
-        <legend className="muted">Играть из руки</legend>
-        <div className="row">
-          <Pick on={form.fromHand === 'any'} onClick={() => set({ fromHand: 'any' })}>
-            Любые
-          </Pick>
-          {fromHandChoices(form).map((n) => (
-            <Pick key={n} on={form.fromHand === n} disabled={!fromHandAllowed(form, n)} onClick={() => set({ fromHand: n })}>
-              {`Ровно ${n}`}
+      {!noBoard && (
+        <fieldset className="players-pick">
+          <legend className="muted">Играть из руки</legend>
+          <div className="row">
+            <Pick on={form.fromHand === 'any'} onClick={() => set({ fromHand: 'any' })}>
+              Любые
             </Pick>
-          ))}
-        </div>
-        <p className="muted">
-          {form.fromHand === 'any'
-            ? 'Рука — лучшие пять из своих карт и стола.'
-            : `Рука — ровно ${form.fromHand} из руки и ${5 - form.fromHand} со стола.`}
-        </p>
-        {warn('fromHand')}
-      </fieldset>
+            {fromHandChoices(form).map((n) => (
+              <Pick key={n} on={form.fromHand === n} disabled={!fromHandAllowed(form, n)} onClick={() => set({ fromHand: n })}>
+                {`Ровно ${n}`}
+              </Pick>
+            ))}
+          </div>
+          <p className="muted">
+            {form.fromHand === 'any'
+              ? 'Рука — лучшие пять из своих карт и стола.'
+              : `Рука — ровно ${form.fromHand} из руки и ${5 - form.fromHand} со стола.`}
+          </p>
+          {warn('fromHand')}
+        </fieldset>
+      )}
 
       <fieldset className="players-pick">
         <legend className="muted">Колода</legend>
@@ -1220,73 +1259,89 @@ function OwnGameEditor(props: {
         {form.order === 'shortdeck' && <p className="muted">Флеш старше фулл-хауса, тройка старше стрита.</p>}
       </fieldset>
 
-      <fieldset className="players-pick">
-        <legend className="muted">Карта стола с руками</legend>
-        <div className="row">
-          {preBoardChoices().map((n) => (
-            <Pick key={n} on={preBoardOf(form) === n} onClick={() => setForm(withPreBoard(form, n))}>
-              {preBoardLabel(n)}
-            </Pick>
-          ))}
-        </div>
-        <p className="muted">Как в «Куршевеле»: карта стола открыта до первых торгов.</p>
-      </fieldset>
-
-      <fieldset className="players-pick">
-        <legend className="muted">Карты стола по кругам</legend>
-        {form.board.map((cards, i) => (
-          <div key={i} className="row own-round">
-            <span>Круг {i + 1}</span>
-            {roundCardChoices().map((n) => (
-              <Pick
-                key={n}
-                on={cards === n}
-                sub={n === 0 ? OWN_NO_CARDS_LABEL : undefined}
-                onClick={() => setForm(withRoundCards(form, i, n))}
-              >
+      {noBoard ? (
+        <fieldset className="players-pick">
+          <legend className="muted">Кругов торгов</legend>
+          <div className="row">
+            {betRoundsChoices().map((n) => (
+              <Pick key={n} on={betRoundsOf(form) === n} onClick={() => setForm(withBetRounds(form, n))}>
                 {String(n)}
               </Pick>
             ))}
           </div>
-        ))}
-        <div className="row">
-          <button type="button" className="big grow" disabled={!canAddRound(form)} onClick={() => setForm(withRound(form))}>
-            + круг
-          </button>
-          <button
-            type="button"
-            className="big grow"
-            disabled={!canRemoveRound(form)}
-            onClick={() => setForm(withoutRound(form))}
-          >
-            − круг
-          </button>
-        </div>
-        <p className="muted">
-          Круги — после раздачи рук, в каждом свои торги; всего карт стола от {OWN_BOARD_MIN} до {OWN_BOARD_MAX}
-          {preBoardOf(form) > 0 ? ', вместе с картой с руками' : ''}. «3, 1, 1» — флоп, тёрн и ривер.
-        </p>
-        <p className="muted">{OWN_ROUNDS_HINT}</p>
-        {warn('board')}
-      </fieldset>
+          <p className="muted">{OWN_BET_ROUNDS_HINT}</p>
+        </fieldset>
+      ) : (
+        <>
+          <fieldset className="players-pick">
+            <legend className="muted">Карта стола с руками</legend>
+            <div className="row">
+              {preBoardChoices().map((n) => (
+                <Pick key={n} on={preBoardOf(form) === n} onClick={() => setForm(withPreBoard(form, n))}>
+                  {preBoardLabel(n)}
+                </Pick>
+              ))}
+            </div>
+            <p className="muted">Как в «Куршевеле»: карта стола открыта до первых торгов.</p>
+          </fieldset>
 
-      <fieldset className="players-pick">
-        <legend className="muted">Бордов</legend>
-        <div className="row">
-          {boardsChoices().map((n) => (
-            <Pick
-              key={n}
-              on={boardsOfOwn(form) === n}
-              disabled={!boardsAllowed(form, n)}
-              onClick={() => setForm(withBoards(form, n))}
-            >
-              {String(n)}
-            </Pick>
-          ))}
-        </div>
-        <p className="muted">{OWN_BOARDS_HINT}</p>
-        {warn('boards')}
-      </fieldset>
+          <fieldset className="players-pick">
+            <legend className="muted">Карты стола по кругам</legend>
+            {form.board.map((cards, i) => (
+              <div key={i} className="row own-round">
+                <span>Круг {i + 1}</span>
+                {roundCardChoices().map((n) => (
+                  <Pick
+                    key={n}
+                    on={cards === n}
+                    sub={n === 0 ? OWN_NO_CARDS_LABEL : undefined}
+                    onClick={() => setForm(withRoundCards(form, i, n))}
+                  >
+                    {String(n)}
+                  </Pick>
+                ))}
+              </div>
+            ))}
+            <div className="row">
+              <button type="button" className="big grow" disabled={!canAddRound(form)} onClick={() => setForm(withRound(form))}>
+                + круг
+              </button>
+              <button
+                type="button"
+                className="big grow"
+                disabled={!canRemoveRound(form)}
+                onClick={() => setForm(withoutRound(form))}
+              >
+                − круг
+              </button>
+            </div>
+            <p className="muted">
+              Круги — после раздачи рук, в каждом свои торги; всего карт стола от {OWN_BOARD_MIN} до {OWN_BOARD_MAX}
+              {preBoardOf(form) > 0 ? ', вместе с картой с руками' : ''}. «3, 1, 1» — флоп, тёрн и ривер.
+            </p>
+            <p className="muted">{OWN_ROUNDS_HINT}</p>
+            {warn('board')}
+          </fieldset>
+
+          <fieldset className="players-pick">
+            <legend className="muted">Бордов</legend>
+            <div className="row">
+              {boardsChoices().map((n) => (
+                <Pick
+                  key={n}
+                  on={boardsOfOwn(form) === n}
+                  disabled={!boardsAllowed(form, n)}
+                  onClick={() => setForm(withBoards(form, n))}
+                >
+                  {String(n)}
+                </Pick>
+              ))}
+            </div>
+            <p className="muted">{OWN_BOARDS_HINT}</p>
+            {warn('boards')}
+          </fieldset>
+        </>
+      )}
 
       <fieldset className="players-pick">
         <legend className="muted">Лимит</legend>
@@ -1359,7 +1414,7 @@ function OwnGameEditor(props: {
               key={n}
               on={form.reveal?.after === n}
               disabled={form.discard !== undefined}
-              sub={revealAfterSub(n)}
+              sub={revealAfterSub(n, noBoard)}
               onClick={() => setForm(withRevealAfter(form, n))}
             >
               {String(n)}
@@ -1376,7 +1431,7 @@ function OwnGameEditor(props: {
                 </Pick>
               ))}
             </div>
-            <p className="muted">{revealHint(form.reveal)}</p>
+            <p className="muted">{revealHint(form.reveal, noBoard)}</p>
           </>
         )}
         {warn('reveal')}
@@ -1406,7 +1461,7 @@ function OwnGameEditor(props: {
               disabled={noDiscard !== null && form.discard?.after !== n}
               onClick={() => setForm(withDiscardAfter(form, n))}
             >
-              {discardAfterLabel(n)}
+              {discardAfterLabel(n, noBoard)}
             </Pick>
           ))}
         </div>
@@ -1414,13 +1469,13 @@ function OwnGameEditor(props: {
           <>
             <p className="muted">Сколько карт</p>
             <div className="row">
-              {discardCountChoices(form).map((n) => (
+              {discardCountChoices(form, kind).map((n) => (
                 <Pick key={n} on={form.discard?.count === n} onClick={() => setForm(withDiscardCount(form, n))}>
                   {String(n)}
                 </Pick>
               ))}
             </div>
-            <p className="muted">{discardHint(form.discard)}</p>
+            <p className="muted">{discardHint(form.discard, noBoard)}</p>
           </>
         ) : (
           <p className="muted">{noDiscard ?? 'Как в Pineapple: карт сдают больше, а лишние каждый сбрасывает по ходу раздачи.'}</p>
