@@ -17,7 +17,7 @@ import {
   type Backup,
 } from './backup'
 import type { OwnChart } from './ownCharts'
-import { OWN_PRESETS, ownGameOf, ownPresetOf } from './ownGameForm'
+import { OWN_PRESETS, ownGameOf, ownKindOf, ownPresetOf } from './ownGameForm'
 import { QUICK_ROOM_DEFAULT } from './quickRoom'
 
 const NOW = '2026-10-14T19:00:00.000Z'
@@ -739,6 +739,16 @@ describe('файл-копия формата 8: свои игры', () => {
     const parsed = parse(backupText(backup))
     expect(parsed).toEqual({ ok: true, backup })
     expect(parsed.ok && parsed.backup.ownGames.map((g) => ownPresetOf(g)?.form.name)).toEqual(['Холдем 2-7', 'Омаха лоу'])
+  })
+
+  it('готовая «Пять карт» и игра с пятью торгами (#399) — в копии и обратно, со своим видом', () => {
+    const five = OWN_PRESETS.filter((p) => ownKindOf(p.form) === 'noBoard').map((p, i) => ownGameOf(p.form, `own-p${i}`))
+    const backup = withGames([...five, { ...ownGame('a'), board: [3, 1, 1, 0] }])
+    const parsed = parse(backupText(backup))
+    expect(parsed).toEqual({ ok: true, backup })
+    const games = parsed.ok ? parsed.backup.ownGames : []
+    expect(games.map((g) => ownPresetOf(g)?.form.name)).toEqual(['Пять карт', undefined])
+    expect(games.map(ownKindOf)).toEqual(['noBoard', 'board'])
   })
 
   it('копии форматов 8–13 со своими играми читаются как раньше', () => {
