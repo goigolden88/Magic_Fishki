@@ -7,10 +7,11 @@ import type { Limit } from '../poker/game'
 import {
   boardsOfOwn,
   boardTotal,
+  DRAW_HOLE,
   OWN_BOARD_MAX,
   OWN_BOARD_MIN,
   OWN_BOARDS_MAX,
-  OWN_GAMES_MAX,
+  OWN_DRAWS_MAX,
   OWN_KEPT_MIN,
   OWN_HOLE_MAX,
   OWN_HOLE_MIN,
@@ -22,6 +23,7 @@ import {
   preBoardOf,
   seatsFor,
   upOf,
+  type OwnDraws,
   type OwnGame,
   type OwnGameId,
   type OwnOrder,
@@ -102,42 +104,86 @@ export const OWN_PRESETS: OwnPreset[] = [
     form: { ...OWN_GAME_NEW, name: 'Пять карт', hole: 5, up: 2, board: [0] },
     about: 'Общих карт нет: пять карт каждому, две из них видят все. Два круга ставок — и вскрытие',
   },
+  // Дро (#393, Р-145): обмен карт между кругами торгов
+  {
+    form: { ...OWN_GAME_NEW, name: '5-Card Draw', hole: DRAW_HOLE, board: [0], draw: 1 },
+    about: 'Классика: пять карт, один обмен, два круга ставок. Сколько поменял сосед — видно, какие — нет',
+  },
+  {
+    form: { ...OWN_GAME_NEW, name: '2-7 Triple Draw', hole: DRAW_HOLE, board: [0, 0, 0], draw: 3, limit: 'fixed', lowball: '2-7' },
+    about: 'Три обмена и четыре круга ставок, банк берёт младшая рука: лучшая — 7-5-4-3-2 разных мастей',
+  },
 ]
 
-// «Какая игра» (#399, Р-142): с общими картами или без них. В описании поля нет — вид виден по картам стола
-// (ownKindOf); в редакторе он выбран явно: «0» во всех кругах стола — ошибка о картах стола, а не другой вид
-export type OwnKind = 'board' | 'noBoard'
+// «Какая игра» (#399, Р-142; дро — #393, Р-145): с общими картами, без них или с обменом. В описании поля нет — вид
+// виден по обмену и картам стола (ownKindOf); в редакторе он выбран явно: «0» во всех кругах стола — ошибка о картах
+// стола, а не другой вид
+export type OwnKind = 'board' | 'noBoard' | 'draw'
 
 export const OWN_KIND_LABELS: [OwnKind, string][] = [
   ['board', 'С общими картами'],
   ['noBoard', 'Без общих карт'],
+  ['draw', 'Дро (обмен карт)'],
 ]
 
 // Подпись под «Какая игра»
 export const OWN_KIND_HINTS: Record<OwnKind, string> = {
   board: 'На столе — карты, общие для всех, как в холдеме.',
   noBoard: 'На столе карт нет: рука — лучшие пять из своих.',
+  draw: 'На столе карт нет: пять карт каждому, между торгами ненужные меняют на новые.',
 }
 
-export function ownKindOf(form: Pick<OwnGameForm, 'board' | 'preBoard'>): OwnKind {
+export function ownKindOf(form: Pick<OwnGameForm, 'board' | 'preBoard' | 'draw'>): OwnKind {
+  if (form.draw !== undefined) return 'draw'
   return boardTotal(form) === 0 ? 'noBoard' : 'board'
 }
+
+// Ряд «Готовые игры» — двумя группами с подписями (#393): дро — среди игр без общих карт
+export const OWN_PRESET_GROUPS: [string, OwnPreset[]][] = [
+  ['С общими картами', OWN_PRESETS.filter((p) => ownKindOf(p.form) === 'board')],
+  ['Без общих карт', OWN_PRESETS.filter((p) => ownKindOf(p.form) !== 'board')],
+]
 
 // Без общих карт рука — из своих: на руках, и после сброса, — не меньше пяти (та же граница у ownGameError)
 const NO_BOARD_HOLE_MIN = 5
 
 // Сменили вид. Без общих карт: кругов торгов столько же, карт на руках — не меньше пяти, поля скрытых групп сняты.
 // Снова с общими: стол — как у новой игры. Остальное (название, колода, лимит, кто берёт банк…) — как было; сброс или
-// открытие больше не помещается — остаётся, под группой строка ошибки
+// открытие больше не помещается — остаётся, под группой строка ошибки.
+// Дро (#393): остаются название, лимит и кто берёт банк, остальное — как требует обмен (drawError), сначала один обмен;
+// из дро — обмена нет, карт пять, кругов торгов без общих карт столько же
 export function withKind(form: OwnGameForm, from: OwnKind, to: OwnKind): OwnGameForm {
   if (from === to) return form
-  if (to === 'board') return { ...form, board: [...OWN_GAME_NEW.board] }
-  const { preBoard: _p, boards: _b, ...rest } = form
+  if (to === 'draw') {
+    const { name, limit, lowball } = form
+    return { ...OWN_GAME_NEW, name, limit, ...(lowball ? { lowball } : {}), hole: DRAW_HOLE, board: [0], draw: 1 }
+  }
+  const { draw: _d, ...kept } = form
+  if (to === 'board') return { ...kept, board: [...OWN_GAME_NEW.board] }
+  const { preBoard: _p, boards: _b, ...rest } = kept
   return { ...rest, hole: Math.max(form.hole, NO_BOARD_HOLE_MIN), fromHand: 'any', board: form.board.map(() => 0) }
 }
 
-// Кнопки «Карт на руках»
+// «Обменов» у дро (#393): кнопки «1 · 2 · 3»; в описании — и число, и столько же кругов стола без карт
+export function drawChoices(): OwnDraws[] {
+  return Array.from({ length: OWN_DRAWS_MAX }, (_, i) => (i + 1) as OwnDraws)
+}
+
+export function withDraws(form: OwnGameForm, draw: OwnDraws): OwnGameForm {
+  return { ...form, draw, board: Array.from({ length: draw }, () => 0) }
+}
+
+// Подпись под «Обменов»
+export const OWN_DRAWS_HINT = 'Торгов — на один больше, чем обменов'
+
+// «3 обмена» — в строке игры и в правилах за столом
+export function drawsText(draws: number): string {
+  return `${draws} ${pluralForm(draws, 'обмен', 'обмена', 'обменов')}`
+}
+
+// Кнопки «Карт на руках»; у дро выбора нет — строкой
 export function holeChoices(kind: OwnKind): number[] {
+  if (kind === 'draw') return [DRAW_HOLE]
   const min = kind === 'noBoard' ? NO_BOARD_HOLE_MIN : OWN_HOLE_MIN
   return Array.from({ length: OWN_HOLE_MAX - min + 1 }, (_, i) => min + i)
 }
@@ -244,7 +290,8 @@ export type OwnField = 'name' | 'hole' | 'fromHand' | 'board' | 'boards' | 'reve
 // С одним бордом ошибки нет — дело в бордах (#337: карт на всех не хватает); без обязательного открытия нет —
 // дело в нём (#341: кругов или закрытых карт стало меньше). Без сброса строка другая или её нет — она о сбросе (#389:
 // он больше не помещается); нет — дальше разбираем форму без него: свою ошибку он не подмешает.
-// Без общих карт (#399) групп стола нет: прочее — к картам на руках (в редакторе не бывает: withKind и кнопки не дают)
+// Без общих карт (#399) и у дро (#393) групп стола нет: прочее — к картам на руках (в редакторе не бывает: withKind и
+// кнопки не дают)
 export function ownFormError(draft: OwnGameForm, kind: OwnKind = ownKindOf(draft)): { field: OwnField; text: string } | null {
   const text = draftError(draft, kind)
   if (text === null) return null
@@ -252,7 +299,7 @@ export function ownFormError(draft: OwnGameForm, kind: OwnKind = ownKindOf(draft
   const form = withDiscardAfter(draft, null)
   if (draftError(form, kind) !== text) return { field: 'discard', text }
   if (form.reveal && draftError(withRevealAfter(form, null), kind) === null) return { field: 'reveal', text }
-  if (kind === 'noBoard') return { field: 'hole', text }
+  if (kind !== 'board') return { field: 'hole', text }
   if (boardsOfOwn(form) > 1 && draftError(withBoards(form, 1), kind) === null) {
     return { field: 'boards', text }
   }
@@ -264,7 +311,7 @@ export function ownFormError(draft: OwnGameForm, kind: OwnKind = ownKindOf(draft
 // Ошибка формы — строка ownGameError, и одно сверх неё: вид «С общими картами» (#399), а во всех кругах стола — «0».
 // Правило стола прочло бы это игрой без общих карт; в редакторе её выбирают наверху, здесь — строка о картах стола
 function draftError(form: OwnGameForm, kind: OwnKind): string | null {
-  if (kind === 'noBoard' || boardTotal(form) > 0) return ownGameError(ownGameOf(form, DRAFT_ID))
+  if (kind !== 'board' || boardTotal(form) > 0) return ownGameError(ownGameOf(form, DRAFT_ID))
   return (
     ownGameError(ownGameOf({ ...OWN_GAME_NEW, name: form.name }, DRAFT_ID)) ??
     `„${form.name.trim()}“: карт стола — от ${OWN_BOARD_MIN} до ${OWN_BOARD_MAX}, а не 0`
@@ -548,7 +595,7 @@ function discardCounts(form: Pick<OwnGameForm, 'hole' | 'up' | 'fromHand'>, kind
 
 // Сколько карт должно остаться на руках после сброса; без общих карт (#399) — вся рука, пять
 function discardKept(form: Pick<OwnGameForm, 'fromHand'>, kind: OwnKind): number {
-  if (kind === 'noBoard') return NO_BOARD_HOLE_MIN
+  if (kind !== 'board') return NO_BOARD_HOLE_MIN
   return form.fromHand === 'any' ? OWN_KEPT_MIN : Math.max(OWN_KEPT_MIN, form.fromHand)
 }
 
@@ -655,11 +702,13 @@ const LIMIT_WORDS: Record<Limit, string> = { nolimit: 'без лимита', pot
 // «хай/лоу без квалиф.»; карта стола с руками (#331) — «стол 2-1-1 · 1 карта стола с руками»; бордов больше
 // одного (#337) — «стол 3-1-1 · 2 борда»; открыть свои (#341) — в конце: «… · открыть 1 после флопа · открыть по желанию»;
 // сброс (#389) — там же: «… · сброс 1 после флопа»; лоуболл (#398) — на месте хай/лоу: «… · без лимита · лоуболл 2-7 · …»;
-// без общих карт (#399) — «5 карт (2 открытые) · без общих карт · 2 круга торгов · без лимита · до 10 игроков»
+// без общих карт (#399) — «5 карт (2 открытые) · без общих карт · 2 круга торгов · без лимита · до 10 игроков»;
+// дро (#393) — «5 карт · дро, 3 обмена · фикс-лимит · лоуболл 2-7 · до 6 игроков»
 export function ownGameLine(form: OwnGameForm): string {
   const up = upOf(form)
   const open = up > 0 ? ` (${openText(up)})` : ''
-  const noBoard = ownKindOf(form) === 'noBoard'
+  const noBoard = ownKindOf(form) !== 'board'
+  const rounds = form.draw !== undefined ? [`дро, ${drawsText(form.draw)}`] : ['без общих карт', betRoundsText(betRoundsOf(form))]
   const hand = `${holeText(form.hole)}${open}${noBoard ? '' : `, ${fromHandText(form.fromHand)}`}`
   const deck =
     form.deck === 36
@@ -671,7 +720,7 @@ export function ownGameLine(form: OwnGameForm): string {
         : null
   return [
     hand,
-    ...(noBoard ? ['без общих карт', betRoundsText(betRoundsOf(form))] : [`стол ${form.board.join('-')}`]),
+    ...(noBoard ? rounds : [`стол ${form.board.join('-')}`]),
     ...(preBoardOf(form) > 0 ? [preBoardText(preBoardOf(form))] : []),
     ...(boardsOfOwn(form) > 1 ? [boardsText(boardsOfOwn(form))] : []),
     ...(deck ? [deck] : []),
@@ -685,9 +734,12 @@ export function ownGameLine(form: OwnGameForm): string {
   ].join(' · ')
 }
 
-// Своих игр — не больше OWN_GAMES_MAX
+// Своих игр на телефоне — до стольких (#393, Р-145); за одним столом — до OWN_GAMES_MAX (его проверяет и сервер).
+// Предел — только у «Добавить игру»: восстановление из копии и чтение памяти игр не выбрасывают
+export const OWN_GAMES_SAVED_MAX = 16
+
 export function canAddOwnGame(games: OwnGame[]): boolean {
-  return games.length < OWN_GAMES_MAX
+  return games.length < OWN_GAMES_SAVED_MAX
 }
 
 // Сохранить: та же игра (id) — на своём месте, новая — в конец

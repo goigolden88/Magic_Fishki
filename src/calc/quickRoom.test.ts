@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { OwnGame } from '../poker/ownGame'
 import { createTable, DEFAULT_SETTINGS } from '../poker/table'
+import { bombSettingsError } from './bombPot'
+import { OWN_PRESETS, ownGameOf } from './ownGameForm'
 import { lookOf } from './pokerLook'
 import { turnChoiceOf, turnSecondsOf } from './pokerTimer'
 import {
@@ -18,6 +20,7 @@ import {
   quickRoomHost,
   quickRoomLine,
   quickRoomSettings,
+  ownLeftOutNote,
   ownSeatsNote,
   ROOM_DEFAULTS,
   roomGameChoice,
@@ -331,6 +334,74 @@ describe('своя «Быстрая комната» (Р-62)', () => {
     expect(ownSeatsNote([])).toBeNull()
     // Ровно девять мест — как обычно, строки нет
     expect(ownSeatsNote([{ ...mine, hole: 5 }])).toBeNull()
+  })
+
+  describe('своих игр больше восьми (#393, Р-145)', () => {
+    const many = (n: number): OwnGame[] =>
+      Array.from({ length: n }, (_, i) => ({ id: `own-${i + 1}`, name: `Игра ${i + 1}`, hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit' }))
+    const pick = (n: number) => ({ game: `own-${n}` as const, limit: 'pot' as const })
+    const names = (c: { variant: QuickRoom['variant']; mix: QuickRoom['mix'] }, own: OwnGame[]) => roomOwnGames({ cards: 'phones', ...c }, own).map((g) => g.name)
+
+    it('без «Микса» — выбранная, хоть шестнадцатая; строки нет', () => {
+      const c = { cards: 'phones' as const, variant: pick(16), mix: null }
+      expect(names(c, many(16))).toEqual(['Игра 16'])
+      expect(ownLeftOutNote(c, many(16))).toBeNull()
+      const s = quickRoomSettings(1000, { ...ROOM, variant: pick(16), mix: null }, many(16))
+      expect(s).toMatchObject({ game: 'own-16', games: [{ id: 'own-16' }] })
+      expect(createTable('h', 'H', s, 0).ok).toBe(true)
+    })
+
+    it('с «Миксом» — восемь: выбранная и дальше по списку; строка — кто не вошёл', () => {
+      const c = { cards: 'phones' as const, variant: pick(9), mix: 'half' as const }
+      const first7 = many(7).map((g) => g.name)
+      expect(names(c, many(9))).toEqual(['Игра 9', ...first7])
+      expect(ownLeftOutNote(c, many(9))).toBe('За стол — 8 своих игр из 9. Не войдут: „Игра 8“')
+      expect(names({ ...c, variant: pick(16) }, many(16))).toEqual(['Игра 16', ...first7])
+      expect(ownLeftOutNote({ ...c, variant: pick(16) }, many(16))).toBe(
+        `За стол — 8 своих игр из 16. Не войдут: ${[8, 9, 10, 11, 12, 13, 14, 15].map((n) => `„Игра ${n}“`).join(', ')}`,
+      )
+      // Выбрана встроенная — первые восемь; такую комнату стол принимает
+      expect(ownLeftOutNote({ ...c, variant: DEFAULT_GAME }, many(11))).toBe('За стол — 8 своих игр из 11. Не войдут: „Игра 9“, „Игра 10“, „Игра 11“')
+      expect(createTable('h', 'H', quickRoomSettings(1000, { ...ROOM, variant: pick(16), mix: 'half' }, many(16)), 0).ok).toBe(true)
+    })
+
+    it('входят все, «Микс» выключен или карты живые — строки нет', () => {
+      expect(ownLeftOutNote({ cards: 'phones', variant: pick(8), mix: 'half' }, many(8))).toBeNull()
+      expect(ownLeftOutNote({ cards: 'phones', variant: DEFAULT_GAME, mix: null }, many(16))).toBeNull()
+      expect(ownLeftOutNote({ cards: 'live', variant: DEFAULT_GAME, mix: 'half' }, many(16))).toBeNull()
+    })
+
+    it('места и бомб-пот — только по играм за столом: не вошедшая не урезает', () => {
+      // Девятая — семь карт на руках: мест 6, а на три борда бомб-пота карт не хватит
+      const own = many(9).map((g, i): OwnGame => (i === 8 ? { ...g, hole: 7 } : g))
+      const room: QuickRoom = { ...ROOM, variant: DEFAULT_GAME, mix: 'half', bombPot: { bb: 2, every: 0, boards: 3 } }
+      const out = quickRoomSettings(1000, room, own)
+      expect(out.maxSeats).toBe(DEFAULT_SETTINGS.maxSeats)
+      expect(ownSeatsNote(roomOwnGames(room, own))).toBeNull()
+      expect(bombSettingsError(out)).toBeNull()
+      const inside = quickRoomSettings(1000, { ...room, variant: pick(9) }, own)
+      expect(inside.maxSeats).toBe(6)
+      expect(ownSeatsNote(roomOwnGames({ ...room, variant: pick(9) }, own))).toBe('За столом не больше 6 — из-за „Игра 9“')
+      expect(bombSettingsError(inside)).not.toBeNull()
+    })
+
+    it('девятую игру стол по-прежнему отклоняет', () => {
+      const s = quickRoomSettings(1000, { ...ROOM, variant: pick(1), mix: 'half' }, many(8))
+      expect(createTable('h', 'H', { ...s, games: many(9) }, 0)).toEqual({ ok: false, error: 'Своих игр за столом — не больше 8' })
+    })
+  })
+
+  it('дро в комнате (#393): мест не больше шести, строка — из-за какой игры; где мест больше — стол не соберётся', () => {
+    const draw = ownGameOf(OWN_PRESETS.find((p) => p.form.name === '5-Card Draw')!.form, 'own-d')
+    const holdem: OwnGame = { id: 'own-h', name: 'Мой холдем', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit' }
+    expect(ownSeatsNote([holdem, draw])).toBe('За столом не больше 6 — из-за „5-Card Draw“')
+    const one = quickRoomSettings(1000, { ...ROOM, variant: { game: 'own-d', limit: 'pot' }, mix: null }, [holdem, draw])
+    expect(one).toMatchObject({ game: 'own-d', games: [draw], maxSeats: 6 })
+    expect(createTable('h', 'H', one, 0).ok).toBe(true)
+    const mixed = quickRoomSettings(1000, { ...ROOM, variant: DEFAULT_GAME, mix: 'half' }, [holdem, draw])
+    expect(mixed.maxSeats).toBe(6)
+    expect(createTable('h', 'H', mixed, 0).ok).toBe(true)
+    expect(createTable('h', 'H', { ...mixed, maxSeats: 9 }, 0)).toEqual({ ok: false, error: '„5-Card Draw“: за столом не больше 6' })
   })
 
   it('страддл (#222): галочка — в комнату и в память; без поля и «нет» — без страддла; не «да»/«нет» — негодно', () => {

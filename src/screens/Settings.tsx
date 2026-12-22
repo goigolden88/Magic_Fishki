@@ -43,10 +43,12 @@ import {
   discardCountChoices,
   discardHint,
   discardOff,
+  drawChoices,
   fromHandAllowed,
   fromHandChoices,
   hiLoHint,
   holeChoices,
+  holeText,
   lowballOff,
   lowChoiceOf,
   DECK_NOT_WITH_LOWBALL,
@@ -62,7 +64,9 @@ import {
   OWN_LOW_LABELS,
   OWN_NO_CARDS_LABEL,
   OWN_ORDER_LABELS,
-  OWN_PRESETS,
+  OWN_DRAWS_HINT,
+  OWN_GAMES_SAVED_MAX,
+  OWN_PRESET_GROUPS,
   OWN_ROUNDS_HINT,
   OWN_WIN_LABELS,
   ownFormError,
@@ -97,6 +101,7 @@ import {
   OWN_FLIP_ANY_HINT,
   withDiscardAfter,
   withDiscardCount,
+  withDraws,
   revealAfterChoices,
   revealAfterSub,
   revealCountChoices,
@@ -111,7 +116,6 @@ import {
   boardsOfOwn,
   OWN_BOARD_MAX,
   OWN_BOARD_MIN,
-  OWN_GAMES_MAX,
   OWN_NAME_MAX,
   OWN_PREFIX,
   preBoardOf,
@@ -1020,7 +1024,7 @@ function QuickRoomCard({ defaultBuyin, players, ownGames }: { defaultBuyin: numb
 }
 
 // «Свои игры» (#225, Р-85): список своих игр этого телефона — касание правит, «Добавить игру» — новая, до
-// OWN_GAMES_MAX. Играются только в комнате с картами на телефонах; сохраняются сразу, есть в копии
+// OWN_GAMES_SAVED_MAX (#393). Играются только в комнате с картами на телефонах; сохраняются сразу, есть в копии
 function OwnGamesCard({ games, onChange }: { games: OwnGame[]; onChange: (games: OwnGame[]) => void }) {
   // Что правится: id своей игры или «новая»; null — редактора нет
   const [editing, setEditing] = useState<OwnGameId | 'new' | null>(null)
@@ -1043,7 +1047,7 @@ function OwnGamesCard({ games, onChange }: { games: OwnGame[]; onChange: (games:
     <section className="card">
       <h3>Свои игры</h3>
       <p className="muted">
-        Свои варианты покера: с общими картами или без них, сколько карт на руках, колода, круги торгов и лимит. Они
+        Свои варианты покера: с общими картами, без них или с обменом карт, сколько карт на руках, колода, круги торгов и лимит. Они
         появляются в «Покере» при создании комнаты с картами на телефонах. Только на этом телефоне; есть в копии.
       </p>
       {games.length === 0 ? (
@@ -1074,7 +1078,7 @@ function OwnGamesCard({ games, onChange }: { games: OwnGame[]; onChange: (games:
           <button type="button" className="big wide" disabled={!canAdd} onClick={() => setEditing('new')}>
             Добавить игру
           </button>
-          {!canAdd && <p className="muted">Не больше {OWN_GAMES_MAX} своих игр</p>}
+          {!canAdd && <p className="muted">Не больше {OWN_GAMES_SAVED_MAX} своих игр</p>}
         </>
       )}
     </section>
@@ -1098,8 +1102,8 @@ function Pick(props: { on: boolean; disabled?: boolean; onClick: () => void; chi
 }
 
 // Правка одной своей игры: поля кнопками, как в форме комнаты; ошибка — под своим полем, «Сохранить» тогда
-// неактивна. onDelete null — игра ещё не сохранена. presets — ряд «Готовые игры» (#332): только у новой игры;
-// выбранная — та, с которой поля совпадают (ownPresetOf), её описание — под рядом
+// неактивна. onDelete null — игра ещё не сохранена. presets — «Готовые игры» (#332), двумя группами с подписями (#393):
+// только у новой игры; выбранная — та, с которой поля совпадают (ownPresetOf), её описание — под рядами
 function OwnGameEditor(props: {
   initial: OwnGameForm
   presets: boolean
@@ -1111,6 +1115,7 @@ function OwnGameEditor(props: {
   // «Какая игра» (#399): сначала — по описанию, дальше — что выбрали; вид показывает только свои группы
   const [kind, setKind] = useState(() => ownKindOf(props.initial))
   const noBoard = kind === 'noBoard'
+  const draw = kind === 'draw'
   const error = ownFormError(form, kind)
   const set = (change: Partial<OwnGameForm>) => setForm({ ...form, ...change })
   const warn = (field: OwnField) => error?.field === field && <p className="warn">{error.text}</p>
@@ -1130,20 +1135,25 @@ function OwnGameEditor(props: {
       {props.presets && (
         <fieldset className="players-pick">
           <legend className="muted">Готовые игры</legend>
-          <div className="row own-presets">
-            {OWN_PRESETS.map((p) => (
-              <Pick
-                key={p.form.name}
-                on={preset === p}
-                onClick={() => {
-                  setForm(withPreset(p))
-                  setKind(ownKindOf(p.form))
-                }}
-              >
-                {p.form.name}
-              </Pick>
-            ))}
-          </div>
+          {OWN_PRESET_GROUPS.map(([title, presets]) => (
+            <div key={title}>
+              <p className="muted">{title}</p>
+              <div className="row own-presets">
+                {presets.map((p) => (
+                  <Pick
+                    key={p.form.name}
+                    on={preset === p}
+                    onClick={() => {
+                      setForm(withPreset(p))
+                      setKind(ownKindOf(p.form))
+                    }}
+                  >
+                    {p.form.name}
+                  </Pick>
+                ))}
+              </div>
+            </div>
+          ))}
           <p className="muted">{preset ? preset.about : 'Касание заполнит все поля и название — дальше их можно поменять.'}</p>
         </fieldset>
       )}
@@ -1157,7 +1167,7 @@ function OwnGameEditor(props: {
       {/* #399, Р-142 */}
       <fieldset className="players-pick">
         <legend className="muted">Какая игра</legend>
-        <div className="row">
+        <div className="row own-kinds">
           {OWN_KIND_LABELS.map(([k, label]) => (
             <Pick
               key={k}
@@ -1176,33 +1186,54 @@ function OwnGameEditor(props: {
 
       <fieldset className="players-pick">
         <legend className="muted">Карт на руках</legend>
-        <div className="row">
-          {holeChoices(kind).map((n) => (
-            <Pick key={n} on={form.hole === n} onClick={() => setForm(withHole(form, n))}>
-              {String(n)}
-            </Pick>
-          ))}
-        </div>
+        {draw ? (
+          <p>{holeText(form.hole)} — все закрытые</p>
+        ) : (
+          <div className="row">
+            {holeChoices(kind).map((n) => (
+              <Pick key={n} on={form.hole === n} onClick={() => setForm(withHole(form, n))}>
+                {String(n)}
+              </Pick>
+            ))}
+          </div>
+        )}
         {warn('hole')}
       </fieldset>
 
-      <fieldset className="players-pick">
-        <legend className="muted">Из них открытых</legend>
-        <div className="row">
-          {upChoices(form).map((n) => (
-            <Pick key={n} on={upOf(form) === n} onClick={() => set({ up: n })}>
-              {String(n)}
-            </Pick>
-          ))}
-        </div>
-        <p className="muted">
-          {upOf(form) === 0
-            ? 'Все карты на руках видит только хозяин.'
-            : `${upOf(form)} из ${form.hole} — лицом для всех за столом, остальные видит только хозяин.`}
-        </p>
-      </fieldset>
+      {/* #393, Р-145: у дро — только обмен, лимит и кто берёт банк; остальное обмен запрещает */}
+      {draw && (
+        <fieldset className="players-pick">
+          <legend className="muted">Обменов</legend>
+          <div className="row">
+            {drawChoices().map((n) => (
+              <Pick key={n} on={form.draw === n} onClick={() => setForm(withDraws(form, n))}>
+                {String(n)}
+              </Pick>
+            ))}
+          </div>
+          <p className="muted">{OWN_DRAWS_HINT}</p>
+        </fieldset>
+      )}
 
-      {!noBoard && (
+      {!draw && (
+        <fieldset className="players-pick">
+          <legend className="muted">Из них открытых</legend>
+          <div className="row">
+            {upChoices(form).map((n) => (
+              <Pick key={n} on={upOf(form) === n} onClick={() => set({ up: n })}>
+                {String(n)}
+              </Pick>
+            ))}
+          </div>
+          <p className="muted">
+            {upOf(form) === 0
+              ? 'Все карты на руках видит только хозяин.'
+              : `${upOf(form)} из ${form.hole} — лицом для всех за столом, остальные видит только хозяин.`}
+          </p>
+        </fieldset>
+      )}
+
+      {kind === 'board' && (
         <fieldset className="players-pick">
           <legend className="muted">Играть из руки</legend>
           <div className="row">
@@ -1224,42 +1255,46 @@ function OwnGameEditor(props: {
         </fieldset>
       )}
 
-      <fieldset className="players-pick">
-        <legend className="muted">Колода</legend>
-        <div className="row">
-          {OWN_DECK_LABELS.map(([deck, label]) => (
-            <Pick
-              key={deck}
-              on={form.deck === deck}
-              disabled={deck === 36 && form.lowball !== undefined}
-              onClick={() => setForm(withDeck(form, deck))}
-            >
-              {label}
-            </Pick>
-          ))}
-        </div>
-        {form.lowball && <p className="muted">{DECK_NOT_WITH_LOWBALL}</p>}
-      </fieldset>
+      {!draw && (
+        <>
+          <fieldset className="players-pick">
+            <legend className="muted">Колода</legend>
+            <div className="row">
+              {OWN_DECK_LABELS.map(([deck, label]) => (
+                <Pick
+                  key={deck}
+                  on={form.deck === deck}
+                  disabled={deck === 36 && form.lowball !== undefined}
+                  onClick={() => setForm(withDeck(form, deck))}
+                >
+                  {label}
+                </Pick>
+              ))}
+            </div>
+            {form.lowball && <p className="muted">{DECK_NOT_WITH_LOWBALL}</p>}
+          </fieldset>
 
-      <fieldset className="players-pick">
-        <legend className="muted">Старшинство</legend>
-        <div className="row">
-          {OWN_ORDER_LABELS.map(([order, label]) => (
-            <Pick
-              key={order}
-              on={form.order === order}
-              disabled={order === 'shortdeck' && form.lowball !== undefined}
-              onClick={() => setForm(withOrder(form, order))}
-            >
-              {label}
-            </Pick>
-          ))}
-        </div>
-        {form.lowball && <p className="muted">{ORDER_NOT_WITH_LOWBALL}</p>}
-        {form.order === 'shortdeck' && <p className="muted">Флеш старше фулл-хауса, тройка старше стрита.</p>}
-      </fieldset>
+          <fieldset className="players-pick">
+            <legend className="muted">Старшинство</legend>
+            <div className="row">
+              {OWN_ORDER_LABELS.map(([order, label]) => (
+                <Pick
+                  key={order}
+                  on={form.order === order}
+                  disabled={order === 'shortdeck' && form.lowball !== undefined}
+                  onClick={() => setForm(withOrder(form, order))}
+                >
+                  {label}
+                </Pick>
+              ))}
+            </div>
+            {form.lowball && <p className="muted">{ORDER_NOT_WITH_LOWBALL}</p>}
+            {form.order === 'shortdeck' && <p className="muted">Флеш старше фулл-хауса, тройка старше стрита.</p>}
+          </fieldset>
+        </>
+      )}
 
-      {noBoard ? (
+      {noBoard && (
         <fieldset className="players-pick">
           <legend className="muted">Кругов торгов</legend>
           <div className="row">
@@ -1271,7 +1306,9 @@ function OwnGameEditor(props: {
           </div>
           <p className="muted">{OWN_BET_ROUNDS_HINT}</p>
         </fieldset>
-      ) : (
+      )}
+
+      {kind === 'board' && (
         <>
           <fieldset className="players-pick">
             <legend className="muted">Карта стола с руками</legend>
@@ -1374,114 +1411,118 @@ function OwnGameEditor(props: {
         {noLowball && <p className="muted">{noLowball}</p>}
       </fieldset>
 
-      <fieldset className="players-pick">
-        <legend className="muted">Хай/лоу</legend>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={form.hiLo === true}
-            disabled={!canHiLo(form)}
-            onChange={(e) => setForm(withHiLo(form, e.target.checked))}
-          />
-          Хай/лоу
-        </label>
-        {form.hiLo === true && (
-          <>
-            <p className="muted">Лоу — до какой карты</p>
-            <div className="row">
-              {OWN_LOW_LABELS.map(([low, label]) => (
-                <Pick key={label} on={lowChoiceOf(form) === low} onClick={() => setForm(withLowMax(form, low))}>
-                  {label}
-                </Pick>
-              ))}
-            </div>
-          </>
-        )}
-        <p className="muted">{hiLoHint(form)}</p>
-      </fieldset>
+      {!draw && (
+        <>
+          <fieldset className="players-pick">
+            <legend className="muted">Хай/лоу</legend>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={form.hiLo === true}
+                disabled={!canHiLo(form)}
+                onChange={(e) => setForm(withHiLo(form, e.target.checked))}
+              />
+              Хай/лоу
+            </label>
+            {form.hiLo === true && (
+              <>
+                <p className="muted">Лоу — до какой карты</p>
+                <div className="row">
+                  {OWN_LOW_LABELS.map(([low, label]) => (
+                    <Pick key={label} on={lowChoiceOf(form) === low} onClick={() => setForm(withLowMax(form, low))}>
+                      {label}
+                    </Pick>
+                  ))}
+                </div>
+              </>
+            )}
+            <p className="muted">{hiLoHint(form)}</p>
+          </fieldset>
 
-      {/* #341, Р-127: обязательно — после круга по N карт; по желанию — в свой ход. Поля независимы */}
-      <fieldset className="players-pick">
-        <legend className="muted">Открыть свои карты</legend>
-        {form.discard && <p className="muted">{NOT_WITH_DISCARD}</p>}
-        <p className="muted">Обязательно — после круга</p>
-        <div className={noBoard ? 'row own-reveal' : 'row'}>
-          <Pick on={!form.reveal} onClick={() => setForm(withRevealAfter(form, null))}>
-            Нет
-          </Pick>
-          {revealAfterChoices(form).map((n) => (
-            <Pick
-              key={n}
-              on={form.reveal?.after === n}
-              disabled={form.discard !== undefined}
-              sub={revealAfterSub(n, noBoard)}
-              onClick={() => setForm(withRevealAfter(form, n))}
-            >
-              {String(n)}
-            </Pick>
-          ))}
-        </div>
-        {form.reveal && (
-          <>
-            <p className="muted">По сколько карт</p>
-            <div className="row">
-              {revealCountChoices(form).map((n) => (
-                <Pick key={n} on={form.reveal?.count === n} onClick={() => setForm(withRevealCount(form, n))}>
+          {/* #341, Р-127: обязательно — после круга по N карт; по желанию — в свой ход. Поля независимы */}
+          <fieldset className="players-pick">
+            <legend className="muted">Открыть свои карты</legend>
+            {form.discard && <p className="muted">{NOT_WITH_DISCARD}</p>}
+            <p className="muted">Обязательно — после круга</p>
+            <div className={noBoard ? 'row own-reveal' : 'row'}>
+              <Pick on={!form.reveal} onClick={() => setForm(withRevealAfter(form, null))}>
+                Нет
+              </Pick>
+              {revealAfterChoices(form).map((n) => (
+                <Pick
+                  key={n}
+                  on={form.reveal?.after === n}
+                  disabled={form.discard !== undefined}
+                  sub={revealAfterSub(n, noBoard)}
+                  onClick={() => setForm(withRevealAfter(form, n))}
+                >
                   {String(n)}
                 </Pick>
               ))}
             </div>
-            <p className="muted">{revealHint(form.reveal, noBoard)}</p>
-          </>
-        )}
-        {warn('reveal')}
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={form.flipAny === true}
-            disabled={form.discard !== undefined}
-            onChange={(e) => setForm(withFlipAny(form, e.target.checked))}
-          />
-          По желанию — в свой ход
-        </label>
-        <p className="muted">{OWN_FLIP_ANY_HINT}</p>
-      </fieldset>
+            {form.reveal && (
+              <>
+                <p className="muted">По сколько карт</p>
+                <div className="row">
+                  {revealCountChoices(form).map((n) => (
+                    <Pick key={n} on={form.reveal?.count === n} onClick={() => setForm(withRevealCount(form, n))}>
+                      {String(n)}
+                    </Pick>
+                  ))}
+                </div>
+                <p className="muted">{revealHint(form.reveal, noBoard)}</p>
+              </>
+            )}
+            {warn('reveal')}
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={form.flipAny === true}
+                disabled={form.discard !== undefined}
+                onChange={(e) => setForm(withFlipAny(form, e.target.checked))}
+              />
+              По желанию — в свой ход
+            </label>
+            <p className="muted">{OWN_FLIP_ANY_HINT}</p>
+          </fieldset>
 
-      {/* #389, Р-138: как в Pineapple. Выбранное остаётся на кнопках, и когда больше не помещается, — ошибка под группой */}
-      <fieldset className="players-pick">
-        <legend className="muted">Сбросить карты</legend>
-        <div className="row own-discard">
-          <Pick on={!form.discard} onClick={() => setForm(withDiscardAfter(form, null))}>
-            Нет
-          </Pick>
-          {discardAfterChoices(form).map((n) => (
-            <Pick
-              key={n}
-              on={form.discard?.after === n}
-              disabled={noDiscard !== null && form.discard?.after !== n}
-              onClick={() => setForm(withDiscardAfter(form, n))}
-            >
-              {discardAfterLabel(n, noBoard)}
-            </Pick>
-          ))}
-        </div>
-        {form.discard ? (
-          <>
-            <p className="muted">Сколько карт</p>
-            <div className="row">
-              {discardCountChoices(form, kind).map((n) => (
-                <Pick key={n} on={form.discard?.count === n} onClick={() => setForm(withDiscardCount(form, n))}>
-                  {String(n)}
+          {/* #389, Р-138: как в Pineapple. Выбранное остаётся на кнопках, и когда больше не помещается, — ошибка под группой */}
+          <fieldset className="players-pick">
+            <legend className="muted">Сбросить карты</legend>
+            <div className="row own-discard">
+              <Pick on={!form.discard} onClick={() => setForm(withDiscardAfter(form, null))}>
+                Нет
+              </Pick>
+              {discardAfterChoices(form).map((n) => (
+                <Pick
+                  key={n}
+                  on={form.discard?.after === n}
+                  disabled={noDiscard !== null && form.discard?.after !== n}
+                  onClick={() => setForm(withDiscardAfter(form, n))}
+                >
+                  {discardAfterLabel(n, noBoard)}
                 </Pick>
               ))}
             </div>
-            <p className="muted">{discardHint(form.discard, noBoard)}</p>
-          </>
-        ) : (
-          <p className="muted">{noDiscard ?? 'Как в Pineapple: карт сдают больше, а лишние каждый сбрасывает по ходу раздачи.'}</p>
-        )}
-        {warn('discard')}
-      </fieldset>
+            {form.discard ? (
+              <>
+                <p className="muted">Сколько карт</p>
+                <div className="row">
+                  {discardCountChoices(form, kind).map((n) => (
+                    <Pick key={n} on={form.discard?.count === n} onClick={() => setForm(withDiscardCount(form, n))}>
+                      {String(n)}
+                    </Pick>
+                  ))}
+                </div>
+                <p className="muted">{discardHint(form.discard, noBoard)}</p>
+              </>
+            ) : (
+              <p className="muted">{noDiscard ?? 'Как в Pineapple: карт сдают больше, а лишние каждый сбрасывает по ходу раздачи.'}</p>
+            )}
+            {warn('discard')}
+          </fieldset>
+        </>
+      )}
 
       <p>{ownSeatsLine(form)}</p>
       <div className="row">
