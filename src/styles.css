@@ -4497,6 +4497,15 @@ input.bet-amount {
   grid-column: 1 / -1;
 }
 
+/* Bring-in стада (#403): паса нет — «Bring-in» и «Ставка» рядом, одна кнопка — во всю ширину */
+.action-grid.payer button.cashout {
+  grid-column: auto;
+}
+
+.action-grid.payer button:only-child {
+  grid-column: 1 / -1;
+}
+
 .host h2:first-child {
   margin-top: 0;
 }

@@ -34,6 +34,7 @@ import {
   betRoundsOf,
   boardsAllowed,
   boardsChoices,
+  bringInOff,
   canAddOwnGame,
   canAddRound,
   canHiLo,
@@ -52,6 +53,7 @@ import {
   lowballOff,
   lowChoiceOf,
   DECK_NOT_WITH_LOWBALL,
+  LIMIT_NOT_WITH_BRING_IN,
   ORDER_NOT_WITH_LOWBALL,
   OWN_BET_ROUNDS_HINT,
   OWN_DECK_LABELS,
@@ -68,6 +70,7 @@ import {
   OWN_GAMES_SAVED_MAX,
   OWN_PRESET_GROUPS,
   OWN_ROUNDS_HINT,
+  OWN_START_LABELS,
   OWN_STUD_HINTS,
   OWN_STUD_LABELS,
   ownFormError,
@@ -82,15 +85,18 @@ import {
   putOwnGame,
   removeOwnGame,
   roundCardChoices,
+  startHint,
   upChoices,
   winChoices,
   winHint,
   withBetRounds,
   withBoards,
+  withBringIn,
   withDeck,
   withHiLo,
   withHole,
   withKind,
+  withLimit,
   withLowball,
   withLowMax,
   withOrder,
@@ -1134,6 +1140,7 @@ function OwnGameEditor(props: {
   const preset = same && ownKindOf(same.form) === kind ? same : null
   const noDiscard = discardOff(form, kind)
   const noLowball = lowballOff(form)
+  const noBringIn = bringInOff(form)
 
   return (
     <form className="own-editor" onSubmit={submit}>
@@ -1401,13 +1408,40 @@ function OwnGameEditor(props: {
         <legend className="muted">Лимит</legend>
         <div className="row">
           {OWN_LIMIT_LABELS.map(([limit, label]) => (
-            <Pick key={limit} on={form.limit === limit} onClick={() => set({ limit })}>
+            <Pick
+              key={limit}
+              on={form.limit === limit}
+              disabled={form.bringIn === true && limit !== 'fixed'}
+              onClick={() => setForm(withLimit(form, limit))}
+            >
               {label}
             </Pick>
           ))}
         </div>
         {form.limit === 'fixed' && <p className="muted">{OWN_FIXED_HINT}</p>}
+        {form.bringIn && <p className="muted">{LIMIT_NOT_WITH_BRING_IN}</p>}
       </fieldset>
+
+      {/* #403, Р-152: как в казино — bring-in вместо блайндов; только с фикс-лимитом, пояснения — с обеих сторон */}
+      {stud && (
+        <fieldset className="players-pick">
+          <legend className="muted">Кто начинает</legend>
+          <div className="row own-kinds">
+            {OWN_START_LABELS.map(([bringIn, label]) => (
+              <Pick
+                key={label}
+                on={(form.bringIn === true) === bringIn}
+                disabled={bringIn && noBringIn !== null}
+                onClick={() => setForm(withBringIn(form, bringIn))}
+              >
+                {label}
+              </Pick>
+            ))}
+          </div>
+          <p className="muted">{startHint(form)}</p>
+          {noBringIn && <p className="muted">{noBringIn}</p>}
+        </fieldset>
+      )}
 
       {/* #398, Р-140: лоуболл. Не вместе с «Хай/лоу», колодой 36 и «Как в шорт-деке» — пояснения с обеих сторон.
           «Бадуги» (#401, Р-147) — только у дро, карт на руках с ним четыре */}

@@ -188,12 +188,12 @@ const NO_BOARD_HOLE_MIN = 5
 // банк берёт старшая рука.
 // Стад (#396, Р-150): остаются название, лимит, кто берёт банк и хай/лоу с порогом, остальное — готовая раскладка,
 // сначала на семь карт; из стада — раскладки нет: карт на руках столько же, все закрытые, кругов торгов без общих карт
-// столько же
+// столько же. «Кто начинает» (#403) — только у стада: сменили вид — снова от кнопки
 export function withKind(form: OwnGameForm, from: OwnKind, to: OwnKind): OwnGameForm {
   if (from === to) return form
   if (form.lowball === 'badugi') return withKind(withLowball(form, null), from, to)
   if (form.stud !== undefined) {
-    const { stud: _s, ...rest } = form
+    const { stud: _s, bringIn: _b, ...rest } = form
     return withKind({ ...rest, up: 0 }, 'noBoard', to)
   }
   if (to === 'stud') {
@@ -253,6 +253,46 @@ export const OWN_STUD_HINTS: Record<OwnStud, string> = {
 
 export function withStud(form: OwnGameForm, stud: OwnStud): OwnGameForm {
   return { ...form, ...studFields(stud) }
+}
+
+// «Кто начинает» у стада (#403, Р-152): от кнопки (поля нет) или младшая открытая карта — bring-in, как в казино
+export const OWN_START_LABELS: [boolean, string][] = [
+  [false, 'От кнопки, с блайндами'],
+  [true, 'Младшая карта (bring-in)'],
+]
+
+// Подписи под «Кто начинает»; «от кнопки» — и строкой правил за столом
+export const OWN_BUTTON_HINT = 'Блайнды и ход — от кнопки, как в холдеме'
+
+export function startHint(form: Pick<OwnGameForm, 'bringIn' | 'lowball'>): string {
+  return form.bringIn ? bringInHint(form.lowball) : `${OWN_BUTTON_HINT}.`
+}
+
+// В лоуболле начинает старшая открытая карта: слабая рука там — с ней
+export function bringInHint(lowball?: Lowball): string {
+  return `Блайндов нет: все ставят анте, ${bringInCard(lowball)} открытая карта обязана начать. Дальше первым говорит тот, у кого лучше открытые карты.`
+}
+
+export function bringInCard(lowball?: Lowball): string {
+  return lowball ? 'старшая' : 'младшая'
+}
+
+// Bring-in — только с фикс-лимитом (та же граница у ownGameError); пояснения — с обеих сторон, само ничего не сбрасывается
+export const BRING_IN_NOT_WITH_LIMIT = '«Младшая карта (bring-in)» — только с фикс-лимитом: выберите его в «Лимите»'
+export const LIMIT_NOT_WITH_BRING_IN = 'Другой лимит не выбрать: начинает младшая карта (bring-in), а она — только с фикс-лимитом'
+
+export function bringInOff(form: Pick<OwnGameForm, 'limit'>): string | null {
+  return form.limit === 'fixed' ? null : BRING_IN_NOT_WITH_LIMIT
+}
+
+export function withBringIn(form: OwnGameForm, on: boolean): OwnGameForm {
+  if (on && (form.stud === undefined || bringInOff(form) !== null)) return form
+  const { bringIn: _b, ...rest } = form
+  return on ? { ...rest, bringIn: true } : rest
+}
+
+export function withLimit(form: OwnGameForm, limit: Limit): OwnGameForm {
+  return form.bringIn && limit !== 'fixed' ? form : { ...form, limit }
 }
 
 // Кнопки «Карт на руках»; у дро выбора нет — строкой (у бадуги — четыре, их ставит withLowball); у стада — раскладки
@@ -790,14 +830,14 @@ const LIMIT_WORDS: Record<Limit, string> = { nolimit: 'без лимита', pot
 // без общих карт (#399) — «5 карт (2 открытые) · без общих карт · 2 круга торгов · без лимита · до 10 игроков»;
 // дро (#393) — «5 карт · дро, 3 обмена · фикс-лимит · лоуболл 2-7 · до 6 игроков»; бадуги (#401) — «4 карты · дро,
 // 3 обмена · фикс-лимит · бадуги · до 8 игроков»; стад (#396) — «стад, 7 карт · фикс-лимит · хай/лоу · до 7 игроков»:
-// открытые и круги торгов — у раскладки, в строке их нет
+// открытые и круги торгов — у раскладки, в строке их нет; с bring-in (#403) — «стад, 7 карт · bring-in · фикс-лимит · …»
 export function ownGameLine(form: OwnGameForm): string {
   const up = upOf(form)
   const open = up > 0 ? ` (${openText(up)})` : ''
   const kind = ownKindOf(form)
   const noBoard = kind !== 'board'
   const rounds =
-    kind === 'stud' ? [] : form.draw !== undefined ? [`дро, ${drawsText(form.draw)}`] : ['без общих карт', betRoundsText(betRoundsOf(form))]
+    kind === 'stud' ? (form.bringIn ? ['bring-in'] : []) : form.draw !== undefined ? [`дро, ${drawsText(form.draw)}`] : ['без общих карт', betRoundsText(betRoundsOf(form))]
   const hand = kind === 'stud' ? `стад, ${holeText(form.hole)}` : `${holeText(form.hole)}${open}${noBoard ? '' : `, ${fromHandText(form.fromHand)}`}`
   const deck =
     form.deck === 36

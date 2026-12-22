@@ -2,12 +2,14 @@
 // Раздача: шапка (номер, игра, блайнды, дата), места и стеки, свои карты, ходы по улицам, борд, итог.
 // Стад (#402) — карты по улицам: под каждой — кому какая пришла.
 // Свои карты — видны; чужие — только вскрытые и показанные; карты взявшего банк без вскрытия — только свои
+import { bringInSize, isBringIn } from '../poker/bringIn'
 import { BADUGI_NAMES, type Card } from '../poker/cards'
 import { noBoardGame, studOf, type GameId, type GameRound, type Limit } from '../poker/game'
 import { ALL_STREETS, HOLDEM_STREETS, type HandLogEntry, type Street } from '../poker/hand'
 import { handFor, hiddenOwner, hiddenWinner } from '../poker/history'
 import { hiddenOf } from '../poker/table'
 import { isOwnGameId } from '../poker/ownGame'
+import { completionOf } from './bringInView'
 import { drawsOf, firstDrawCards, lastOwnCards } from './drawView'
 import { eveningName, type SavedHand } from './evenings'
 import { withLow } from './hiLoView'
@@ -139,7 +141,10 @@ export function handText(saved: SavedHand): string {
   const game: GameId = isGameId(rawGame) ? rawGame : 'holdem'
   // Своя игра (#224) — её названием; лимит — стола, если игра та же, иначе без лимита
   const ownName = isOwnGameId(rawGame) ? record?.game.name : undefined
-  const limit: Limit = ownName !== undefined && t?.game !== rawGame ? 'nolimit' : (t?.limit ?? (game === 'omaha' ? 'pot' : 'nolimit'))
+  // Стад с bring-in (#403): блайндов нет, лимит — всегда фикс; full — дополнение, первая полная ставка первого круга
+  const bringIn = isBringIn(record?.game)
+  const full = record && bringIn ? completionOf(log, record.bb) : null
+  const limit: Limit = bringIn ? 'fixed' : ownName !== undefined && t?.game !== rawGame ? 'nolimit' : (t?.limit ?? (game === 'omaha' ? 'pot' : 'nolimit'))
   // Улицы и карт стола к каждой — по описанию игры раздачи; у живых карт — как в холдеме
   const rounds = Array.isArray(record?.game.rounds) && record.game.rounds.length > 0 ? record.game.rounds : null
   const streets: Street[] = rounds ? rounds.map((r) => r.street) : HOLDEM_STREETS
@@ -190,13 +195,14 @@ export function handText(saved: SavedHand): string {
   }
 
   // Блайнды в журнал ходов не пишутся — по местам от кнопки, как в раздаче: хедз-ап — малый у кнопки.
-  // Бомб-пот (#338) — без блайндов: взносы уже выше, строками «posts the ante»
+  // Бомб-пот (#338) — без блайндов: взносы уже выше, строками «posts the ante»; стад с bring-in (#403) — тоже: анте выше,
+  // а сам bring-in — первый ход
   const streetBet = new Map<string, number>()
   let max = 0
   let sbIndex = -1
   let bbIndex = -1
   const n = seats.length
-  if (blinds && n >= 2 && !record?.bomb) {
+  if (blinds && n >= 2 && !record?.bomb && !bringIn) {
     sbIndex = n === 2 ? button : (button + 1) % n
     bbIndex = (sbIndex + 1) % n
     for (const [index, blind, label] of [
@@ -299,6 +305,11 @@ export function handText(saved: SavedHand): string {
       continue
     }
     if (e.type === 'check') lines.push(`${who}: checks`)
+    else if (e.type === 'bringin') {
+      lines.push(`${who}: brings in for ${e.bet}${allIn(e.allIn)}`)
+      // Вышел коротким — уравнивать остальным всё равно полный
+      if (record) max = bringInSize(record.sb, record.bb)
+    } else if (e === full && max > 0) lines.push(`${who}: completes to ${e.bet}${allIn(e.allIn)}`)
     else if (e.type === 'call' || e.bet <= max) lines.push(`${who}: calls ${add}${allIn(e.allIn)}`)
     else if (max === 0) lines.push(`${who}: bets ${e.bet}${allIn(e.allIn)}`)
     else lines.push(`${who}: raises ${e.bet - max} to ${e.bet}${allIn(e.allIn)}`)

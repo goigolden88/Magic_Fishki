@@ -107,7 +107,9 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 // 53 — стад с bring-in (#397, Р-151): у своей игры и в описании раздачи — поле bringIn (settings.games, game.bringIn); ход
 //      'bringin' (act) и такая же запись журнала раздачи; блайндов в такой раздаче нет. Телефон до 53 описание с ним не
 //      пропустил бы проверкой, а итог раздачи посчитал бы от блайндов
-export const PROTOCOL_VERSION = 53
+// 54 — экран bring-in (#403, Р-152): сообщения те же. Телефон на 53 за стол такого стада сел бы, а кнопок «Bring-in» и
+//      «Ставка» не показал бы — вместо них «Чек», на который сервер отвечает отказом
+export const PROTOCOL_VERSION = 54
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 

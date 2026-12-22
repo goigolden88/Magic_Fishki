@@ -14,6 +14,8 @@ import {
   lowballHint,
   lowChoiceOf,
   openText,
+  bringInCard,
+  OWN_BUTTON_HINT,
   OWN_FLIP_ANY_HINT,
   OWN_STUD_HINTS,
   ownKindOf,
@@ -23,8 +25,10 @@ import {
   type OwnLowChoice,
 } from './ownGameForm'
 import { bombPotRule } from './bombPot'
+import { bringInStakes, type BringInStakes } from './bringInView'
 import { formatNumber, pluralForm } from './format'
 import { DRAW_MS } from '../poker/cardPick'
+import type { Lowball } from '../poker/cards'
 import { boardsOfOwn, preBoardOf, STUD_DEALS, upOf, type OwnGame, type OwnStud } from '../poker/ownGame'
 import { limitFor, ownGameOf, type Settings } from '../poker/table'
 
@@ -79,7 +83,25 @@ export function drawTimeRule(turnSeconds: number | null): string {
 }
 
 // Стад (#396, Р-150): раскладка — теми же словами, что в редакторе; блайнды и ход, в отличие от казино, — как в холдеме
-export const RULE_STUD_BLINDS = 'Блайнды и ход — от кнопки, как в холдеме'
+export const RULE_STUD_BLINDS = OWN_BUTTON_HINT
+
+// Стад с bring-in (#403, Р-152): кто платит, сколько, что ему нельзя, кто говорит дальше. stakes — деньги этого стола; в
+// турнире блайнды растут — null, словами. Те же строки — в справке, на блайндах 5/10
+export function bringInRules(lowball: Lowball | undefined, stakes: BringInStakes | null): string[] {
+  const card = capital(bringInCard(lowball))
+  const suits = lowball ? 'старшая масть: ♠, за ней ♥, ♦, ♣' : 'младшая масть: ♣, за ней ♦, ♥, ♠'
+  const ante = stakes ? `анте ${formatNumber(stakes.ante)}` : 'анте уровня (его нет — пятую часть BB)'
+  const same = stakes !== null && stakes.bringIn === stakes.bet // большой блайнд 1: bring-in и есть полная ставка
+  const [small, full] = stakes
+    ? [formatNumber(stakes.bringIn), formatNumber(stakes.bet)]
+    : ['в малый блайнд', 'в большой']
+  return [
+    `Блайндов нет: каждый ставит ${ante}`,
+    `${card} открытая карта обязана начать: ${same ? `ставка ${full}` : `bring-in ${small} или сразу полная ставка ${full}`}. Пасовать и чекать ей нельзя. Карты равны — платит ${suits}`,
+    ...(same ? [] : ['Остальные уравнивают bring-in, ставят полную ставку или пасуют']),
+    `На следующих улицах первым говорит тот, у кого лучше открытые карты${lowball ? ' — младше и без пары' : ': пара — раньше туза'}`,
+  ]
+}
 
 export function studDealRule(stud: OwnStud): string {
   return `${holeText(stud)} каждому: ${OWN_STUD_HINTS[stud]}. Открытые видят все`
@@ -89,8 +111,9 @@ export function studRoundsRule(stud: OwnStud): string {
   return `${betRoundsText(STUD_DEALS[stud].length)}: после первых карт и после каждой следующей`
 }
 
-function studRules(stud: OwnStud): string[] {
-  return [studDealRule(stud), RULE_NO_BOARD, studRoundsRule(stud), RULE_OWN_FIVE, RULE_STUD_BLINDS]
+function studRules(game: OwnGame, stud: OwnStud, stakes: BringInStakes | null): string[] {
+  const order = game.bringIn ? bringInRules(game.lowball, stakes) : [RULE_STUD_BLINDS]
+  return [studDealRule(stud), RULE_NO_BOARD, studRoundsRule(stud), RULE_OWN_FIVE, ...order]
 }
 
 function drawRules(draws: number, hole: number, turnSeconds: number | null): string[] {
@@ -121,7 +144,7 @@ function gameOnly(settings: Settings): GameRules | null {
   if (own) {
     // Готовая игра (#332) — её описание первой строкой, пока все поля как у неё (название — любое)
     const preset = ownPresetOf(own)
-    const rules = ownRules(own, bb, settings.turnSeconds ?? null)
+    const rules = ownRules(own, bb, settings.turnSeconds ?? null, bb === null ? null : bringInStakes(settings))
     if (!preset) return { title: own.name, lines: rules }
     // Описание «Badugi» (#401) — та же фраза, что lowballHint: дважды подряд её не пишем
     return { title: own.name, lines: [preset.about, ...rules.filter((line) => line !== lowballHint('badugi'))] }
@@ -142,8 +165,8 @@ function limitLines(settings: Settings, bb: number | null): string[] {
 }
 
 // Своя игра: только то, что не как в холдеме; число мест — всегда (оно от карт игры). bb — для строки фикс-лимита
-// (в турнире — null), turnSeconds — для времени обмена
-function ownRules(game: OwnGame, bb: number | null, turnSeconds: number | null): string[] {
+// (в турнире — null), turnSeconds — для времени обмена, stakes — для bring-in (в турнире — null)
+function ownRules(game: OwnGame, bb: number | null, turnSeconds: number | null, stakes: BringInStakes | null): string[] {
   const up = upOf(game)
   const lines: string[] = []
   // У стада (#396) карты на руках — раскладкой, ниже
@@ -154,7 +177,7 @@ function ownRules(game: OwnGame, bb: number | null, turnSeconds: number | null):
   const noBoard = ownKindOf(game) !== 'board'
   // Бадуги (#401) — рука не из пяти карт: как её считать — до обмена, на телефоне это видно без прокрутки
   if (game.lowball === 'badugi') lines.push(lowballHint('badugi'), RULE_BADUGI_EXTRA, RULE_BADUGI_COMPARE)
-  if (game.stud !== undefined) lines.push(...studRules(game.stud))
+  if (game.stud !== undefined) lines.push(...studRules(game, game.stud, stakes))
   else if (game.draw !== undefined) lines.push(RULE_NO_BOARD, ...drawRules(game.draw, game.hole, turnSeconds))
   else if (noBoard) lines.push(RULE_NO_BOARD, betRoundsText(betRoundsOf(game)), RULE_OWN_FIVE)
   else if (game.fromHand !== 'any') lines.push(fromHandLine(game.fromHand, game.fromHand === 2))
