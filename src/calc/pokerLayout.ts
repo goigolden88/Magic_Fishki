@@ -7,9 +7,10 @@ export type Spot = { x: number; y: number } // проценты слоя мес�
 // Точки по номеру места (#98): точек — на все «Мест за столом», и занятых, и свободных; моё место —
 // точка 0 (внизу), дальше по номерам мест по часовой. Меня за столом нет — внизу место 0.
 // Элемент k — точка места k: пересел — точка другая, остальные стоят где стояли.
-// wide — широкое окно с панелью хода у стола (#210): точки seatSpotsWide, иначе — seatSpots
-export function spotsBySeat(maxSeats: number, mySeat: number | null, wide = false): Spot[] {
-  const spots = wide ? seatSpotsWide(maxSeats) : seatSpots(maxSeats)
+// wide — широкое окно с панелью хода у стола (#210): точки seatSpotsWide, иначе — seatSpots; у стада (stud, #395) на
+// телефоне — seatSpotsStud
+export function spotsBySeat(maxSeats: number, mySeat: number | null, wide = false, stud = false): Spot[] {
+  const spots = wide ? seatSpotsWide(maxSeats) : stud ? seatSpotsStud(maxSeats) : seatSpots(maxSeats)
   const n = spots.length
   const shift = mySeat ?? 0
   return spots.map((_, k) => spots[(((k - shift) % n) + n) % n])
@@ -52,6 +53,29 @@ export function seatSpots(n: number): Spot[] {
   if (!set) return Array.from({ length: k }, (_, i) => ovalSpot(i, k))
   const right = [...set.left].reverse().map((p) => ({ x: 100 - p.x, y: p.y }))
   return [{ x: 50, y: 100 }, ...set.left, ...set.top, ...right]
+}
+
+// Стад на телефоне (#395): места шире обычных, поэтому соседи — только столбиками у боков, верхних мест нет: середина
+// целиком — надписям и моим семи картам. Рядов не больше трёх, между ними — STUD_ROW_H высоты слоя мест.
+// Мест — не больше семи (STUD_SEATS_MAX)
+export const STUD_ROW_H = 40
+
+const SPOTS_STUD: { left: number[]; right: number[] }[] = [
+  { left: [], right: [] }, // 1 — только я
+  { left: [40], right: [] },
+  { left: [40], right: [40] },
+  { left: [70, 0], right: [40] },
+  { left: [70, 0], right: [0, 70] },
+  { left: [80, 40, 0], right: [0, 60] },
+  { left: [80, 40, 0], right: [0, 40, 80] },
+]
+
+// Точки n мест стада на телефоне: 0 — я внизу по центру, дальше по часовой — вверх по левому краю, вниз по правому
+export function seatSpotsStud(n: number): Spot[] {
+  const k = Math.max(1, Math.round(n))
+  const set = SPOTS_STUD[k - 1]
+  if (!set) return seatSpots(k)
+  return [{ x: 50, y: 100 }, ...set.left.map((y) => ({ x: 0, y })), ...set.right.map((y) => ({ x: 100, y }))]
 }
 
 // Широкое окно (#210): панель хода стоит у правого нижнего угла стола, поверх его края, — моё место левее

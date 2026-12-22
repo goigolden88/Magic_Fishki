@@ -58,6 +58,8 @@
 // правила за столом (09v-pyat-kart-pravila); npm run shots -- vid.
 // Дро в редакторе и шестнадцать своих игр (#393): готовые игры двумя группами, редактор дро, список (05z), форма комнаты
 // со строкой, кто за стол не войдёт (03i), правила за столом (09v-dro-pravila); npm run shots -- vid-dro.
+// Стад (#395): семь мест по семь и пять карт — первая и последняя улица, вскрытие (09z), с замером мест и карт, ещё и на
+// 360 × 640; npm run shots -- stad.
 // Обмен карт (#400): шесть мест, мой и чужой черёд, ва-банк, «Ход раздачи» и история (09x); npm run shots -- dro.
 // «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
 // закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
@@ -3920,6 +3922,163 @@ async function fifthTable(rules5: Record<string, unknown>, ended: boolean): Prom
   return table.viewFor(state, 'me')
 }
 
+// npm run shots -- stad (#395): стад на семь мест в комнате, вторая раздача (HUD у мест уже есть), ставка на улице, у
+// Александры ва-банк. Семь карт: первая улица (09z-stad-3), последняя, мой ход (09z-stad-7), она же «как сидим»
+// (09z-stad-7-sidim), вскрытие всех семерых (09z-stad-vskrytie); пять карт: последняя улица (09z-stad5-5) и вскрытие
+// (09z-stad5-vskrytie). Замер — studFit. На телефоне — ещё окно 360 × 640, самое тесное
+const STUD_SIZES: Size[] = [{ name: '360', width: 360, height: 640 }, ...SIZES]
+type StudPhase = 'first' | 'last' | 'ended'
+const STUD_SCREENS: { file: string; cards: 5 | 7; phase: StudPhase; text: string; seated?: true }[] = [
+  { file: '09z-stad-3', cards: 7, phase: 'first', text: '3-я улица' },
+  { file: '09z-stad-7', cards: 7, phase: 'last', text: '7-я улица' },
+  { file: '09z-stad-7-sidim', cards: 7, phase: 'last', text: '7-я улица', seated: true },
+  { file: '09z-stad-vskrytie', cards: 7, phase: 'ended', text: 'Прошлая' },
+  { file: '09z-stad5-5', cards: 5, phase: 'last', text: '5-я улица' },
+  { file: '09z-stad5-vskrytie', cards: 5, phase: 'ended', text: 'Прошлая' },
+]
+
+async function studOnly(cdp: Cdp): Promise<void> {
+  const bad: string[] = []
+  for (const size of STUD_SIZES) {
+    console.log(`Стад, ${size.width} × ${size.height}`)
+    for (const s of STUD_SCREENS) {
+      const d = await Device.open(cdp, size)
+      await themeOnly(d)
+      await screen(`Комната: ${s.file}`, size, async () => {
+        const table = await studTable(s.cards, s.phase)
+        await d.goto('#/poker')
+        await d.waitText('Войти по ссылке')
+        await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), true)`)
+        await d.eval(`(localStorage.setItem('fishki.poker.open', 'on'), localStorage.setItem('fishki.poker.seated', ${s.seated ? "'on'" : "''"}), true)`)
+        await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(table)}), true`)
+        await d.goto(`#/poker/${SHOW_CODE}`)
+        await d.waitText(s.text)
+        await d.waitFor('.felt-wrap.stud')
+        await sleep(1800) // раздача долетела
+        const total = s.phase === 'first' ? 3 : s.cards
+        bad.push(...(await studFit(d, total)).map((line) => `${s.file}, ${size.width} × ${size.height}, ${line}`))
+        await d.tableShot(s.file)
+      })
+    }
+  }
+  if (bad.length > 0) throw new Error(`стол стада не помещается:\n${bad.join('\n')}`)
+}
+
+// Стол стада (#395): у каждого из семи мест ровно total карт в порядке сдачи; места не наезжают друг на друга, на надписи
+// центра, панель хода и строки над столом, не за краем окна; карты — внутри места, не друг на друге; открытая — не уже
+// карты омахи у места на этой ширине, ранг и масть — внутри карты; ставка открытых карт не закрывает; прокрутки вбок нет.
+// На телефоне — ещё на соседних ширинах. Отдаёт список сбоев — их печатает studOnly, после снимков
+async function studFit(d: Device, total: number): Promise<string[]> {
+  const widths = d.size.width === 390 ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (widths.length > 1) await d.setWidth(width) // и своя, последняя: иначе снимок остался бы на соседней ширине
+    const r = await d.eval<{ bad: string[]; note: string }>(`(() => {
+      const bad = []
+      const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
+      const hit = (a, b, by = 0.5) => a.left < b.right - by && b.left < a.right - by && a.top < b.bottom - by && b.top < a.bottom - by
+      const box = (el) => el.getBoundingClientRect()
+      // Строки текста, а не блоки: у блока во всю ширину надпись короче
+      const textBoxes = (el) => {
+        const out = []
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        for (let n = el.nodeType === 3 ? el : walk.nextNode(); n; n = walk.nextNode()) {
+          const range = document.createRange()
+          range.selectNodeContents(n)
+          out.push(...[...range.getClientRects()].filter((r) => r.width > 0))
+        }
+        return out
+      }
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
+      const seatW = parseFloat(getComputedStyle(document.querySelector('.spots')).left) * 2
+      const omaha = Math.min(innerWidth < 1024 ? rem : 1.45 * rem, (seatW - 0.85 * rem) / 4)
+      const seats = [...document.querySelectorAll('.seat')].map((el) => ({ el, box: box(el), name: el.querySelector('.seat-name').innerText.trim() }))
+      if (seats.length !== 7) bad.push('мест ' + seats.length + ', а не 7')
+      const center = document.querySelector('.felt-center')
+      const dock = document.querySelector('.table-dock')
+      let least = Infinity
+      seats.forEach((s, i) => {
+        if (s.box.left < -0.5 || s.box.right > innerWidth + 0.5 || s.box.top < 0) bad.push('место ' + s.name + ' за краем окна')
+        for (const x of seats.slice(i + 1)) if (hit(s.box, x.box)) bad.push('место ' + s.name + ' наезжает на ' + x.name + ' (' + [s.box.top, s.box.bottom, x.box.top, x.box.bottom].map(Math.round).join(' ') + ')')
+        if (textBoxes(center).some((t) => hit(t, s.box))) bad.push('место ' + s.name + ' закрыло надпись центра')
+        if (dock && box(dock).height > 0 && hit(box(dock), s.box)) bad.push('место ' + s.name + ' под панелью хода')
+        for (const line of document.querySelectorAll('.last-line, .table-info')) if (textBoxes(line).some((t) => hit(t, s.box))) bad.push('место ' + s.name + ' закрыло строку над столом')
+        const cards = [...s.el.querySelectorAll('.playing-card')]
+        if (cards.length !== ${total}) bad.push('у места ' + s.name + ' карт ' + cards.length + ', а не ${total}')
+        const chip = s.el.querySelector('.bet-chip')
+        if (chip && textBoxes(center).some((t) => hit(t, box(chip), 1))) bad.push('ставка у места ' + s.name + ' закрыла надпись центра')
+        cards.forEach((c, k) => {
+          const b = box(c)
+          if (b.left < s.box.left || b.right > s.box.right || b.bottom > s.box.bottom) bad.push('карта ' + (k + 1) + ' у места ' + s.name + ' вышла из места')
+          for (const other of cards.slice(k + 1)) if (hit(b, box(other))) bad.push('карты места ' + s.name + ' друг на друге')
+          if (c.classList.contains('back')) return
+          least = Math.min(least, b.width)
+          if (b.width < omaha - 0.3) bad.push('открытая карта ' + c.innerText.trim() + ' у места ' + s.name + ' — ' + b.width.toFixed(1) + ' px, у омахи ' + omaha.toFixed(1))
+          // Подпись «карта видна всем» — для чтения с экрана, глазу не видна
+          const text = [...c.childNodes].filter((n) => n.nodeType === 3 || !n.matches('.visually-hidden')).flatMap(textBoxes)
+          const wide = Math.max(...text.map((t) => t.right)) - Math.min(...text.map((t) => t.left))
+          if (wide > b.width + 1.5) bad.push('«' + c.innerText.trim().split('\\n')[0] + '» у места ' + s.name + ' шире карты: ' + wide.toFixed(1) + ' из ' + b.width.toFixed(1))
+          if (chip && hit(b, box(chip), 1)) bad.push('ставка у места ' + s.name + ' закрыла карту')
+        })
+      })
+      const spots = box(document.querySelector('.spots'))
+      return { bad, note: 'слой мест ' + Math.round(spots.width) + ' × ' + Math.round(spots.height) + ', открытая карта от ' + least.toFixed(1) + ' px (омаха ' + omaha.toFixed(1) + ')' }
+    })()`)
+    console.log(`  стад, ${width} × ${d.size.height}: ${r.note}`)
+    bad.push(...r.bad.map((line) => `окно ${width}: ${line}`))
+  }
+  return bad
+}
+
+// Комната стада на семерых, вид моего телефона, вторая раздача: первую все сбросили. first — первая улица, мой ход; last —
+// последняя, после ставки, мой ход (Александра — ва-банк с прошлой улицы); ended — вскрытие всех семерых
+async function studTable(cards: 5 | 7, phase: StudPhase): Promise<unknown> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const own = await load('ownGame.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const game = { id: 'own-stud', name: `Стад ${cards}`, hole: cards, up: 4, fromHand: 'any', deck: 52, order: 'standard', board: cards === 7 ? [0, 0, 0, 0] : [0, 0, 0], limit: 'nolimit', stud: cards }
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 7, cards: 'phones', autoStart: 'off', publicHud: true, games: [game], game: game.id }
+  const created = table.createTable('me', 'Борис', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  const people = [['vera', 'Вера'], ['kostya', 'Константин'], ['sasha', 'Александра'], ['gosha', 'Гоша'], ['vlad', 'Владислав'], ['lena', 'Лена']]
+  for (const [id, name] of people) send(id, { type: 'sit', name })
+  send('me', { type: 'setStack', playerId: 'sasha', chips: 40 })
+  let seed = 395
+  const bytes = (b: Uint8Array) => {
+    for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+    return b
+  }
+  const deck = () => rules.shuffle(rules.deckFor(own.ownGameDef(game)), bytes)
+  const act = (action: Record<string, unknown>) => send(state.hand.seats[state.hand.toAct].id, { type: 'act', action })
+  send('me', { type: 'start' }, deck())
+  while (state.hand) act({ type: 'fold' })
+  send('me', { type: 'start' }, deck())
+  const rounds = state.hand.cards.game.rounds.map((r: { street: string }) => r.street)
+  const mine = () => state.hand?.seats[state.hand.toAct]?.id === 'me'
+  const done = () => (phase === 'ended' ? state.hand === null : mine() && state.hand.stage === (phase === 'first' ? rounds[0] : rounds.at(-1)))
+  for (let i = 0; i < 120 && state.hand && !done(); i++) {
+    const { stage, currentBet, seats, toAct } = state.hand
+    const seat = seats[toAct]
+    const late = rounds.indexOf(stage) === rounds.length - 2
+    if (seat.id === 'sasha' && late) act({ type: 'allin' })
+    else if (seat.id === 'kostya' && stage === rounds.at(-1) && currentBet === 0) act({ type: 'raise', to: 120 })
+    else act({ type: currentBet > seat.bet ? 'call' : 'check' })
+  }
+  if (!done()) throw new Error(`раздача стада не дошла до «${phase}»`)
+  return table.viewFor(state, 'me')
+}
+
 // npm run shots -- hod: «Ход раздачи» по касанию банка (#258) — стол против ботов на тёрне, мой ход: префлоп, флоп
 // и тёрн с ходами; на телефоне и ноутбуке. Стол собирают правила стола (как openCardsTable), колода — всякий раз одна
 async function handLogOnly(cdp: Cdp): Promise<void> {
@@ -6014,7 +6173,9 @@ async function main(): Promise<void> {
     const onlyKind = process.argv.includes('vid') // npm run shots -- vid: «Какая игра» в редакторе и правила «Пяти карт» (#399)
     const onlyDrawKind = process.argv.includes('vid-dro') // npm run shots -- vid-dro: дро в редакторе, шестнадцать своих игр (#393)
     const onlyBadugiKind = process.argv.includes('vid-badugi') // npm run shots -- vid-badugi: бадуги в редакторе, правила, справка (#401)
+    const onlyStud = process.argv.includes('stad') // npm run shots -- stad: стад на семь мест (#395)
     const part =
+      onlyStud ||
       onlyBadugiKind ||
       onlyDrawKind ||
       onlyKind ||
@@ -6061,6 +6222,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyStud) await studOnly(cdp)
     if (onlyKind) await ownKindOnly(cdp)
     if (onlyDrawKind) await ownDrawKindOnly(cdp)
     if (onlyBadugiKind) await ownBadugiOnly(cdp)
@@ -6141,6 +6303,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await drawOnly(cdp)
     if (!onlyTable && !uchet && !part) await badugiOnly(cdp)
     if (!onlyTable && !uchet && !part) await noBoardOnly(cdp)
+    if (!onlyTable && !uchet && !part) await studOnly(cdp)
     if (!onlyTable && !uchet && !part) await breakOnly(cdp)
     if (!onlyTable && !uchet && !part) await addonOnly(cdp)
     if (!onlyTable && !uchet && !part) await dealOnly(cdp)

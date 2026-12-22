@@ -70,7 +70,8 @@ export type DealSnapshot = {
   cards: number // карт в руке у каждого; карт на экране нет (живые карты) — 0
 }
 
-// Снимок из вида стола. Карт в руке — по моим или по чьим-то у места (рубашки тоже карты); живые карты — 0
+// Снимок из вида стола. Карт в руке — по моим или по чьим-то у места (рубашки тоже карты); живые карты — 0.
+// Стад (#395): карты прибавляются по ходу раздачи — летят только первые, сданные до торгов; дальше — сразу на месте
 export function tableSnapshot(v: TableView): DealSnapshot {
   return {
     hand: v.handNumber,
@@ -80,7 +81,7 @@ export function tableSnapshot(v: TableView): DealSnapshot {
     ...(v.boards ? { more: v.boards.slice(1) } : v.runs ? { more: v.runs.slice(1).map((r) => r.cards) } : {}),
     seats: v.seats.filter((s) => s.inHand).map((s) => s.seat),
     button: v.seats.find((s) => s.button)?.seat ?? null,
-    cards: v.myCards?.length ?? v.seats.find((s) => s.cards)?.cards?.length ?? 0,
+    cards: v.stud?.first ?? v.myCards?.length ?? v.seats.find((s) => s.cards)?.cards?.length ?? 0,
   }
 }
 

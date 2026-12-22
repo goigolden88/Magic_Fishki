@@ -49,6 +49,28 @@ export function noBoardGame(game: { rounds?: GameRound[] } | null | undefined): 
   return !rounds.some((r) => r.deal.some((s) => s.kind === 'board' && s.count > 0))
 }
 
+// Стад (#395, Р-148): свои карты приходят и после первых торгов — шаг hole не только в первом круге описания.
+// counts — сколько карт у каждого к торгам каждого круга, up — номера карт (по порядку сдачи), что сдаются лицом.
+// Какая карта когда пришла, отдельно не хранится: это говорят порядок в hole и описание. Не стад — null
+export type StudDeal = { counts: number[]; up: number[] }
+
+export function studOf(game: { rounds?: GameRound[] } | null | undefined): StudDeal | null {
+  const rounds = game?.rounds
+  if (!Array.isArray(rounds) || !rounds.slice(1).some((r) => r.deal.some((s) => s.kind === 'hole'))) return null
+  const counts: number[] = []
+  const up: number[] = []
+  let n = 0
+  for (const round of rounds) {
+    for (const step of round.deal) {
+      if (step.kind !== 'hole') continue
+      for (let k = 0; k < step.up; k++) up.push(n + step.down + k)
+      n += step.down + step.up
+    }
+    counts.push(n)
+  }
+  return { counts, up }
+}
+
 export const HOLDEM_GAME: GameDef = {
   id: 'holdem',
   variant: HOLDEM,
