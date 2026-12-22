@@ -1,8 +1,8 @@
 // Обмен (дро, #400, Р-128, Р-143) на экранах и в выгрузке: сколько обменов у игры, подписи кругов, «Обмен 1 из 3»
-// в центре стола, «сменил 2» у места, свои карты до первого обмена и после последнего. Сам обмен — src/poker/table.ts
+// в центре стола, «сменил 2» у места, свои карты до первого обмена и после последнего (последние — и у стада). Сам обмен — src/poker/table.ts
 // (runDraw) и game.ts (exchangeCards); полоса обмена — pokerPick.ts, строка обмена в ходе раздачи — pokerFlip.ts
 import type { Card } from '../poker/cards'
-import type { Discard, GameRound } from '../poker/game'
+import { studOf, type Discard, type GameRound } from '../poker/game'
 import { ALL_STREETS, drawWaits, pickAhead, picking, type Hand } from '../poker/hand'
 import { hiddenOf, type HandRecord } from '../poker/table'
 
@@ -41,10 +41,10 @@ export function drawMark(hand: Hand, id: string): string | null {
   return last.count === 0 ? 'не менял' : `сменил ${last.count}`
 }
 
-// Мои последние карты раздачи дро — из записи: телефон мог видеть только прежние (обмен при ва-банке кончил раздачу
-// тем же ответом, или связи не было). Не дро или в записи их нет — null
-export function lastDrawCards(record: HandRecord | undefined, id: string): Card[] | null {
-  if (!record || drawsOf(record.game) === 0) return null
+// Мои последние карты раздачи дро и стада (#402) — из записи: телефон мог видеть только прежние (обмен или последние
+// карты стада при ва-банке кончили раздачу тем же ответом, или связи не было). Другая игра или в записи их нет — null
+export function lastOwnCards(record: HandRecord | undefined, id: string): Card[] | null {
+  if (!record || (drawsOf(record.game) === 0 && !studOf(record.game))) return null
   const closed = hiddenOf(record)[id]
   if (closed) return closed
   const shown = record.shown[id]

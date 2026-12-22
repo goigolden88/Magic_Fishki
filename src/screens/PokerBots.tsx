@@ -249,7 +249,7 @@ function BotTableCard(props: {
             {blindsLine(table, v)} · {v.handNumber > 0 ? `раздача ${v.handNumber} · ` : ''}
             {v.stageLabel}
           </TableInfo>
-          <LastHandLine table={table} />
+          <LastHandLine table={table} view={v} />
           {/* Свои карты — лицом: телефон только мой */}
           <PokerTable view={v} table={table} open avatarKey="id" />
         </div>

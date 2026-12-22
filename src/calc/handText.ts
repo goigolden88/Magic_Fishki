@@ -1,16 +1,18 @@
 // Выгрузка раздач файлом (Р-54): текст в формате истории покер-румов — его читают трекеры и ИИ.
 // Раздача: шапка (номер, игра, блайнды, дата), места и стеки, свои карты, ходы по улицам, борд, итог.
+// Стад (#402) — карты по улицам: под каждой — кому какая пришла.
 // Свои карты — видны; чужие — только вскрытые и показанные; карты взявшего банк без вскрытия — только свои
 import { BADUGI_NAMES, type Card } from '../poker/cards'
-import { noBoardGame, type GameId, type GameRound, type Limit } from '../poker/game'
+import { noBoardGame, studOf, type GameId, type GameRound, type Limit } from '../poker/game'
 import { ALL_STREETS, HOLDEM_STREETS, type HandLogEntry, type Street } from '../poker/hand'
 import { handFor, hiddenOwner, hiddenWinner } from '../poker/history'
 import { hiddenOf } from '../poker/table'
 import { isOwnGameId } from '../poker/ownGame'
-import { drawsOf, firstDrawCards, lastDrawCards } from './drawView'
+import { drawsOf, firstDrawCards, lastOwnCards } from './drawView'
 import { eveningName, type SavedHand } from './evenings'
 import { withLow } from './hiLoView'
 import { gameBoards } from './pokerRuns'
+import { showedOwn, studStreetHead, studStreetText } from './studStreets'
 
 const GAME_NAMES: Record<GameId, string> = { holdem: "Hold'em", omaha: 'Omaha', shortdeck: "6+ Hold'em" }
 // Фикс-лимит (#333) — как у PokerStars: «Hold'em Limit»
@@ -146,7 +148,11 @@ export function handText(saved: SavedHand): string {
   const noBoard = noBoardGame(record?.game)
   // Дро (#400) — круги по обменам, как у покер-румов: «*** DEALING HANDS ***», «*** FIRST DRAW ***»
   const draw = drawsOf(record?.game) > 0
-  const headOf = (s: Street) => (draw ? drawText(s) : noBoard || s === 'fifth' ? roundText(s) : s).toUpperCase()
+  // Стад (#402) — улицы по числу карт на руках: «*** 3rd STREET ***», под каждой — кому какие карты пришли (dealtLines)
+  const stud = studOf(record?.game)
+  const studCount = (s: Street) => stud?.counts[streets.indexOf(s)] ?? 0
+  const headOf = (s: Street) =>
+    stud ? studStreetHead(studCount(s)) : (draw ? drawText(s) : noBoard || s === 'fifth' ? roundText(s) : s).toUpperCase()
   // Блайнды: из записи раздачи; у живых карт — стола, если не турнир (там они растут)
   const blinds = record
     ? { sb: record.sb, bb: record.bb }
@@ -217,13 +223,26 @@ export function handText(saved: SavedHand): string {
     lines.push(`${name(e.playerId)}: posts ${what}${allIn(e.allIn)}`)
   }
 
-  lines.push(draw ? '*** DEALING HANDS ***' : '*** HOLE CARDS ***')
+  lines.push(stud ? `*** ${headOf(streets[0])} ***` : draw ? '*** DEALING HANDS ***' : '*** HOLE CARDS ***')
   const mine = hero ? heroCards(saved, hero) : null
+  // Стад (#402): что пришло на улице k — «Dealt to Имя [Kd]», по местам. Чужие — только пришедшие открытыми, и после
+  // вскрытия: закрытые тогда — в строке shows; свои — все
+  const dealtLines = (k: number) => {
+    if (!stud) return
+    for (const s of seats) {
+      const own = s.id === hero && mine !== null
+      const got = (own ? mine : (record?.shown[s.id] ?? [])).filter(
+        (c, i): c is Card => c !== null && i >= (stud.counts[k - 1] ?? 0) && i < stud.counts[k] && (own || stud.up.includes(i)),
+      )
+      if (got.length > 0) lines.push(`Dealt to ${s.name} ${cardsText(got)}`)
+    }
+  }
+  dealtLines(0)
   // Сбросы (#389): свои карты раздачи (mine) — оставшиеся, а сдали и сброшенные. Сами карты в записи — только свои.
   // Обмены (#400): mine — последние карты, а сдали — те, что были до первого обмена
   const discards = record?.discards ?? []
   const own = discards.filter((d) => d.playerId === hero)
-  if (hero && mine) {
+  if (hero && mine && !stud) {
     const gone = own.flatMap((d) => d.cards ?? []).filter((c) => !mine.includes(c))
     lines.push(`Dealt to ${name(hero)} ${cardsText(draw ? firstDrawCards(mine, own) : [...mine, ...gone])}`)
   }
@@ -234,7 +253,7 @@ export function handText(saved: SavedHand): string {
     else lines.push(`Board dealt with hole cards ${cardsText(board.slice(0, preBoard))}`)
   }
   // Первый круг без общих карт (#391) — своей строкой; в бомб-поте торгов на нём нет — сразу второй
-  if (noBoard && !draw && !record?.bomb) lines.push(`*** ${headOf(streets[0])} ***`)
+  if (noBoard && !draw && !stud && !record?.bomb) lines.push(`*** ${headOf(streets[0])} ***`)
 
   let street = 0 // индекс в streets
   const folded = new Map<string, Street>()
@@ -265,6 +284,7 @@ export function handText(saved: SavedHand): string {
     if (multi) multi.forEach((run, b) => lines.push(streetLine(`${RUN_ORDINALS[b]} ${headOf(s)}`, s, run.board)))
     else lines.push(streetLine(headOf(s), s, board))
     if (draw) discardLines(streets[street - 1])
+    dealtLines(street)
   }
 
   for (const e of log) {
@@ -343,9 +363,9 @@ export function handText(saved: SavedHand): string {
     const won = h.payouts[s.id] ?? 0
     if (won > 0) lines.push(`${s.name} collected ${won} from pot`)
   }
-  // «Показать» после банка без вскрытия — видно всем
+  // «Показать» после банка без вскрытия — видно всем; карты стада, пришедшие открытыми (#402), — не показ
   for (const s of seats) {
-    if ((hands[s.id] === undefined || mucked.has(s.id)) && shownOf(s.id).length > 0) lines.push(`${s.name}: shows ${cardsText(shownOf(s.id))}`)
+    if ((hands[s.id] === undefined || mucked.has(s.id)) && showedOwn(record, s.id)) lines.push(`${s.name}: shows ${cardsText(shownOf(s.id))}`)
   }
 
   lines.push('*** SUMMARY ***')
@@ -362,9 +382,11 @@ export function handText(saved: SavedHand): string {
     const result = fold
       ? draw
         ? drawFold(fold)
-        : noBoard
-          ? `folded on the ${roundText(fold)}`
-          : FOLDED[fold]
+        : stud
+          ? `folded on the ${studStreetText(studCount(fold))}`
+          : noBoard
+            ? `folded on the ${roundText(fold)}`
+            : FOLDED[fold]
       : mucked.has(s.id)
         ? `mucked${s.id === hero && mine ? ` ${cardsText(mine)}` : ''}`
         : hands[s.id] !== undefined
@@ -380,9 +402,9 @@ export function handText(saved: SavedHand): string {
 }
 
 // Свои карты: что видел телефон в раздаче, иначе — из записи (взял без вскрытия или вскрылся); после сброса — оставшиеся;
-// дро (#400) — последние, их знает запись
+// дро (#400) — последние, стад (#402) — все, что пришли: их знает запись
 export function heroCards(saved: SavedHand, hero: string): Card[] | null {
-  const last = lastDrawCards(saved.hand.record, hero)
+  const last = lastOwnCards(saved.hand.record, hero)
   if (last) return last
   if (saved.mine && saved.mine.length > 0) return saved.mine
   const record = saved.hand.record

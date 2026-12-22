@@ -3445,6 +3445,35 @@ input.own-back-file {
   gap: 0.25rem;
 }
 
+/* Карты стада, пришедшие на улице (#402): имя и карты вместе, игроки — подряд с переносом, сколько войдёт в строку */
+.street-dealt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  margin: 0.25rem 0;
+  padding: 0;
+  font-size: 0.9rem;
+  list-style: none;
+}
+
+/* ul — сильнее строк прошлой раздачи (.last-hand li): там строка выше */
+ul.street-dealt li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  min-height: 0;
+}
+
+.street-dealt .card-row {
+  flex: none;
+}
+
+.street-dealt-name {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
 /* Борды в прошлой раздаче и в истории — карты, под ними победитель */
 .run-row {
   display: flex;
