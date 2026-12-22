@@ -4,7 +4,7 @@
 // в хранилище, копию и синхронизацию не идёт; в записи раздачи нового поля нет — всё считается по ней.
 // Чего у записи нет (меня нет в раздаче, итог неизвестен, живые карты — нет стола и вскрытия), то отбор
 // по этому признаку раздачу не берёт; остальные признаки работают
-import type { Street } from '../poker/hand'
+import { HOLDEM_STREETS, type Street } from '../poker/hand'
 import type { HistoryHand } from '../poker/history'
 import type { SavedHand } from './evenings'
 import { boardAtOf, streetOpen } from './handText'
@@ -37,19 +37,18 @@ export const SORT_LABELS: Record<HistorySort, string> = {
   pot: 'По банку',
 }
 
-const STREETS: Street[] = ['preflop', 'flop', 'turn', 'river']
-
 // Порядок позиций в выборе — от кнопки по кругу, как подписи мест (positionLabels)
 const POSITION_ORDER = ['BTN', 'BTN/SB', 'SB', 'BB', 'UTG', 'UTG+1', 'UTG+2', 'UTG+3', 'MP', 'LJ', 'HJ', 'CO']
 
 // До какой улицы дошла: последняя, к которой на столе хватает карт (своя игра, #224 — по её кругам); круг без новых
-// карт (Р-124) — если до него дошли: ходы на нём, карты дальше или вскрытие (streetOpen)
+// карт (Р-124) — если до него дошли: ходы на нём, карты дальше или вскрытие (streetOpen). Имя улицы — номер круга,
+// поэтому и у игры без общих карт (#391) «Флоп» отбирает второй круг
 function streetOf(h: HistoryHand): Street | null {
   const record = h.record
   if (!record || !Array.isArray(record.board)) return null
   const rounds = Array.isArray(record.game?.rounds) && record.game.rounds.length > 0 ? record.game.rounds : null
   const at = boardAtOf(rounds ?? [])
-  const streets = rounds ? rounds.map((r) => r.street) : STREETS
+  const streets = rounds ? rounds.map((r) => r.street) : HOLDEM_STREETS
   const log = Array.isArray(record.log) ? record.log : []
   const moved = Math.max(-1, ...log.map((e) => streets.indexOf(e.street)))
   const showdown = Object.keys(record.hands ?? {}).length > 0
@@ -76,8 +75,9 @@ export function historyRows(hands: SavedHand[]): HistoryRow[] {
 }
 
 // Что можно выбрать в этом списке: отбор по руке — если есть мои руки из двух карт (омаха и свои игры
-// с другим числом карт — нет); итог и позиции — если я был в раздачах; улицы и вскрытие — если есть записи с картами
-export type PickOptions = { range: boolean; result: boolean; positions: string[]; streets: boolean; showdown: boolean }
+// с другим числом карт — нет); итог и позиции — если я был в раздачах; улицы и вскрытие — если есть записи с картами;
+// fifth (#391) — до пятого круга дошла хоть одна раздача: он бывает только у своих игр; нет таких — поля нет
+export type PickOptions = { range: boolean; result: boolean; positions: string[]; streets: boolean; showdown: boolean; fifth?: true }
 
 export function pickOptions(rows: HistoryRow[]): PickOptions {
   const positions = [...new Set(rows.flatMap((r) => (r.mine ? [r.mine.position] : [])))]
@@ -88,6 +88,7 @@ export function pickOptions(rows: HistoryRow[]): PickOptions {
     result: rows.some((r) => r.mine && r.mine.net !== null),
     positions,
     streets: rows.some((r) => r.street !== null),
+    ...(rows.some((r) => r.street === 'fifth') ? { fifth: true as const } : {}),
     showdown: rows.some((r) => r.showdown !== null),
   }
 }

@@ -2,8 +2,8 @@
 // Раздача: шапка (номер, игра, блайнды, дата), места и стеки, свои карты, ходы по улицам, борд, итог.
 // Свои карты — видны; чужие — только вскрытые и показанные; карты взявшего банк без вскрытия — только свои
 import type { Card } from '../poker/cards'
-import type { GameId, GameRound, Limit } from '../poker/game'
-import type { HandLogEntry, Street } from '../poker/hand'
+import { noBoardGame, type GameId, type GameRound, type Limit } from '../poker/game'
+import { ALL_STREETS, HOLDEM_STREETS, type HandLogEntry, type Street } from '../poker/hand'
 import { handFor, hiddenOwner, hiddenWinner } from '../poker/history'
 import { hiddenOf } from '../poker/table'
 import { isOwnGameId } from '../poker/ownGame'
@@ -15,14 +15,18 @@ const GAME_NAMES: Record<GameId, string> = { holdem: "Hold'em", omaha: 'Omaha', 
 // Фикс-лимит (#333) — как у PokerStars: «Hold'em Limit»
 const LIMIT_NAMES: Record<Limit, string> = { nolimit: 'No Limit', pot: 'Pot Limit', fixed: 'Limit' }
 
-const STREETS: Street[] = ['preflop', 'flop', 'turn', 'river']
-const BOARD_AT: Record<Street, number> = { preflop: 0, flop: 3, turn: 4, river: 5 } // карт на столе к улице
+// Карт на столе к улице холдема; пятый круг (#391) бывает только у своей игры — его число даёт boardAtOf
+export const BOARD_AT: Record<Street, number> = { preflop: 0, flop: 3, turn: 4, river: 5, fifth: 5 }
 const FOLDED: Record<Street, string> = {
   preflop: 'folded before Flop',
   flop: 'folded on the Flop',
   turn: 'folded on the Turn',
   river: 'folded on the River',
+  fifth: 'folded on the Fifth Round',
 }
+// Номер круга словом — у пятого круга и у всех кругов игры без общих карт (#391): «*** SECOND ROUND ***»
+const ROUND_ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth']
+const roundText = (s: Street) => `${ROUND_ORDINALS[ALL_STREETS.indexOf(s)]} Round`
 
 // Раздачи по порядку: вечера — по началу, в вечере — по номеру; между раздачами — пустые строки, как у покер-румов
 export function handsText(hands: SavedHand[]): string {
@@ -124,8 +128,11 @@ export function handText(saved: SavedHand): string {
   const limit: Limit = ownName !== undefined && t?.game !== rawGame ? 'nolimit' : (t?.limit ?? (game === 'omaha' ? 'pot' : 'nolimit'))
   // Улицы и карт стола к каждой — по описанию игры раздачи; у живых карт — как в холдеме
   const rounds = Array.isArray(record?.game.rounds) && record.game.rounds.length > 0 ? record.game.rounds : null
-  const streets: Street[] = rounds ? rounds.map((r) => r.street) : STREETS
+  const streets: Street[] = rounds ? rounds.map((r) => r.street) : HOLDEM_STREETS
   const boardAt = rounds ? boardAtOf(rounds) : BOARD_AT
+  // Игра без общих карт (#391): флопа нет — круги по номерам, и у первого тоже своя строка: «*** FIRST ROUND ***»
+  const noBoard = noBoardGame(record?.game)
+  const headOf = (s: Street) => (noBoard || s === 'fifth' ? roundText(s) : s).toUpperCase()
   // Блайнды: из записи раздачи; у живых карт — стола, если не турнир (там они растут)
   const blinds = record
     ? { sb: record.sb, bb: record.bb }
@@ -133,8 +140,11 @@ export function handText(saved: SavedHand): string {
       ? { sb: t.sb, bb: t.bb }
       : null
 
-  // Хай/лоу (#227) — имя игры, как у покер-румов: «Omaha Hi/Lo» (ровно 2 из руки), иначе «Hold'em Hi/Lo»
-  const gameName = record?.game.hiLo ? `${record.game.variant?.fromHand === 2 ? 'Omaha' : "Hold'em"} Hi/Lo` : (ownName ?? GAME_NAMES[game])
+  // Хай/лоу (#227) — имя игры, как у покер-румов: «Omaha Hi/Lo» (ровно 2 из руки), иначе «Hold'em Hi/Lo»; без общих
+  // карт (#391) это не холдем — название игры и «Hi/Lo»
+  const plainName = ownName ?? GAME_NAMES[game]
+  const hiLoName = noBoard ? plainName : record?.game.variant?.fromHand === 2 ? 'Omaha' : "Hold'em"
+  const gameName = record?.game.hiLo ? `${hiLoName} Hi/Lo` : plainName
   // В скобках — блайнды; у фикс-лимита (#333) — ставки «малая/большая» (BB/2 BB), как у покер-румов: по блайндам
   // трекер прочёл бы лимит вдвое меньше
   const stakes = blinds ? (limit === 'fixed' ? `${blinds.bb}/${2 * blinds.bb}` : `${blinds.sb}/${blinds.bb}`) : null
@@ -205,6 +215,8 @@ export function handText(saved: SavedHand): string {
     if (multi) multi.forEach((run, b) => lines.push(`${RUN_ORDINALS[b]} board dealt with hole cards ${cardsText(run.board.slice(0, preBoard))}`))
     else lines.push(`Board dealt with hole cards ${cardsText(board.slice(0, preBoard))}`)
   }
+  // Первый круг без общих карт (#391) — своей строкой; в бомб-поте торгов на нём нет — сразу второй
+  if (noBoard && !record?.bomb) lines.push(`*** ${headOf(streets[0])} ***`)
 
   let street = 0 // индекс в streets
   const folded = new Map<string, Street>()
@@ -230,8 +242,8 @@ export function handText(saved: SavedHand): string {
     streetBet.clear()
     max = 0
     const s = streets[street]
-    if (multi) multi.forEach((run, b) => lines.push(streetLine(`${RUN_ORDINALS[b]} ${s.toUpperCase()}`, s, run.board)))
-    else lines.push(streetLine(s.toUpperCase(), s, board))
+    if (multi) multi.forEach((run, b) => lines.push(streetLine(`${RUN_ORDINALS[b]} ${headOf(s)}`, s, run.board)))
+    else lines.push(streetLine(headOf(s), s, board))
   }
 
   for (const e of log) {
@@ -270,7 +282,7 @@ export function handText(saved: SavedHand): string {
       const s = streets[k]
       if (run.board.length < boardAt[s]) break
       if (noNewCards(streets, boardAt, k)) continue
-      lines.push(streetLine(`${RUN_ORDINALS[b]} ${s.toUpperCase()}`, s, run.board))
+      lines.push(streetLine(`${RUN_ORDINALS[b]} ${headOf(s)}`, s, run.board))
     }
   })
 
@@ -325,7 +337,9 @@ export function handText(saved: SavedHand): string {
     const won = h.payouts[s.id] ?? 0
     const fold = folded.get(s.id)
     const result = fold
-      ? FOLDED[fold]
+      ? noBoard
+        ? `folded on the ${roundText(fold)}`
+        : FOLDED[fold]
       : mucked.has(s.id)
         ? `mucked${s.id === hero && mine ? ` ${cardsText(mine)}` : ''}`
         : hands[s.id] !== undefined

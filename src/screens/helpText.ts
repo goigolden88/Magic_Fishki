@@ -42,6 +42,7 @@ import {
   OWN_LOW_LABELS,
   OWN_NO_CARDS_LABEL,
   OWN_PRESETS,
+  OWN_ROUNDS_FORM_MAX,
   OWN_ROUNDS_HINT,
   ownGameLine,
   OWN_FLIP_ANY_HINT,
@@ -64,7 +65,6 @@ import {
   OWN_HOLE_MIN,
   OWN_NAME_MAX,
   OWN_ROUND_MAX,
-  OWN_ROUNDS_MAX,
   SEATS_MAX,
 } from '../poker/ownGame'
 import { OWN_SERVER_OLD, SERVER_UPDATING, UPDATE_APP } from '../calc/pokerLink'
@@ -513,7 +513,7 @@ export const HELP_VALUES: HelpValues = {
   ),
   ownShortDeck: `«${OWN_DECK_LABELS.find(([deck]) => deck === 36)?.[1] ?? ''}»`,
   ownRoundMax: formatNumber(OWN_ROUND_MAX),
-  ownRoundsMax: formatNumber(OWN_ROUNDS_MAX),
+  ownRoundsMax: formatNumber(OWN_ROUNDS_FORM_MAX),
   ownBoardMin: formatNumber(OWN_BOARD_MIN),
   ownBoardMax: formatNumber(OWN_BOARD_MAX),
   ownBoardStart: OWN_GAME_NEW.board.map(formatNumber).join(', '),

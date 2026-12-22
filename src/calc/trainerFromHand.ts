@@ -2,7 +2,7 @@
 // на телефонах, и адрес экрана с ними. Сторона — две карты («Рука») или null — пустой диапазон: его задают сами.
 // Ввод уходит адресом и нигде не хранится; кривой адрес — калькулятор с чистого листа
 import { SUITS, type Card } from '../poker/cards'
-import type { Street } from '../poker/hand'
+import type { HoldemStreet, Street } from '../poker/hand'
 import { handFor } from '../poker/history'
 import { hiddenOf } from '../poker/table'
 import type { SavedHand } from './evenings'
@@ -12,7 +12,7 @@ import { BOARD_MAX, HAND_CARDS, STREET_CARDS, TRAINER_SIDES_MAX, TRAINER_SIDES_M
 export const TRAINER_PATH = '/poker/trainer'
 
 // street (#273) — с какой улицы открыть борд раздачи из истории; есть — на экране переключатель улиц
-export type TrainerStart = { sides: (Card[] | null)[]; board: Card[]; street?: Street }
+export type TrainerStart = { sides: (Card[] | null)[]; board: Card[]; street?: HoldemStreet }
 
 // Борд от флопа и дальше — улицы есть, раздача из истории открывается с префлопа (#273)
 const STREETS_FROM = 3
@@ -93,7 +93,7 @@ export function trainerHashOf(saved: SavedHand): string | null {
   return trainerHash(start.board.length >= STREETS_FROM ? { ...start, street: 'preflop' } : start)
 }
 
-const isStreet = (s: string): s is Street => Object.hasOwn(STREET_CARDS, s)
+const isStreet = (s: string): s is HoldemStreet => Object.hasOwn(STREET_CARDS, s)
 
 // Карты подряд: «AhKd» → ['Ah', 'Kd']; не карты — null
 function cardsOf(text: string): Card[] | null {

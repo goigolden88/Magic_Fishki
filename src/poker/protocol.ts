@@ -91,7 +91,10 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 //      и записи (record.discards) — чужие без самих карт. Телефон до 46 описание с discard не пропустил бы проверкой
 // 47 — лоуболл (#390, Р-139): у своей игры поле lowball ('2-7' или 'A-5') в описании (settings.games) и в варианте
 //      раздачи (game.variant.lowball); сообщения те же. Телефон до 47 назвал бы и сравнил руки как старшие
-export const PROTOCOL_VERSION = 47
+// 48 — пятый круг торгов и игра без общих карт (#391, Р-128): у своей игры до четырёх кругов стола (settings.games,
+//      board), все нули — игры без общих карт; у раздачи и в журнале — круг 'fifth'. Сообщения те же. Телефон до 48
+//      такое описание не пропустил бы проверкой, а круга 'fifth' не знал бы
+export const PROTOCOL_VERSION = 48
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 

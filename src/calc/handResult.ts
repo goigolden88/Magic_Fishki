@@ -2,12 +2,10 @@
 // для «Истории раздач» и для итога вечера. Ходы журнала — ставка «до N» на улице; блайнды в журнал
 // не пишутся — ставятся по местам от кнопки, как в раздаче (startHand): хедз-ап — малый у кнопки.
 // Непокрытая ставка вернулась — вложено больше, чем во всех банках: лишнее — у вложившего больше всех
-import type { Street } from '../poker/hand'
+import { ALL_STREETS, type Street } from '../poker/hand'
 import type { HistoryHand } from '../poker/history'
 
 export type Blinds = { sb: number; bb: number }
-
-const STREETS: Street[] = ['preflop', 'flop', 'turn', 'river']
 
 // Подписи позиций по числу сданных, от кнопки по кругу: «BTN», «SB», «BB», «UTG», поздние с конца —
 // «CO», «HJ», «LJ», «MP», «UTG+1»; хедз-ап — «BTN/SB» и «BB», как при сдаче
@@ -110,7 +108,7 @@ export function handMoney(h: HistoryHand, fallback: Blinds | null = null): HandM
     committed[top.id] -= returned
   }
   // Ва-банк: улицы без ходов открылись после торгов — банк на них итоговый
-  for (const s of STREETS.slice(STREETS.indexOf(street) + 1)) potAt[s] = total()
+  for (const s of ALL_STREETS.slice(ALL_STREETS.indexOf(street) + 1)) potAt[s] = total()
   return { committed, potAt }
 }
 

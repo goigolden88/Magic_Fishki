@@ -92,7 +92,7 @@ export function compareHands(a: HandResult, b: HandResult): number {
   return 0
 }
 
-// Лучшая пятёрка из руки и стола (на столе от 3 до 5 карт); у лоуболла — лучшая для его шкалы
+// Лучшая пятёрка из руки и стола (на столе от 3 до 5 карт; ни одной — игра без общих карт, #391: пять из своих); у лоуболла — лучшая для его шкалы
 export function bestHand(variant: Variant, hand: Card[], board: Card[]): HandResult {
   const ranks = deckRanks(variant)
   const all = parseAll([...hand, ...board], ranks)
@@ -112,6 +112,8 @@ export function bestHand(variant: Variant, hand: Card[], board: Card[]): HandRes
 }
 
 function checkCounts(variant: Variant, hand: number, board: number) {
+  // Игра без общих карт (#391): стола нет, «любые из руки» и своих не меньше пяти — лучшие пять из руки
+  if (board === 0 && variant.fromHand === 'any' && hand >= 5) return
   if (board < 3 || board > 5) throw new Error(`На столе должно быть от 3 до 5 карт, а не ${board}`)
   if (variant.fromHand === 'any') {
     if (hand + board < 5) throw new Error('Карт руки и стола меньше пяти')

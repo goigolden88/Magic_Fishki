@@ -9,10 +9,16 @@ import { dealRound, discardAhead, discardStep, newCards, type DealStep, type Gam
 import type { BetAction } from './protocol'
 import { buildPots, splitPot, type Pot } from './pots'
 
-export type Street = 'preflop' | 'flop' | 'turn' | 'river'
+// Имя круга торгов — по его номеру: первый — 'preflop'. 'fifth' (#391) — пятый круг, только у своих игр; у холдема,
+// омахи и живых карт кругов четыре. Имена лежат в записях раздач — не переименовывать
+export type HoldemStreet = 'preflop' | 'flop' | 'turn' | 'river'
+export type Street = HoldemStreet | 'fifth'
 export type Stage = Street | 'showdown' // showdown — торги закрыты, ждём ведущего
 
-const STREETS: Street[] = ['preflop', 'flop', 'turn', 'river']
+// Все круги по порядку: место в списке + 1 — номер круга
+export const ALL_STREETS: Street[] = ['preflop', 'flop', 'turn', 'river', 'fifth']
+// Круги холдема — у живых карт, где описания игры нет
+export const HOLDEM_STREETS: HoldemStreet[] = ['preflop', 'flop', 'turn', 'river']
 
 export type HandSeat = {
   id: string
@@ -432,7 +438,7 @@ function proceed(hand: Hand, from: number): void {
 
 // Круги торгов — по описанию игры у раздачи; живые карты — четыре улицы холдема
 function streetsOf(hand: Hand): Street[] {
-  return hand.cards ? hand.cards.game.rounds.map((r) => r.street) : STREETS
+  return hand.cards ? hand.cards.game.rounds.map((r) => r.street) : HOLDEM_STREETS
 }
 
 function nextStreet(hand: Hand): void {

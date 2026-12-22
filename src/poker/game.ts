@@ -40,6 +40,14 @@ export function boardsOfGame(game: GameDef): number {
   return game.boards ?? 1
 }
 
+// Игра без общих карт (#391): ни один круг описания карт на стол не кладёт — рука из своих, борд один и пустой.
+// Описания нет (живые карты, старая запись) — стол есть
+export function noBoardGame(game: { rounds?: GameRound[] } | null | undefined): boolean {
+  const rounds = game?.rounds
+  if (!Array.isArray(rounds) || rounds.length === 0) return false
+  return !rounds.some((r) => r.deal.some((s) => s.kind === 'board' && s.count > 0))
+}
+
 export const HOLDEM_GAME: GameDef = {
   id: 'holdem',
   variant: HOLDEM,

@@ -8,13 +8,13 @@ import {
   boardsOfOwn,
   boardTotal,
   OWN_BOARD_MAX,
+  OWN_BOARD_MIN,
   OWN_BOARDS_MAX,
   OWN_GAMES_MAX,
   OWN_KEPT_MIN,
   OWN_PRE_BOARD_MAX,
   OWN_ROUND_MAX,
   OWN_ROUND_MIN,
-  OWN_ROUNDS_MAX,
   ownGameError,
   preBoardOf,
   seatsFor,
@@ -178,18 +178,28 @@ export type OwnField = 'name' | 'fromHand' | 'board' | 'boards' | 'reveal' | 'di
 // дело в нём (#341: кругов или закрытых карт стало меньше). Без сброса строка другая или её нет — она о сбросе (#389:
 // он больше не помещается); нет — дальше разбираем форму без него: свою ошибку он не подмешает
 export function ownFormError(draft: OwnGameForm): { field: OwnField; text: string } | null {
-  const text = ownGameError(ownGameOf(draft, DRAFT_ID))
+  const text = draftError(draft)
   if (text === null) return null
-  if (ownGameError(ownGameOf({ ...OWN_GAME_NEW, name: draft.name }, DRAFT_ID)) !== null) return { field: 'name', text }
+  if (draftError({ ...OWN_GAME_NEW, name: draft.name }) !== null) return { field: 'name', text }
   const form = withDiscardAfter(draft, null)
-  if (ownGameError(ownGameOf(form, DRAFT_ID)) !== text) return { field: 'discard', text }
-  if (form.reveal && ownGameError(ownGameOf(withRevealAfter(form, null), DRAFT_ID)) === null) return { field: 'reveal', text }
-  if (boardsOfOwn(form) > 1 && ownGameError(ownGameOf(withBoards(form, 1), DRAFT_ID)) === null) {
+  if (draftError(form) !== text) return { field: 'discard', text }
+  if (form.reveal && draftError(withRevealAfter(form, null)) === null) return { field: 'reveal', text }
+  if (boardsOfOwn(form) > 1 && draftError(withBoards(form, 1)) === null) {
     return { field: 'boards', text }
   }
   // С «любыми» из руки ошибки нет — дело в «ровно N»; иначе — в картах стола
-  const boardOk = ownGameError(ownGameOf({ ...form, fromHand: 'any' }, DRAFT_ID)) === null
+  const boardOk = draftError({ ...form, fromHand: 'any' }) === null
   return { field: boardOk ? 'fromHand' : 'board', text }
+}
+
+// Ошибка формы — строка ownGameError, и одно сверх неё: игру без общих карт (#391) редактор пока не сохраняет, хотя
+// правило стола её уже пропускает, — строка о картах стола, как до #391
+function draftError(form: OwnGameForm): string | null {
+  if (boardTotal(form) > 0) return ownGameError(ownGameOf(form, DRAFT_ID))
+  return (
+    ownGameError(ownGameOf({ ...OWN_GAME_NEW, name: form.name }, DRAFT_ID)) ??
+    `„${form.name.trim()}“: карт стола — от ${OWN_BOARD_MIN} до ${OWN_BOARD_MAX}, а не 0`
+  )
 }
 
 // Всего карт стола — с картой, сданной с руками (#331)
@@ -347,9 +357,13 @@ export const OWN_NO_CARDS_LABEL = 'без карт'
 // Подпись под полем «Карты стола по кругам»
 export const OWN_ROUNDS_HINT = '0 — круг торгов без новых карт'
 
-// «+ круг» — пока кругов меньше OWN_ROUNDS_MAX (#335: и при полном столе — тогда круг без карт)
+// Кругов стола в редакторе — пока до трёх: четвёртый (#391) правило стола уже знает (OWN_ROUNDS_MAX), полей для него
+// ещё нет. Игры без общих карт в редакторе тоже нет — draftError
+export const OWN_ROUNDS_FORM_MAX = 3
+
+// «+ круг» — пока кругов меньше OWN_ROUNDS_FORM_MAX (#335: и при полном столе — тогда круг без карт)
 export function canAddRound(form: OwnGameForm): boolean {
-  return form.board.length < OWN_ROUNDS_MAX
+  return form.board.length < OWN_ROUNDS_FORM_MAX
 }
 
 export function canRemoveRound(form: OwnGameForm): boolean {
@@ -426,12 +440,14 @@ export function withFlipAny(form: OwnGameForm, on: boolean): OwnGameForm {
   return on ? { ...rest, flipAny: true } : rest
 }
 
-// Круг торгов в родительном — «после префлопа», «после флопа»: по номеру круга (1 — префлоп)
-const STAGE_NAMES = ['префлоп', 'флоп', 'тёрн', 'ривер']
-const STAGE_AFTER = ['префлопа', 'флопа', 'тёрна', 'ривера']
+// Круг торгов в родительном — «после префлопа», «после флопа»: по номеру круга (1 — префлоп); у игры без общих карт
+// (#391, noBoard) — «после первого круга»
+const STAGE_NAMES = ['префлоп', 'флоп', 'тёрн', 'ривер', 'пятый круг']
+const STAGE_AFTER = ['префлопа', 'флопа', 'тёрна', 'ривера', 'пятого круга']
+const ROUND_AFTER = ['первого круга', 'второго круга', 'третьего круга', 'четвёртого круга', 'пятого круга']
 
-export function afterRoundText(after: number): string {
-  return `после ${STAGE_AFTER[after - 1] ?? `круга ${after}`}`
+export function afterRoundText(after: number, noBoard = false): string {
+  return `после ${(noBoard ? ROUND_AFTER : STAGE_AFTER)[after - 1] ?? `круга ${after}`}`
 }
 
 // Подпись обязательного открытия — в редакторе и в правилах за столом: «После флопа каждый открывает 1 карту —
@@ -500,7 +516,7 @@ export function withDiscardCount(form: OwnGameForm, count: number): OwnGameForm 
   return form.discard ? { ...form, discard: { ...form.discard, count } } : form
 }
 
-const STAGE_ON = ['префлопе', 'флопе', 'тёрне']
+const STAGE_ON = ['префлопе', 'флопе', 'тёрне', 'ривере']
 
 // Подпись кнопки круга: «После флопа»
 export function discardAfterLabel(after: number): string {

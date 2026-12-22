@@ -48,6 +48,7 @@ import {
   liveHandView,
   myTurnMark,
   pauseNote,
+  STAGE_LABELS,
   tableView,
   toggleWinner,
   winnersReady,
@@ -77,7 +78,7 @@ import {
   type PickOptions,
 } from '../calc/historyFilter'
 import { RANGE_EXAMPLE } from '../calc/rangeText'
-import type { Street } from '../poker/hand'
+import { ALL_STREETS, HOLDEM_STREETS, type Street } from '../poker/hand'
 import { mixView, type MixView } from '../calc/pokerMix'
 import { boardTag, runView, type RunView } from '../calc/pokerRuns'
 import { muckView, type MuckView } from '../calc/pokerMuck'
@@ -1307,12 +1308,6 @@ function HistoryBody({ view: v, trainer }: { view: HistoryHandView; trainer: str
 }
 
 const SORTS: HistorySort[] = ['new', 'old', 'won', 'lost', 'pot']
-const PICK_STREETS: [Street, string][] = [
-  ['preflop', 'Префлоп'],
-  ['flop', 'Флоп'],
-  ['turn', 'Тёрн'],
-  ['river', 'Ривер'],
-]
 
 // Ряд кнопок выбора одного из вариантов
 function PickRow<T>(props: { title: string; items: [T, string][]; value: T; onPick: (value: T) => void }) {
@@ -1391,8 +1386,14 @@ function HistoryPickPanel(props: {
               onPick={(position) => set({ position })}
             />
           )}
+          {/* Пятый круг (#391) — только если он в этом списке бывал */}
           {o.streets && (
-            <PickRow<Street | null> title="Дошла до улицы" items={[[null, 'Все'], ...PICK_STREETS]} value={pick.street} onPick={(street) => set({ street })} />
+            <PickRow<Street | null>
+              title="Дошла до улицы"
+              items={[[null, 'Все'], ...(o.fifth ? ALL_STREETS : HOLDEM_STREETS).map((s): [Street, string] => [s, STAGE_LABELS[s]])]}
+              value={pick.street}
+              onPick={(street) => set({ street })}
+            />
           )}
           {o.showdown && (
             <PickRow<HistoryPick['showdown']>

@@ -86,10 +86,10 @@ export function bombPotRule(b: BombPot): string {
 }
 
 // Плашка над столом в раздаче бомб-пота: «Бомб-пот · все по 2 ББ · 2 борда». bomb — взнос раздачи фишками, bb — её
-// большой блайнд, boards — сданных бордов (карт не хватило — меньше заданного)
+// большой блайнд, boards — сданных бордов (карт не хватило — меньше заданного); 0 — игра без общих карт (#391), без бордов
 export function bombBadge(bomb: number, bb: number, boards: number): string {
   const each = bb > 0 && bomb % bb === 0 ? bbText(bomb / bb) : formatNumber(bomb)
-  return `Бомб-пот · все по ${each} · ${boardsText(boards)}`
+  return `Бомб-пот · все по ${each}${boards > 0 ? ` · ${boardsText(boards)}` : ''}`
 }
 
 // Строки взноса в ходе раздачи и «Истории» — вместо круга «Префлоп»: «Бомб-пот: все по 20», поставившие меньше
@@ -104,8 +104,13 @@ export function bombMoves(
   return [`Бомб-пот: все по ${amount(bomb)}`, ...short.map((e) => `${nameOf(e.playerId)}: ${amount(e.bet)}, олл-ин`)]
 }
 
-// Подпись круга взноса в ходе раздачи и «Истории»
-export const BOMB_STREET = 'До флопа'
+// Подпись круга взноса в ходе раздачи и «Истории»; у игры без общих карт (#391) флопа нет — «Взнос»
+const BOMB_STREET = 'До флопа'
+const BOMB_ROUND = 'Взнос'
+
+export function bombStreet(noBoard: boolean): string {
+  return noBoard ? BOMB_ROUND : BOMB_STREET
+}
 
 // «1 000» → 1000; пусто или не целое — null
 function wholeOf(text: string): number | null {
