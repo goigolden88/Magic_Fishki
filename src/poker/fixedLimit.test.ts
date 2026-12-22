@@ -52,6 +52,23 @@ describe('фикс-лимит: размер ставки круга', () => {
     expect([0, 1].map((r) => fixedBet(10, r, 2))).toEqual([10, 20])
   })
 
+  it('R = 5 (#391): два круга — малая, три — большая; размер раздачи меняется на третьем', () => {
+    expect([0, 1, 2, 3, 4].map((r) => fixedBet(10, r, 5))).toEqual([10, 10, 20, 20, 20])
+    const hand = fixedHand(2, { game: gameOf([3, 1, 0, 1]) })
+    const sizes = [fixedSize(hand)]
+    go(hand, 'p0', CALL)
+    go(hand, 'p1', CHECK)
+    for (let k = 1; k < 5; k++) {
+      sizes.push(fixedSize(hand))
+      if (k === 4) break
+      go(hand, 'p1', CHECK)
+      go(hand, 'p0', CHECK)
+    }
+    expect(hand.stage).toBe('fifth')
+    expect(sizes).toEqual([10, 10, 20, 20, 20])
+    expect(act(hand, 'p1', raise(10))).toBe('В фикс-лимите — ровно 20')
+  })
+
   it('размер раздачи — по кругам описания игры: стол 3-1 — три круга, на флопе уже большая', () => {
     const hand = fixedHand(2, { game: gameOf([3, 1]) })
     expect(hand.cards?.game.rounds).toHaveLength(3)
