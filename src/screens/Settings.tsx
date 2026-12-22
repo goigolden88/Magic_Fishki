@@ -68,6 +68,8 @@ import {
   OWN_GAMES_SAVED_MAX,
   OWN_PRESET_GROUPS,
   OWN_ROUNDS_HINT,
+  OWN_STUD_HINTS,
+  OWN_STUD_LABELS,
   ownFormError,
   ownGameFormOf,
   ownGameLine,
@@ -102,6 +104,7 @@ import {
   withDiscardAfter,
   withDiscardCount,
   withDraws,
+  withStud,
   revealAfterChoices,
   revealAfterSub,
   revealCountChoices,
@@ -1047,7 +1050,7 @@ function OwnGamesCard({ games, onChange }: { games: OwnGame[]; onChange: (games:
     <section className="card">
       <h3>Свои игры</h3>
       <p className="muted">
-        Свои варианты покера: с общими картами, без них или с обменом карт, сколько карт на руках, колода, круги торгов и лимит. Они
+        Свои варианты покера: с общими картами, без них, с обменом карт или стад, сколько карт на руках, колода, круги торгов и лимит. Они
         появляются в «Покере» при создании комнаты с картами на телефонах. Только на этом телефоне; есть в копии.
       </p>
       {games.length === 0 ? (
@@ -1116,6 +1119,8 @@ function OwnGameEditor(props: {
   const [kind, setKind] = useState(() => ownKindOf(props.initial))
   const noBoard = kind === 'noBoard'
   const draw = kind === 'draw'
+  const stud = kind === 'stud'
+  const fixedCards = draw || stud // карты и круги задаёт сам вид: колоды, старшинства, открытий и сброса нет
   const error = ownFormError(form, kind)
   const set = (change: Partial<OwnGameForm>) => setForm({ ...form, ...change })
   const warn = (field: OwnField) => error?.field === field && <p className="warn">{error.text}</p>
@@ -1188,6 +1193,17 @@ function OwnGameEditor(props: {
         <legend className="muted">Карт на руках</legend>
         {draw ? (
           <p>{holeText(form.hole)} — все закрытые</p>
+        ) : form.stud !== undefined ? (
+          <>
+            <div className="row">
+              {OWN_STUD_LABELS.map(([n, label]) => (
+                <Pick key={n} on={form.stud === n} onClick={() => setForm(withStud(form, n))}>
+                  {label}
+                </Pick>
+              ))}
+            </div>
+            <p className="muted">{OWN_STUD_HINTS[form.stud]}</p>
+          </>
         ) : (
           <div className="row">
             {holeChoices(kind).map((n) => (
@@ -1200,7 +1216,8 @@ function OwnGameEditor(props: {
         {warn('hole')}
       </fieldset>
 
-      {/* #393, Р-145: у дро — только обмен, лимит и кто берёт банк; остальное обмен запрещает */}
+      {/* #393, Р-145: у дро — только обмен, лимит и кто берёт банк; остальное обмен запрещает. У стада (#396, Р-150) —
+          раскладка, лимит, кто берёт банк и хай/лоу */}
       {draw && (
         <fieldset className="players-pick">
           <legend className="muted">Обменов</legend>
@@ -1215,7 +1232,7 @@ function OwnGameEditor(props: {
         </fieldset>
       )}
 
-      {!draw && (
+      {!fixedCards && (
         <fieldset className="players-pick">
           <legend className="muted">Из них открытых</legend>
           <div className="row">
@@ -1255,7 +1272,7 @@ function OwnGameEditor(props: {
         </fieldset>
       )}
 
-      {!draw && (
+      {!fixedCards && (
         <>
           <fieldset className="players-pick">
             <legend className="muted">Колода</legend>
@@ -1413,33 +1430,35 @@ function OwnGameEditor(props: {
       </fieldset>
 
       {!draw && (
-        <>
-          <fieldset className="players-pick">
-            <legend className="muted">Хай/лоу</legend>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={form.hiLo === true}
-                disabled={!canHiLo(form)}
-                onChange={(e) => setForm(withHiLo(form, e.target.checked))}
-              />
-              Хай/лоу
-            </label>
-            {form.hiLo === true && (
-              <>
-                <p className="muted">Лоу — до какой карты</p>
-                <div className="row">
-                  {OWN_LOW_LABELS.map(([low, label]) => (
-                    <Pick key={label} on={lowChoiceOf(form) === low} onClick={() => setForm(withLowMax(form, low))}>
-                      {label}
-                    </Pick>
-                  ))}
-                </div>
-              </>
-            )}
-            <p className="muted">{hiLoHint(form)}</p>
-          </fieldset>
+        <fieldset className="players-pick">
+          <legend className="muted">Хай/лоу</legend>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={form.hiLo === true}
+              disabled={!canHiLo(form)}
+              onChange={(e) => setForm(withHiLo(form, e.target.checked))}
+            />
+            Хай/лоу
+          </label>
+          {form.hiLo === true && (
+            <>
+              <p className="muted">Лоу — до какой карты</p>
+              <div className="row">
+                {OWN_LOW_LABELS.map(([low, label]) => (
+                  <Pick key={label} on={lowChoiceOf(form) === low} onClick={() => setForm(withLowMax(form, low))}>
+                    {label}
+                  </Pick>
+                ))}
+              </div>
+            </>
+          )}
+          <p className="muted">{hiLoHint(form)}</p>
+        </fieldset>
+      )}
 
+      {!fixedCards && (
+        <>
           {/* #341, Р-127: обязательно — после круга по N карт; по желанию — в свой ход. Поля независимы */}
           <fieldset className="players-pick">
             <legend className="muted">Открыть свои карты</legend>

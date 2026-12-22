@@ -770,7 +770,7 @@ describe('файл-копия формата 8: свои игры', () => {
   })
 
   it('готовые игры с лоуболлом (#398) — в копии и обратно, и узнаются как готовые', () => {
-    const presets = OWN_PRESETS.filter((p) => p.form.lowball && !p.form.draw)
+    const presets = OWN_PRESETS.filter((p) => p.form.lowball && !p.form.draw && !p.form.stud)
     const backup = withGames(presets.map((p, i) => ownGameOf(p.form, `own-p${i}`)))
     const parsed = parse(backupText(backup))
     expect(parsed).toEqual({ ok: true, backup })
@@ -795,6 +795,15 @@ describe('файл-копия формата 8: свои игры', () => {
     const games = parsed.ok ? parsed.backup.ownGames : []
     expect(games.map((g) => ownPresetOf(g)?.form.name)).toEqual(['5-Card Draw', '2-7 Triple Draw', 'Badugi', 'A-5 Triple Draw'])
     expect(games.map(ownKindOf)).toEqual(['draw', 'draw', 'draw', 'draw'])
+  })
+
+  it('готовые стады (#396) — в копии и обратно, со своим видом', () => {
+    const backup = withGames(OWN_PRESETS.filter((p) => p.form.stud).map((p, i) => ownGameOf(p.form, `own-p${i}`)))
+    const parsed = parse(backupText(backup))
+    expect(parsed).toEqual({ ok: true, backup })
+    const games = parsed.ok ? parsed.backup.ownGames : []
+    expect(games.map((g) => ownPresetOf(g)?.form.name)).toEqual(['7-Card Stud', '5-Card Stud', 'Razz', 'Stud хай/лоу'])
+    expect(games.map(ownKindOf)).toEqual(['stud', 'stud', 'stud', 'stud'])
   })
 
   it('шестнадцать своих игр (#393) — в копии и обратно все; слияние 16 + 16 ничего не выбрасывает', () => {

@@ -59,7 +59,8 @@
 // Дро в редакторе и шестнадцать своих игр (#393): готовые игры двумя группами, редактор дро, список (05z), форма комнаты
 // со строкой, кто за стол не войдёт (03i), правила за столом (09v-dro-pravila); npm run shots -- vid-dro.
 // Стад (#395): семь мест по семь и пять карт — первая и последняя улица, вскрытие (09z), с замером мест и карт, ещё и на
-// 360 × 640; npm run shots -- stad. Карты стада по улицам (#402): «Ход раздачи», история и «Текстом» (09z); npm run shots -- stad-ulitsy.
+// 360 × 640; npm run shots -- stad. В редакторе (#396): готовые игры, раскладки, список (05zs), форма комнаты (03s), правила
+// (09v-stad-pravila), справка; npm run shots -- vid-stad. Карты стада по улицам (#402): «Ход раздачи», история и «Текстом» (09z); npm run shots -- stad-ulitsy.
 // Обмен карт (#400): шесть мест, мой и чужой черёд, ва-банк, «Ход раздачи» и история (09x); npm run shots -- dro.
 // «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
 // закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
@@ -1365,6 +1366,7 @@ async function ownGamesStep(d: Device): Promise<void> {
   await screen('Свои игры: какая игра', d.size, () => ownKindEditor(d))
   await screen('Свои игры: дро', d.size, () => ownDrawEditor(d))
   await screen('Свои игры: бадуги', d.size, () => ownBadugiEditor(d))
+  await screen('Свои игры: стад', d.size, () => ownStudEditor(d))
   await screen('Шестнадцать своих игр', d.size, () => ownManyGames(d))
   await screen('Новая комната: своя игра', d.size, async () => {
     await d.goto('#/poker')
@@ -1436,11 +1438,11 @@ async function ownKindEditor(d: Device): Promise<void> {
 
   await d.click('Добавить игру')
   await d.waitFor('.own-editor input')
-  same('вид новой игры', await buttons('Какая игра'), '+С общими картами, Без общих карт, Дро (обмен карт)')
+  same('вид новой игры', await buttons('Какая игра'), '+С общими картами, Без общих карт, Дро (обмен карт), Стад')
   await ownFieldClick(d, 'Готовые игры', 'Пять карт')
   await d.waitText('Общих карт нет: пять карт каждому, две из них видят все. Два круга ставок — и вскрытие')
   await d.waitText('За столом — до 10 игроков')
-  same('вид «Пяти карт»', await buttons('Какая игра'), 'С общими картами, +Без общих карт, Дро (обмен карт)')
+  same('вид «Пяти карт»', await buttons('Какая игра'), 'С общими картами, +Без общих карт, Дро (обмен карт), Стад')
   same('карт на руках', await buttons('Карт на руках'), '+5, 6, 7')
   same('кругов торгов', await buttons('Кругов торгов'), '+2, 3, 4, 5')
   const extra = (await legends()).filter((l) => tableOnly.includes(l))
@@ -1488,7 +1490,7 @@ async function ownKindEditor(d: Device): Promise<void> {
   await d.shot('05y-spisok', false)
   await d.eval(`([...document.querySelectorAll('.own-games button')].find((b) => b.innerText.startsWith('Пять карт')).click(), true)`)
   await d.waitFor('.own-editor input')
-  same('вид сохранённой игры', await buttons('Какая игра'), 'С общими картами, +Без общих карт, Дро (обмен карт)')
+  same('вид сохранённой игры', await buttons('Какая игра'), 'С общими картами, +Без общих карт, Дро (обмен карт), Стад')
   await ownEditorClick(d, 'Отмена')
   await d.waitText('Добавить игру')
 }
@@ -1656,6 +1658,147 @@ async function ownBadugiOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+// Стад в редакторе (#396, Р-150), «Настройки» открыты: готовая «7-Card Stud» — ряд всех готовых игр (05zs-gotovye) и
+// редактор целиком (05zs-stad) — только группы стада; «Razz» — «Хай/лоу» неактивна (05zs-razz), «Stud хай/лоу» —
+// неактивна младшая рука (05zs-hi-lo); «5-Card Stud» — другая раскладка (05zs-pyat); вид туда и обратно — название и
+// лимит целы; «Stud хай/лоу» и «7-Card Stud» сохранены — строки в списке (05zs-spisok), открываются стадом
+async function ownStudEditor(d: Device): Promise<void> {
+  const field = (legend: string) =>
+    d.eval<string>(`[...[...document.querySelectorAll('.own-editor fieldset')].find((f) => f.querySelector('legend')?.innerText.trim() === ${JSON.stringify(legend)}).querySelectorAll('button')].map((b) => (b.disabled ? '×' : '') + (b.getAttribute('aria-pressed') === 'true' ? '+' : '') + b.innerText.trim()).join(', ')`)
+  const same = async (legend: string, want: string) => {
+    const got = await field(legend)
+    if (got !== want) throw new Error(`«${legend}» — «${got}», а не «${want}»`)
+  }
+  const groups = 'Готовые игры, Какая игра, Карт на руках, Лимит, Кто берёт банк, Хай/лоу'
+  const legends = async () => {
+    const got = await d.eval<string>(`[...document.querySelectorAll('.own-editor legend')].map((l) => l.innerText.trim()).join(', ')`)
+    if (got !== groups) throw new Error(`группы стада — «${got}», а не «${groups}»`)
+  }
+  const save = () => d.eval(`(document.querySelector('.own-editor').requestSubmit(), true)`)
+
+  await d.click('Добавить игру')
+  await d.waitFor('.own-editor input')
+  await ownFieldClick(d, 'Готовые игры', '7-Card Stud')
+  await d.waitText('Семь карт по одной, четыре из них видят все.')
+  await d.waitText('2 закрытые и 1 открытая, затем три открытые и последняя закрытая')
+  await d.waitText('За столом — до 7 игроков')
+  await legends()
+  await same('Какая игра', 'С общими картами, Без общих карт, Дро (обмен карт), +Стад')
+  await same('Карт на руках', '+Семь карт, Пять карт')
+  await same('Лимит', 'Без лимита, Пот-лимит, +Фикс-лимит')
+  await same('Кто берёт банк', '+Старшая рука, Младшая, 2-7, Младшая, A-5')
+  await choicesFit(d, 'Свои игры: стад')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Готовые игры', '05zs-gotovye')
+  await d.shot('05zs-stad')
+
+  await ownFieldClick(d, 'Готовые игры', 'Razz')
+  await d.waitText('Семикарточный стад наоборот')
+  await d.waitText('«Хай/лоу» не включить: младшая рука берёт весь банк.')
+  await same('Кто берёт банк', 'Старшая рука, Младшая, 2-7, +Младшая, A-5')
+  if (!(await d.eval<boolean>(`document.querySelector('.own-editor .check input').disabled`))) throw new Error('у Razz «Хай/лоу» активна')
+  await choicesFit(d, 'Свои игры: Razz')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Кто берёт банк', '05zs-razz')
+
+  await ownFieldClick(d, 'Готовые игры', '5-Card Stud')
+  await d.waitText('1 закрытая и 1 открытая, затем три открытые')
+  await same('Карт на руках', 'Семь карт, +Пять карт')
+  await same('Лимит', '+Без лимита, Пот-лимит, Фикс-лимит')
+  await legends()
+  await ownFieldShot(d, 'Какая игра', '05zs-pyat')
+
+  await ownFieldClick(d, 'Готовые игры', 'Stud хай/лоу')
+  await d.waitText('Младшую руку не выбрать: включено «Хай/лоу»')
+  await same('Кто берёт банк', '+Старшая рука, ×Младшая, 2-7, ×Младшая, A-5')
+  await same('Хай/лоу', 'Без, 7, +8, 9')
+  await legends()
+  await choicesFit(d, 'Свои игры: Stud хай/лоу')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Хай/лоу', '05zs-hi-lo')
+
+  await ownFieldClick(d, 'Какая игра', 'С общими картами')
+  await same('Карт на руках', '2, 3, 4, 5, 6, +7')
+  await same('Из них открытых', '+0, 1, 2, 3, 4, 5, 6')
+  await same('Лимит', 'Без лимита, Пот-лимит, +Фикс-лимит')
+  await ownFieldClick(d, 'Какая игра', 'Стад')
+  await same('Карт на руках', '+Семь карт, Пять карт')
+  await same('Хай/лоу', 'Без, 7, +8, 9')
+  await save()
+  await d.waitText('стад, 7 карт · фикс-лимит · хай/лоу · до 7 игроков')
+  await d.click('Добавить игру')
+  await d.waitFor('.own-editor input')
+  await ownFieldClick(d, 'Готовые игры', '7-Card Stud')
+  await save()
+  await d.waitText('стад, 7 карт · фикс-лимит · до 7 игроков')
+  await noSideScroll(d, '.own-games')
+  await d.eval(`(document.querySelector('.own-games').scrollIntoView({ block: 'center' }), true)`)
+  await sleep(300)
+  await d.shot('05zs-spisok', false)
+  await d.eval(`([...document.querySelectorAll('.own-games button')].find((b) => b.innerText.startsWith('7-Card Stud')).click(), true)`)
+  await d.waitFor('.own-editor input')
+  await same('Какая игра', 'С общими картами, Без общих карт, Дро (обмен карт), +Стад')
+  await ownEditorClick(d, 'Отмена')
+  await d.waitText('Добавить игру')
+}
+
+// npm run shots -- vid-stad (#396): стад в редакторе, форма комнаты со строкой мест (03s-komnata-stad), карточка
+// «Правила: 7-Card Stud» (09v-stad-pravila) и раздел справки (14zs-spravka-stad)
+async function ownStudKindOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Стад в редакторе, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Свои игры: стад', size, async () => {
+      await openSettings(d, 'Покер онлайн и стол')
+      await ownStudEditor(d)
+    })
+    await screen('Новая комната: стад', size, async () => {
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.click('Настроить…')
+      await d.waitText('Новая комната')
+      await d.click('На телефонах')
+      await d.click('7-Card Stud')
+      await d.waitText('За столом не больше 7 — из-за „7-Card Stud“')
+      await choicesFit(d, 'Новая комната: стад')
+      await noSideScroll(d, 'main')
+      await d.shot('03s-komnata-stad')
+      await d.click('Отмена')
+      await d.waitText('Сесть за стол')
+    })
+    await screen('Стол: правила стада', size, async () => {
+      const text = await rulesTable({ name: '7-Card Stud', hole: 7, up: 4, fromHand: 'any', limit: 'fixed', board: [0, 0, 0, 0], stud: 7 })
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.local', ${JSON.stringify(text)}), true)`)
+      await d.goto('#/poker/local')
+      await d.reload()
+      await d.waitFor('button.rules-line')
+      await sleep(1500) // раздача долетела
+      await d.eval(`(document.querySelector('button.rules-line').click(), true)`)
+      await d.waitText('Правила: 7-Card Stud')
+      await d.waitText('Блайнды и ход — от кнопки, как в холдеме')
+      await noSideScroll(d, '.rules-pop')
+      await d.shot('09v-stad-pravila', false)
+    })
+    await screen('Справка: стад', size, async () => {
+      await d.goto('#/help/own-games')
+      await d.waitText('Дро: обмен карт')
+      await d.eval(`(() => {
+        const line = [...document.querySelectorAll('summary')].find((s) => s.innerText.trim() === 'Стад')
+        line.click()
+        line.scrollIntoView({ block: 'start' })
+        return true
+      })()`)
+      await d.waitText('Чем он здесь отличается от казино')
+      await sleep(300)
+      await noSideScroll(d, 'main')
+      await d.shot('14zs-spravka-stad', false)
+    })
+  }
+}
+
 // Шестнадцать своих игр (#393): список с неактивной «Добавить игру» (05z-16-igr); форма комнаты — кнопки всех
 // (03i-komnata-16-igr), с «Миксом» — кто за стол не войдёт (03i-ne-voidut), выбрана последняя — входит она, а не
 // другая (03i-vybrana-poslednyaya). Список телефона потом — прежний
@@ -1666,7 +1809,7 @@ async function ownManyGames(d: Device): Promise<void> {
     await runnerImport<Record<string, any>>(join(process.cwd(), 'src/calc/ownGameForm.ts'), { configFile: false, logLevel: 'silent' })
   ).module
   const forms = [
-    // Готовых уже шестнадцать (#401) — первые четырнадцать и две свои
+    // Готовых больше шестнадцати (#396) — первые четырнадцать и две свои
     ...form.OWN_PRESETS.slice(0, 14).map((p: { form: Record<string, unknown> }) => p.form),
     { ...form.OWN_GAME_NEW, name: 'Холдем друзей' },
     { ...form.OWN_GAME_NEW, name: 'Пятничная с тремя', hole: 3 },
@@ -6269,11 +6412,13 @@ async function main(): Promise<void> {
     const onlyKind = process.argv.includes('vid') // npm run shots -- vid: «Какая игра» в редакторе и правила «Пяти карт» (#399)
     const onlyDrawKind = process.argv.includes('vid-dro') // npm run shots -- vid-dro: дро в редакторе, шестнадцать своих игр (#393)
     const onlyBadugiKind = process.argv.includes('vid-badugi') // npm run shots -- vid-badugi: бадуги в редакторе, правила, справка (#401)
-    const onlyStud = process.argv.includes('stad') // npm run shots -- stad: стад на семь мест (#395)
+    const onlyStudKind = process.argv.includes('vid-stad') // npm run shots -- vid-stad: стад в редакторе, форма комнаты, правила, справка (#396)
+    const onlyStud = process.argv.includes('stad')// npm run shots -- stad: стад на семь мест (#395)
     const onlyStudStreets = process.argv.includes('stad-ulitsy') // npm run shots -- stad-ulitsy: карты стада по улицам (#402)
     const part =
       onlyStudStreets ||
       onlyStud ||
+      onlyStudKind ||
       onlyBadugiKind ||
       onlyDrawKind ||
       onlyKind ||
@@ -6321,6 +6466,7 @@ async function main(): Promise<void> {
       onlyStraddle ||
       onlyOwnGames
     if (onlyStud) await studOnly(cdp)
+    if (onlyStudKind) await ownStudKindOnly(cdp)
     if (onlyStudStreets) await studStreetsOnly(cdp)
     if (onlyKind) await ownKindOnly(cdp)
     if (onlyDrawKind) await ownDrawKindOnly(cdp)

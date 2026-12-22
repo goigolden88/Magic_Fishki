@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ownGameError, seatsFor, type OwnGame } from '../poker/ownGame'
+import { ownGameError, seatsFor, STUD_DEALS, type OwnGame } from '../poker/ownGame'
 import {
   betRoundsChoices,
   betRoundsOf,
@@ -44,6 +44,9 @@ import {
   OWN_PRESETS,
   type OwnPreset,
   withDraws,
+  OWN_STUD_HINTS,
+  OWN_STUD_LABELS,
+  withStud,
   OWN_ROUNDS_HINT,
   ownFormError,
   ownGameFormOf,
@@ -112,16 +115,23 @@ describe('готовые игры (#332)', () => {
       ['2-7 Triple Draw', 6],
       ['Badugi', 8],
       ['A-5 Triple Draw', 6],
+      ['7-Card Stud', 7],
+      ['5-Card Stud', 7],
+      ['Razz', 7],
+      ['Stud хай/лоу', 7],
     ])
   })
 
-  it('ряд — двумя группами с подписями (#393): все игры, каждая — раз, порядок прежний; дро — без общих карт', () => {
+  it('ряд — двумя группами с подписями (#393): все игры, каждая — раз, порядок прежний; дро и стад — без общих карт', () => {
     expect(OWN_PRESET_GROUPS.map(([title, games]) => [title, games.map((p) => p.form.name)])).toEqual([
       [
         'С общими картами',
         ['Омаха-5', 'Омаха-6', 'Омаха хай/лоу', 'Big O', 'Шорт-дек', 'Куршевель', 'Pineapple', 'Crazy Pineapple', 'Irish', 'Холдем 2-7', 'Омаха лоу'],
       ],
-      ['Без общих карт', ['Пять карт', '5-Card Draw', '2-7 Triple Draw', 'Badugi', 'A-5 Triple Draw']],
+      [
+        'Без общих карт',
+        ['Пять карт', '5-Card Draw', '2-7 Triple Draw', 'Badugi', 'A-5 Triple Draw', '7-Card Stud', '5-Card Stud', 'Razz', 'Stud хай/лоу'],
+      ],
     ])
     expect(OWN_PRESET_GROUPS.flatMap(([, games]) => games)).toEqual(OWN_PRESETS)
   })
@@ -145,6 +155,10 @@ describe('готовые игры (#332)', () => {
       '2-7 Triple Draw': '5 карт · дро, 3 обмена · фикс-лимит · лоуболл 2-7 · до 6 игроков',
       Badugi: '4 карты · дро, 3 обмена · фикс-лимит · бадуги · до 8 игроков',
       'A-5 Triple Draw': '5 карт · дро, 3 обмена · фикс-лимит · лоуболл A-5 · до 6 игроков',
+      '7-Card Stud': 'стад, 7 карт · фикс-лимит · до 7 игроков',
+      '5-Card Stud': 'стад, 5 карт · без лимита · до 7 игроков',
+      Razz: 'стад, 7 карт · фикс-лимит · лоуболл A-5 · до 7 игроков',
+      'Stud хай/лоу': 'стад, 7 карт · фикс-лимит · хай/лоу · до 7 игроков',
     })
   })
 
@@ -298,6 +312,7 @@ describe('форма своей игры (#225)', () => {
         ['board', 'С общими картами'],
         ['noBoard', 'Без общих карт'],
         ['draw', 'Дро (обмен карт)'],
+        ['stud', 'Стад'],
       ])
       expect(OWN_PRESETS.filter((p) => ownKindOf(p.form) === 'noBoard').map((p) => p.form.name)).toEqual(['Пять карт'])
       for (const board of [[3, 1, 1], [3, 0, 2], [0, 3], [3, 1, 1, 0]]) expect(ownKindOf({ board })).toBe('board')
@@ -421,7 +436,7 @@ describe('форма своей игры (#225)', () => {
 
     it('вид — по обмену: сохранённая открывается со своим видом, прежние — с прежним', () => {
       for (const p of OWN_PRESETS) {
-        const kind = p.form.draw ? 'draw' : p.form.name === 'Пять карт' ? 'noBoard' : 'board'
+        const kind = p.form.stud ? 'stud' : p.form.draw ? 'draw' : p.form.name === 'Пять карт' ? 'noBoard' : 'board'
         expect([p.form.name, ownKindOf(ownGameFormOf(ownGameOf(p.form, 'own-x')))]).toEqual([p.form.name, kind])
       }
       expect(ownKindOf({ board: [0, 0] })).toBe('noBoard')
@@ -546,6 +561,98 @@ describe('форма своей игры (#225)', () => {
       expect(ownPresetOf(withLowball(badugi.form, '2-7'))).toBe(low27)
       expect(ownPresetOf(withLowball(badugi.form, null))).toBeNull()
       expect(ownPresetOf(withDraws(badugi.form, 2))).toBeNull()
+    })
+  })
+
+  describe('стад (#396, Р-150)', () => {
+    const base: OwnGameForm = { ...OWN_GAME_NEW, name: 'Наша' }
+    const SEVEN = { hole: 7, up: 4, fromHand: 'any', deck: 52, order: 'standard', board: [0, 0, 0, 0], stud: 7 }
+
+    it('раскладки две; подпись словами — та же раскладка, что сдаёт стол', () => {
+      expect(OWN_STUD_LABELS).toEqual([
+        [7, 'Семь карт'],
+        [5, 'Пять карт'],
+      ])
+      expect(holeChoices('stud')).toEqual([7, 5])
+      expect(OWN_STUD_HINTS).toEqual({
+        7: '2 закрытые и 1 открытая, затем три открытые и последняя закрытая',
+        5: '1 закрытая и 1 открытая, затем три открытые',
+      })
+      expect(STUD_DEALS[7].map((x) => [x.down, x.up])).toEqual([[2, 1], [0, 1], [0, 1], [0, 1], [1, 0]])
+      expect(STUD_DEALS[5].map((x) => [x.down, x.up])).toEqual([[1, 1], [0, 1], [0, 1], [0, 1]])
+    })
+
+    it('в стад: остаются название, лимит, кто берёт банк и хай/лоу с порогом, остальное — раскладка на семь карт', () => {
+      const from: OwnGameForm = {
+        ...base, hole: 4, up: 2, fromHand: 2, preBoard: 1, board: [2, 1], boards: 2, limit: 'pot', lowball: 'A-5', reveal: { after: 1, count: 1 }, flipAny: true,
+      }
+      expect(withKind(from, 'board', 'stud')).toEqual({ ...SEVEN, name: 'Наша', limit: 'pot', lowball: 'A-5' })
+      const short: OwnGameForm = { ...withDeck(base, 36), hole: 6, limit: 'fixed', board: [0, 0, 0], discard: { after: 1, count: 1 } }
+      expect(withKind(short, 'noBoard', 'stud')).toEqual({ ...SEVEN, name: 'Наша', limit: 'fixed' })
+      expect(withKind(withHiLo(base, true), 'board', 'stud')).toEqual({ ...SEVEN, name: 'Наша', limit: 'nolimit', hiLo: true })
+      expect(withKind(withLowMax(withHiLo(base, true), null), 'board', 'stud')).toMatchObject({ hiLo: true, lowMax: null })
+      // Из дро — без обмена, из бадуги — банк берёт старшая рука
+      expect(withKind(presetOf('2-7 Triple Draw').form, 'draw', 'stud')).toEqual({ ...SEVEN, name: '2-7 Triple Draw', limit: 'fixed', lowball: '2-7' })
+      expect(withKind(presetOf('Badugi').form, 'draw', 'stud')).toEqual({ ...SEVEN, name: 'Badugi', limit: 'fixed' })
+      for (const form of [from, short]) expect(ownFormError(withKind(form, 'board', 'stud'), 'stud')).toBeNull()
+    })
+
+    it('из стада: раскладки нет, все карты закрытые; к общим картам — стол 3-1-1, к игре без них — торгов столько же', () => {
+      const hilo = { ...withLowMax(presetOf('Stud хай/лоу').form, 9), name: 'Наша' }
+      const board = withKind(hilo, 'stud', 'board')
+      expect(board).toEqual({ ...base, hole: 7, up: 0, limit: 'fixed', hiLo: true, lowMax: 9 })
+      const dry = withKind(withStud(hilo, 5), 'stud', 'noBoard')
+      expect(dry).toEqual({ ...base, hole: 5, up: 0, board: [0, 0, 0], limit: 'fixed', hiLo: true, lowMax: 9 })
+      const draw = withKind(presetOf('Razz').form, 'stud', 'draw')
+      expect(draw).toMatchObject({ hole: 5, up: 0, draw: 1, board: [0], limit: 'fixed', lowball: 'A-5' })
+      for (const [form, kind] of [[board, 'board'], [dry, 'noBoard'], [draw, 'draw']] as const) {
+        expect(form).not.toHaveProperty('stud')
+        expect(ownKindOf(form)).toBe(kind)
+        expect(ownFormError(form, kind)).toBeNull()
+      }
+    })
+
+    it('семь или пять карт: любой лимит и любой банк проходят проверку описания; мест — до семи', () => {
+      for (const [stud] of OWN_STUD_LABELS) {
+        for (const [limit] of OWN_LIMIT_LABELS) {
+          for (const [win] of winChoices('stud')) {
+            const form = withLowball({ ...withStud(withKind(base, 'board', 'stud'), stud), limit }, win)
+            expect(form).toMatchObject({ stud, hole: stud, up: 4 })
+            expect(ownGameError(ownGameOf(form, 'own-x'))).toBeNull()
+            expect(ownSeatsLine(form)).toBe('За столом — до 7 игроков')
+          }
+        }
+      }
+      const five = withStud(withKind(base, 'board', 'stud'), 5)
+      expect(ownGameLine(five)).toBe('стад, 5 карт · без лимита · до 7 игроков')
+      expect(withStud(five, 7)).toEqual(withKind(base, 'board', 'stud'))
+      expect(ownFormError({ ...five, name: '' }, 'stud')?.field).toBe('name')
+    })
+
+    it('банк: бадуги нет; хай/лоу и младшая рука вместе недоступны — с пояснением', () => {
+      expect(winChoices('stud').map(([, label]) => label)).toEqual(['Старшая рука', 'Младшая, 2-7', 'Младшая, A-5'])
+      const [razz, hilo] = [presetOf('Razz').form, presetOf('Stud хай/лоу').form]
+      expect(withLowball(razz, 'badugi')).toBe(razz)
+      expect(canHiLo(razz)).toBe(false)
+      expect(withHiLo(razz, true)).toBe(razz)
+      expect(hiLoHint(razz)).toBe('«Хай/лоу» не включить: младшая рука берёт весь банк.')
+      expect(lowballOff(hilo)).toBe('Младшую руку не выбрать: включено «Хай/лоу»')
+      expect(withLowball(hilo, 'A-5')).toBe(hilo)
+    })
+
+    it('готовые узнаются и открываются стадом; другая раскладка, банк, порог или лимит — другая игра', () => {
+      const [seven, five, razz, hilo] = ['7-Card Stud', '5-Card Stud', 'Razz', 'Stud хай/лоу'].map(presetOf)
+      for (const p of [seven, five, razz, hilo]) {
+        const saved = ownGameOf({ ...p.form, name: 'Наша' }, 'own-x')
+        expect(ownPresetOf(saved)).toBe(p)
+        expect(ownKindOf(ownGameFormOf(saved))).toBe('stud')
+      }
+      expect(ownPresetOf(withLowball(seven.form, 'A-5'))).toBe(razz)
+      expect(ownPresetOf(withHiLo(seven.form, true))).toBe(hilo)
+      expect(ownPresetOf(withLowball(seven.form, '2-7'))).toBeNull()
+      expect(ownPresetOf(withLowMax(hilo.form, 7))).toBeNull()
+      expect(ownPresetOf(withStud(seven.form, 5))).toBeNull()
+      expect(ownPresetOf({ ...seven.form, limit: 'nolimit' })).toBeNull()
     })
   })
 
