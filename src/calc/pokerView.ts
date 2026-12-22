@@ -332,7 +332,7 @@ const ROUND_LABELS = ['Первый круг', 'Второй круг', 'Тре�
 
 // Подпись круга — одна на центр стола, «Ход раздачи», историю и прошлую раздачу; дро (#400) — «До обмена», «После обмена»;
 // стад (#395) — по числу карт на руках, как принято: «3-я улица»
-function streetLabel(street: Street, game: { rounds?: GameRound[] } | null | undefined): string {
+export function streetLabel(street: Street,game: { rounds?: GameRound[] } | null | undefined): string {
   const draws = drawsOf(game)
   if (draws > 0) return drawRoundLabel(ALL_STREETS.indexOf(street), draws)
   const stud = studOf(game)

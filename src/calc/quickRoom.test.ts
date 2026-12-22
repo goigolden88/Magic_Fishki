@@ -404,6 +404,20 @@ describe('своя «Быстрая комната» (Р-62)', () => {
     expect(createTable('h', 'H', { ...mixed, maxSeats: 9 }, 0)).toEqual({ ok: false, error: '„5-Card Draw“: за столом не больше 6' })
   })
 
+  it('стад в комнате (#396): мест не больше семи — выбран он или «Микс»; строка — из-за какой игры', () => {
+    const stud = ownGameOf(OWN_PRESETS.find((p) => p.form.name === '7-Card Stud')!.form, 'own-s')
+    const holdem: OwnGame = { id: 'own-h', name: 'Мой холдем', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit' }
+    const one: QuickRoom = { ...ROOM, variant: { game: 'own-s', limit: 'pot' }, mix: null }
+    const mix: QuickRoom = { ...ROOM, variant: DEFAULT_GAME, mix: 'half' }
+    for (const room of [one, mix]) {
+      expect(ownSeatsNote(roomOwnGames(room, [holdem, stud]))).toBe('За столом не больше 7 — из-за „7-Card Stud“')
+      const settings = quickRoomSettings(1000, room, [holdem, stud])
+      expect(settings.maxSeats).toBe(7)
+      expect(createTable('h', 'H', settings, 0).ok).toBe(true)
+      expect(createTable('h', 'H', { ...settings, maxSeats: 9 }, 0)).toEqual({ ok: false, error: '„7-Card Stud“: за столом не больше 7' })
+    }
+  })
+
   it('страддл (#222): галочка — в комнату и в память; без поля и «нет» — без страддла; не «да»/«нет» — негодно', () => {
     const room: QuickRoom = { ...ROOM, format: { format: 'cash', ante: 0, straddle: true } }
     expect(parseQuickRoom(JSON.parse(JSON.stringify(room)))).toEqual(room)

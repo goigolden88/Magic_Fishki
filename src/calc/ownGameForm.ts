@@ -22,11 +22,14 @@ import {
   ownGameError,
   preBoardOf,
   seatsFor,
+  STUD_DEALS,
+  STUD_UP,
   upOf,
   type OwnDraws,
   type OwnGame,
   type OwnGameId,
   type OwnOrder,
+  type OwnStud,
 } from '../poker/ownGame'
 
 // Форма — описание без id: id даёт экран при первом «Сохранить»
@@ -51,6 +54,7 @@ export const OWN_GAME_NEW: OwnGameForm = {
 export type OwnPreset = { form: OwnGameForm; about: string }
 
 const OMAHA_5: OwnGameForm = { ...OWN_GAME_NEW, name: 'Омаха-5', hole: 5, fromHand: 2, limit: 'pot' }
+const STUD_7: OwnGameForm = { ...OWN_GAME_NEW, name: '7-Card Stud', ...studFields(7), limit: 'fixed' }
 
 export const OWN_PRESETS: OwnPreset[] = [
   {
@@ -122,17 +126,35 @@ export const OWN_PRESETS: OwnPreset[] = [
     form: { ...OWN_GAME_NEW, name: 'A-5 Triple Draw', hole: DRAW_HOLE, board: [0, 0, 0], draw: 3, limit: 'fixed', lowball: 'A-5' },
     about: 'Три обмена, банк берёт младшая рука: лучшая — 5-4-3-2-A, стриты и флеши не мешают',
   },
+  // Стад (#396, Р-150): свои карты приходят по одной между торгами
+  {
+    form: STUD_7,
+    about: 'Семь карт по одной, четыре из них видят все. Рука — лучшие пять своих, пять кругов ставок',
+  },
+  {
+    form: { ...OWN_GAME_NEW, name: '5-Card Stud', ...studFields(5) },
+    about: 'Одна карта закрыта, четыре видят все: играют против того, что соперник прячет',
+  },
+  {
+    form: { ...STUD_7, name: 'Razz', lowball: 'A-5' },
+    about: 'Семикарточный стад наоборот: банк берёт младшая рука, лучшая — 5-4-3-2-A',
+  },
+  {
+    form: { ...STUD_7, name: 'Stud хай/лоу', hiLo: true },
+    about: 'Семикарточный стад, банк пополам: старшей руке и лоу — пяти разным картам не старше восьмёрки',
+  },
 ]
 
-// «Какая игра» (#399, Р-142; дро — #393, Р-145): с общими картами, без них или с обменом. В описании поля нет — вид
-// виден по обмену и картам стола (ownKindOf); в редакторе он выбран явно: «0» во всех кругах стола — ошибка о картах
-// стола, а не другой вид
-export type OwnKind = 'board' | 'noBoard' | 'draw'
+// «Какая игра» (#399, Р-142; дро — #393, Р-145; стад — #396, Р-150): с общими картами, без них, с обменом или стад. В
+// описании поля нет — вид виден по стаду, обмену и картам стола (ownKindOf); в редакторе он выбран явно: «0» во всех
+// кругах стола — ошибка о картах стола, а не другой вид
+export type OwnKind = 'board' | 'noBoard' | 'draw' | 'stud'
 
 export const OWN_KIND_LABELS: [OwnKind, string][] = [
   ['board', 'С общими картами'],
   ['noBoard', 'Без общих карт'],
   ['draw', 'Дро (обмен карт)'],
+  ['stud', 'Стад'],
 ]
 
 // Подпись под «Какая игра». У дро — без числа карт: их пять, а у бадуги (#401) четыре; число — строкой ниже
@@ -140,14 +162,16 @@ export const OWN_KIND_HINTS: Record<OwnKind, string> = {
   board: 'На столе — карты, общие для всех, как в холдеме.',
   noBoard: 'На столе карт нет: рука — лучшие пять из своих.',
   draw: 'На столе карт нет: у каждого только свои, между торгами ненужные меняют на новые.',
+  stud: 'На столе карт нет: свои приходят по одной между торгами, четыре из них видят все.',
 }
 
-export function ownKindOf(form: Pick<OwnGameForm, 'board' | 'preBoard' | 'draw'>): OwnKind {
+export function ownKindOf(form: Pick<OwnGameForm, 'board' | 'preBoard' | 'draw' | 'stud'>): OwnKind {
+  if (form.stud !== undefined) return 'stud'
   if (form.draw !== undefined) return 'draw'
   return boardTotal(form) === 0 ? 'noBoard' : 'board'
 }
 
-// Ряд «Готовые игры» — двумя группами с подписями (#393): дро — среди игр без общих карт
+// Ряд «Готовые игры» — двумя группами с подписями (#393): дро и стад — среди игр без общих карт
 export const OWN_PRESET_GROUPS: [string, OwnPreset[]][] = [
   ['С общими картами', OWN_PRESETS.filter((p) => ownKindOf(p.form) === 'board')],
   ['Без общих карт', OWN_PRESETS.filter((p) => ownKindOf(p.form) !== 'board')],
@@ -161,10 +185,28 @@ const NO_BOARD_HOLE_MIN = 5
 // открытие больше не помещается — остаётся, под группой строка ошибки.
 // Дро (#393): остаются название, лимит и кто берёт банк, остальное — как требует обмен (drawError), сначала один обмен;
 // из дро — обмена нет, карт пять, кругов торгов без общих карт столько же. Бадуги (#401) бывает только у дро: из него —
-// банк берёт старшая рука
+// банк берёт старшая рука.
+// Стад (#396, Р-150): остаются название, лимит, кто берёт банк и хай/лоу с порогом, остальное — готовая раскладка,
+// сначала на семь карт; из стада — раскладки нет: карт на руках столько же, все закрытые, кругов торгов без общих карт
+// столько же
 export function withKind(form: OwnGameForm, from: OwnKind, to: OwnKind): OwnGameForm {
   if (from === to) return form
   if (form.lowball === 'badugi') return withKind(withLowball(form, null), from, to)
+  if (form.stud !== undefined) {
+    const { stud: _s, ...rest } = form
+    return withKind({ ...rest, up: 0 }, 'noBoard', to)
+  }
+  if (to === 'stud') {
+    const { name, limit, lowball, hiLo, lowMax } = form
+    return {
+      ...OWN_GAME_NEW,
+      name,
+      limit,
+      ...(lowball ? { lowball } : {}),
+      ...(hiLo ? { hiLo, ...(lowMax !== undefined ? { lowMax } : {}) } : {}),
+      ...studFields(7),
+    }
+  }
   if (to === 'draw') {
     const { name, limit, lowball } = form
     return { ...OWN_GAME_NEW, name, limit, ...(lowball ? { lowball } : {}), hole: DRAW_HOLE, board: [0], draw: 1 }
@@ -192,9 +234,31 @@ export function drawsText(draws: number): string {
   return `${draws} ${pluralForm(draws, 'обмен', 'обмена', 'обменов')}`
 }
 
-// Кнопки «Карт на руках»; у дро выбора нет — строкой (у бадуги — четыре, их ставит withLowball)
+// Поля стада (#395), которые задаёт раскладка: карт на руках, открытых и кругов торгов (studError требует ровно их)
+function studFields(stud: OwnStud): Pick<OwnGameForm, 'hole' | 'up' | 'board' | 'stud'> {
+  return { hole: stud, up: STUD_UP, board: STUD_DEALS[stud].slice(1).map(() => 0), stud }
+}
+
+// «Карт на руках» у стада (#396): раскладок две, руками не настраиваются
+export const OWN_STUD_LABELS: [OwnStud, string][] = [
+  [7, 'Семь карт'],
+  [5, 'Пять карт'],
+]
+
+// Раскладка словами — подпись под кнопками и строка правил за столом
+export const OWN_STUD_HINTS: Record<OwnStud, string> = {
+  7: '2 закрытые и 1 открытая, затем три открытые и последняя закрытая',
+  5: '1 закрытая и 1 открытая, затем три открытые',
+}
+
+export function withStud(form: OwnGameForm, stud: OwnStud): OwnGameForm {
+  return { ...form, ...studFields(stud) }
+}
+
+// Кнопки «Карт на руках»; у дро выбора нет — строкой (у бадуги — четыре, их ставит withLowball); у стада — раскладки
 export function holeChoices(kind: OwnKind): number[] {
   if (kind === 'draw') return [DRAW_HOLE]
+  if (kind === 'stud') return OWN_STUD_LABELS.map(([stud]) => stud)
   const min = kind === 'noBoard' ? NO_BOARD_HOLE_MIN : OWN_HOLE_MIN
   return Array.from({ length: OWN_HOLE_MAX - min + 1 }, (_, i) => min + i)
 }
@@ -301,7 +365,7 @@ export type OwnField = 'name' | 'hole' | 'fromHand' | 'board' | 'boards' | 'reve
 // С одним бордом ошибки нет — дело в бордах (#337: карт на всех не хватает); без обязательного открытия нет —
 // дело в нём (#341: кругов или закрытых карт стало меньше). Без сброса строка другая или её нет — она о сбросе (#389:
 // он больше не помещается); нет — дальше разбираем форму без него: свою ошибку он не подмешает.
-// Без общих карт (#399) и у дро (#393) групп стола нет: прочее — к картам на руках (в редакторе не бывает: withKind и
+// Без общих карт (#399), у дро (#393) и стада (#396) групп стола нет: прочее — к картам на руках (в редакторе не бывает: withKind и
 // кнопки не дают)
 export function ownFormError(draft: OwnGameForm, kind: OwnKind = ownKindOf(draft)): { field: OwnField; text: string } | null {
   const text = draftError(draft, kind)
@@ -725,13 +789,16 @@ const LIMIT_WORDS: Record<Limit, string> = { nolimit: 'без лимита', pot
 // сброс (#389) — там же: «… · сброс 1 после флопа»; лоуболл (#398) — на месте хай/лоу: «… · без лимита · лоуболл 2-7 · …»;
 // без общих карт (#399) — «5 карт (2 открытые) · без общих карт · 2 круга торгов · без лимита · до 10 игроков»;
 // дро (#393) — «5 карт · дро, 3 обмена · фикс-лимит · лоуболл 2-7 · до 6 игроков»; бадуги (#401) — «4 карты · дро,
-// 3 обмена · фикс-лимит · бадуги · до 8 игроков»
+// 3 обмена · фикс-лимит · бадуги · до 8 игроков»; стад (#396) — «стад, 7 карт · фикс-лимит · хай/лоу · до 7 игроков»:
+// открытые и круги торгов — у раскладки, в строке их нет
 export function ownGameLine(form: OwnGameForm): string {
   const up = upOf(form)
   const open = up > 0 ? ` (${openText(up)})` : ''
-  const noBoard = ownKindOf(form) !== 'board'
-  const rounds = form.draw !== undefined ? [`дро, ${drawsText(form.draw)}`] : ['без общих карт', betRoundsText(betRoundsOf(form))]
-  const hand = `${holeText(form.hole)}${open}${noBoard ? '' : `, ${fromHandText(form.fromHand)}`}`
+  const kind = ownKindOf(form)
+  const noBoard = kind !== 'board'
+  const rounds =
+    kind === 'stud' ? [] : form.draw !== undefined ? [`дро, ${drawsText(form.draw)}`] : ['без общих карт', betRoundsText(betRoundsOf(form))]
+  const hand = kind === 'stud' ? `стад, ${holeText(form.hole)}` : `${holeText(form.hole)}${open}${noBoard ? '' : `, ${fromHandText(form.fromHand)}`}`
   const deck =
     form.deck === 36
       ? form.order === 'shortdeck'

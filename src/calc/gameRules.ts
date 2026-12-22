@@ -15,6 +15,7 @@ import {
   lowChoiceOf,
   openText,
   OWN_FLIP_ANY_HINT,
+  OWN_STUD_HINTS,
   ownKindOf,
   ownPresetOf,
   ownSeatsLine,
@@ -24,7 +25,7 @@ import {
 import { bombPotRule } from './bombPot'
 import { formatNumber, pluralForm } from './format'
 import { DRAW_MS } from '../poker/cardPick'
-import { boardsOfOwn, preBoardOf, upOf, type OwnGame } from '../poker/ownGame'
+import { boardsOfOwn, preBoardOf, STUD_DEALS, upOf, type OwnGame, type OwnStud } from '../poker/ownGame'
 import { limitFor, ownGameOf, type Settings } from '../poker/table'
 
 export type GameRules = { title: string; lines: string[] }
@@ -75,6 +76,21 @@ export function drawCountRule(draws: number): string {
 export function drawTimeRule(turnSeconds: number | null): string {
   const s = turnSeconds ?? DRAW_MS / 1000
   return `На обмен у каждого — ${s} ${pluralForm(s, 'секунда', 'секунды', 'секунд')}. Не ответил — карты остаются`
+}
+
+// Стад (#396, Р-150): раскладка — теми же словами, что в редакторе; блайнды и ход, в отличие от казино, — как в холдеме
+export const RULE_STUD_BLINDS = 'Блайнды и ход — от кнопки, как в холдеме'
+
+export function studDealRule(stud: OwnStud): string {
+  return `${holeText(stud)} каждому: ${OWN_STUD_HINTS[stud]}. Открытые видят все`
+}
+
+export function studRoundsRule(stud: OwnStud): string {
+  return `${betRoundsText(STUD_DEALS[stud].length)}: после первых карт и после каждой следующей`
+}
+
+function studRules(stud: OwnStud): string[] {
+  return [studDealRule(stud), RULE_NO_BOARD, studRoundsRule(stud), RULE_OWN_FIVE, RULE_STUD_BLINDS]
 }
 
 function drawRules(draws: number, hole: number, turnSeconds: number | null): string[] {
@@ -130,14 +146,16 @@ function limitLines(settings: Settings, bb: number | null): string[] {
 function ownRules(game: OwnGame, bb: number | null, turnSeconds: number | null): string[] {
   const up = upOf(game)
   const lines: string[] = []
-  if (game.hole !== 2 || up > 0) {
+  // У стада (#396) карты на руках — раскладкой, ниже
+  if (game.stud === undefined && (game.hole !== 2 || up > 0)) {
     lines.push(`${holeText(game.hole)} на руках${up > 0 ? `, ${openText(up)} — ${up === 1 ? 'её' : 'их'} видят все` : ''}`)
   }
   // «Любые» из двух карт — как в холдеме; из большего числа — сказать
   const noBoard = ownKindOf(game) !== 'board'
   // Бадуги (#401) — рука не из пяти карт: как её считать — до обмена, на телефоне это видно без прокрутки
   if (game.lowball === 'badugi') lines.push(lowballHint('badugi'), RULE_BADUGI_EXTRA, RULE_BADUGI_COMPARE)
-  if (game.draw !== undefined) lines.push(RULE_NO_BOARD, ...drawRules(game.draw, game.hole, turnSeconds))
+  if (game.stud !== undefined) lines.push(...studRules(game.stud))
+  else if (game.draw !== undefined) lines.push(RULE_NO_BOARD, ...drawRules(game.draw, game.hole, turnSeconds))
   else if (noBoard) lines.push(RULE_NO_BOARD, betRoundsText(betRoundsOf(game)), RULE_OWN_FIVE)
   else if (game.fromHand !== 'any') lines.push(fromHandLine(game.fromHand, game.fromHand === 2))
   else if (game.hole !== 2) lines.push(`Рука — ${fromHandText('any')} и стола`)

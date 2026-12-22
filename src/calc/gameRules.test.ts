@@ -307,6 +307,31 @@ describe('правила игры за столом (#277)', () => {
     expect(a5?.join()).not.toMatch(/адуги|разных рангов/)
   })
 
+  it('стад (#396, Р-150): раскладка, торги, блайнды и ход от кнопки, места; хай/лоу и лоуболл — своими строками', () => {
+    const seven = { hole: 7, up: 4, board: [0, 0, 0, 0], stud: 7, limit: 'fixed' } as const
+    const cards = [
+      '7 карт каждому: 2 закрытые и 1 открытая, затем три открытые и последняя закрытая. Открытые видят все',
+      'Общих карт нет',
+      '5 кругов торгов: после первых карт и после каждой следующей',
+      'Рука — лучшие пять из своих карт',
+      'Блайнды и ход — от кнопки, как в холдеме',
+      RULE_FIXED(10),
+    ]
+    const seats = 'За столом — до 7 игроков'
+    expect(gameRules(own({ name: '7-Card Stud', ...seven, board: [0, 0, 0, 0] }))).toEqual({ title: '7-Card Stud', lines: [about('7-Card Stud'), ...cards, seats] })
+    expect(gameRules(own({ ...seven, board: [0, 0, 0, 0], lowball: 'A-5' }))?.lines).toEqual([about('Razz'), ...cards, lowballHint('A-5'), seats])
+    expect(gameRules(own({ ...seven, board: [0, 0, 0, 0], hiLo: true }))?.lines).toEqual([about('Stud хай/лоу'), ...cards, RULE_HI_LO, seats])
+    expect(gameRules(own({ hole: 5, up: 4, board: [0, 0, 0], stud: 5 }))?.lines).toEqual([
+      about('5-Card Stud'),
+      '5 карт каждому: 1 закрытая и 1 открытая, затем три открытые. Открытые видят все',
+      'Общих карт нет',
+      '4 круга торгов: после первых карт и после каждой следующей',
+      'Рука — лучшие пять из своих карт',
+      'Блайнды и ход — от кнопки, как в холдеме',
+      seats,
+    ])
+  })
+
   it('сохранённая готовая игра (#332): первая строка — её описание; переименовали — остаётся, сменили поле — нет', () => {
     for (const preset of OWN_PRESETS) {
       const game = ownGameOfForm(preset.form, 'own-saved')
