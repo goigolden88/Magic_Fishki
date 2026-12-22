@@ -1121,6 +1121,71 @@ describe('время на ход и раздача «сама» — будиль
   })
 })
 
+describe('обмен карт (дро, #392)', () => {
+  const DRAW: OwnGame = { id: 'own-d', name: 'Дро', hole: 5, fromHand: 'any', deck: 52, order: 'standard', board: [0], limit: 'nolimit', draw: 1 }
+
+  // Комната на троих в начале обмена (мгновение 1000): первым меняет первый гость, кнопка — ведущий
+  async function drawing(settings: Partial<Settings> = {}) {
+    const t = await cardsRoom({ games: [DRAW], game: DRAW.id, maxSeats: 6, ...settings })
+    const peers = new Map([[t.hostId, t.host], ...t.guests.map((g) => [g.id, g.peer] as [string, FakePeer])])
+    for (const body of [{ type: 'start' }, ...['call', 'call', 'check'].map((type) => ({ type: 'act', action: { type } }))]) {
+      const hand = (await stored(t.r))?.table.hand
+      await send(t.r, hand ? (peers.get(hand.seats[hand.toAct].id) as FakePeer) : t.host, body, 1000)
+    }
+    return t
+  }
+
+  it('свежая колода приходит с ответом — по игре раздачи, даже если у стола игра уже другая; карты видит только хозяин', async () => {
+    const { r, host, guests } = await drawing()
+    const [g1, g2] = guests
+    // Остаток раздачи кончился — весь обмен из свежей колоды; игру стола сменили посреди раздачи
+    const room = (await stored(r)) as RoomRecord
+    const before = room.table.hand!.cards!.hole
+    room.table.hand!.cards!.deck = []
+    room.table.settings.game = 'shortdeck'
+    r.storage.data.set('room', JSON.stringify(room))
+    const sent = [host, g2.peer].map((p) => p.sent.length)
+
+    await send(r, g1.peer, { type: 'pickCards', cards: [0, 1, 2, 3, 4], draw: 1 }, 2000)
+    const cards = (await stored(r))!.table.hand!.cards!
+    const drawn = cards.hole[g1.id] as Card[]
+    expect(new Set([...Object.values(cards.hole).flat(), ...cards.deck]).size).toBe(52 - 5)
+    expect(drawn.filter((c) => before[g1.id].includes(c))).toEqual([])
+    expect(tableOf(g1.peer).hand?.cards?.hole[g1.id]).toEqual(drawn)
+    for (const [i, peer] of [host, g2.peer].entries()) {
+      const text = JSON.stringify(peer.sent.slice(sent[i]))
+      expect([...drawn, ...before[g1.id]].filter((c) => text.includes(`"${c}"`))).toEqual([])
+      expect(tableOf(peer).hand?.cards?.discards).toEqual([{ street: 'preflop', playerId: g1.id, count: 5 }])
+      expect(tableOf(peer).cardPick).toMatchObject({ turn: g2.id, answers: {} })
+    }
+    // Вернулся по токену — новые карты и что сбросил на месте
+    const back = await connect(r)
+    await send(r, back, { type: 'join', playerId: g1.id, token: g1.token }, 3000)
+    expect(tableOf(back).hand?.cards?.hole[g1.id]).toEqual(drawn)
+    expect(tableOf(back).hand?.cards?.discards).toEqual([{ street: 'preflop', playerId: g1.id, count: 5, cards: before[g1.id], drawn }])
+  })
+
+  it('будильник двигает черёд: не ответил — «не меняет», следующему — полный срок', async () => {
+    const { r, host, guests } = await drawing({ turnSeconds: 10 })
+    const all = [host, ...guests.map((g) => g.peer)]
+    const before = (await stored(r))!.table.hand!.cards!
+    expect(r.storage.alarmAt).toBe(1000 + 10_000)
+    for (const p of all) p.ping(11_000)
+    await alarm(r.env, 11_000)
+    const table = (await stored(r))!.table
+    expect(table.cardPick).toMatchObject({ turn: guests[1].id, deadline: 21_000 })
+    expect(table.hand!.cards!.hole).toEqual(before.hole)
+    expect(table.hand!.cards!.deck).toEqual(before.deck)
+    expect(r.storage.alarmAt).toBe(21_000)
+    expect(tableOf(host).hand?.cards?.discards).toEqual([{ street: 'preflop', playerId: guests[0].id, count: 0 }])
+  })
+
+  it('мест больше шести — комнаты нет', async () => {
+    const created = await initRoom(fakeRoom().env, 'ABCDEF', 'Ведущий', { cards: 'phones', games: [DRAW], game: DRAW.id, maxSeats: 7 }, 0)
+    expect(created).toEqual({ ok: false, error: '„Дро“: за столом не больше 6' })
+  })
+})
+
 // Запросить историю раздач — ответ приходит только запросившему
 async function historyOf(r: ReturnType<typeof fakeRoom>, peer: FakePeer): Promise<HistoryHand[]> {
   await send(r, peer, { type: 'history' })
