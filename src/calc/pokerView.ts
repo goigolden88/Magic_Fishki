@@ -15,7 +15,7 @@ import {
 } from '../poker/cards'
 import { closedOf } from '../poker/cardPick'
 import { splitFives, splitLines, splitText, withLow } from './hiLoView'
-import { boardsOf, discardAhead, hasDiscard, noBoardGame, publicCards, type GameDef, type GameRound } from '../poker/game'
+import { boardsOf, discardAhead, hasDiscard, noBoardGame, publicCards, studOf, type GameDef, type GameRound } from '../poker/game'
 import { formatDate } from '../dates'
 import { ALL_STREETS, discardWaits, FIXED_CAP, fixedCapped, fixedTarget, HOLDEM_STREETS, pickWaits, potLimit, type Hand, type HandLogEntry, type Stage, type Street } from '../poker/hand'
 import { HUD_FEW_HANDS, type HudCounts } from '../poker/hud'
@@ -312,6 +312,9 @@ export type TableView = {
   // Мне, ведущему: кнопка «Бомб-пот в следующей раздаче» — бомб-пот у стола включён; true — отмечено ведущим.
   // Не ведущий или бомб-пота у стола нет — null
   bombMark: boolean | null
+  // Стад (#395): идёт его раздача или прошлая была его — всего карт у каждого (cards) и сколько из них сдают до первых
+  // торгов (first); места и карты у стола — своей раскладки. Другая игра — null
+  stud: { cards: number; first: number } | null
 }
 
 export const STAGE_LABELS: Record<Stage, string> = {
@@ -326,10 +329,13 @@ export const STAGE_LABELS: Record<Stage, string> = {
 // Круги игры без общих карт (#391): флопа и тёрна нет — по номеру, и без приписки «без карт»
 const ROUND_LABELS = ['Первый круг', 'Второй круг', 'Третий круг', 'Четвёртый круг', 'Пятый круг']
 
-// Подпись круга — одна на центр стола, «Ход раздачи», историю и прошлую раздачу; дро (#400) — «До обмена», «После обмена»
+// Подпись круга — одна на центр стола, «Ход раздачи», историю и прошлую раздачу; дро (#400) — «До обмена», «После обмена»;
+// стад (#395) — по числу карт на руках, как принято: «3-я улица»
 function streetLabel(street: Street, game: { rounds?: GameRound[] } | null | undefined): string {
   const draws = drawsOf(game)
   if (draws > 0) return drawRoundLabel(ALL_STREETS.indexOf(street), draws)
+  const stud = studOf(game)
+  if (stud) return `${stud.counts[ALL_STREETS.indexOf(street)]}-я улица`
   return noBoardGame(game) ? ROUND_LABELS[ALL_STREETS.indexOf(street)] : STAGE_LABELS[street]
 }
 
@@ -388,7 +394,7 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
       const index = hand ? hand.seats.findIndex((s) => s.id === p.id) : -1
       const s = hand && index !== -1 ? hand.seats[index] : null
       return {
-        cards: cards ? (s && !s.folded ? publicCards(cards, p.id) : null) : (record?.shown[p.id] ?? null),
+        cards: cards ? (s && !s.folded ? publicCards(cards, p.id) : null) : seatShown(record, p.id),
         // Прогнали несколько раз (#167) — у каждого борда своя рука: подписи — у бордов, не у мест
         // Хай/лоу (#227) — старшая рука и лоу: «Тройка, короли · лоу 7-4-3-2-A»
         // Сбросил без показа (#279) — у места ни карт, ни руки, и у себя тоже: свои — в «Показать»
@@ -448,7 +454,7 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
     return `${shortHand(best, cards.game.variant.lowball !== undefined)}${low ? `, ${shortLow(low)}` : ''}`
   }
   // Без общих карт (#391) — сразу, как своих карт пять (сброс впереди — пять останется и после него); бадуги (#394) —
-  // четыре: рука там короче
+  // четыре: рука там короче. Стад (#395) — так же: пока на руках меньше пяти, подписи нет
   const ownNeed = cards?.game.variant.lowball === 'badugi' ? BADUGI_HOLE : 5
   const handReady = cards ? (noBoardGame(cards.game) ? kept.every((own) => own.length >= ownNeed) : cards.board.length >= boardNeed) : false
   const myHand =
@@ -461,6 +467,7 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
   const hidden = muckDeciding(table).includes(meId) ? null : (hiddenOf(record)[meId] ?? null)
   const maxSeats = table.settings.maxSeats
   const taken = new Set(table.players.map((p) => p.seat))
+  const stud = studOf(cards?.game ?? record?.game)
 
   return {
     seats,
@@ -521,7 +528,17 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
     bomb: hand?.bomb ? bombBadge(hand.bomb, hand.bb, !cards ? 1 : noBoardGame(cards.game) ? 0 : boardsOf(cards)) : null,
     bombNext: bombDue(table) !== null,
     bombMark: isHost && table.settings.bombPot && table.settings.format !== 'tournament' ? table.bombNext === true : null,
+    stud: stud ? { cards: stud.counts[stud.counts.length - 1], first: stud.counts[0] } : null,
   }
+}
+
+// Карты у места между раздачами — открытые в прошлой. Стад (#395): открытые карты спасовавшего ушли со стола ещё в
+// раздаче и обратно не возвращаются — в записи они есть, у места — только если он сам показал закрытые
+function seatShown(record: HandRecord | undefined, id: string): (Card | null)[] | null {
+  const shown = record?.shown[id] ?? null
+  const stud = studOf(record?.game)
+  if (!record || !shown || !stud || !record.log.some((e) => e.playerId === id && e.type === 'fold')) return shown
+  return shown.some((c, i) => c !== null && !stud.up.includes(i)) ? shown : null
 }
 
 // Какие руки у меня останутся (#388): сброса впереди нет — одна, мои карты; сброс впереди — все варианты без лишних

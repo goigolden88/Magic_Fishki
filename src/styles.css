@@ -3113,6 +3113,96 @@ input.own-back-file {
   letter-spacing: -0.05em;
 }
 
+/* Стад (#395): до семи карт у каждого из семи мест. Все места шире обычных на пятую часть (столько же, сколько место
+   победителя), центр стола — уже: общих карт нет. --stud-card — ширина открытой карты: как у карты омахи на обычном месте
+   (.seat.many); рубашки делят остаток ряда. Мои — рядами по четыре, крупно */
+.felt-wrap.stud {
+  --stud-w: calc(var(--seat-w) * 1.2);
+  --stud-big-w: max(var(--seat-w) * 1.3, 8.25rem);
+  --stud-card: min(1rem, calc((var(--seat-w) - 0.85rem) / 4));
+  --stud-font: 0.55rem;
+  --stud-line-h: 1.2rem; /* карта соседа на вскрытии, когда рядов два */
+  --stud-my-h: 2rem; /* моя карта, когда рядов два */
+  --stud-my-font: 0.9rem;
+}
+
+.felt-wrap.stud .felt-center {
+  width: calc(100% - 2 * var(--stud-w) - 1rem);
+}
+
+.felt-wrap.stud .felt-center div {
+  white-space: normal;
+}
+
+.felt-wrap.stud .seat {
+  width: var(--stud-w);
+  padding-inline: 0.1rem;
+}
+
+.felt-wrap.stud .seat.big {
+  width: var(--stud-big-w);
+  padding-inline: 0.2rem;
+}
+
+/* Ставка — у строки стека и под местом, а не поверх открытых карт */
+.felt-wrap.stud .bet-chip.right,
+.felt-wrap.stud .bet-chip.left {
+  top: 1.75rem;
+}
+
+.felt-wrap.stud .bet-chip.below {
+  transform: translate(-50%, -10%);
+}
+
+.felt-wrap.stud .seat:not(.big) .card-row,
+.felt-wrap.stud .seat:not(.big) .seat-cards {
+  display: flex;
+  gap: 1px;
+}
+
+.felt-wrap.stud .seat .playing-card.small {
+  flex: 0 0 var(--stud-card);
+  min-width: 0;
+  font-size: var(--stud-font);
+}
+
+.felt-wrap.stud .seat .playing-card.small.back {
+  flex: 1 1 0;
+  max-width: var(--stud-card);
+  border-width: 1px;
+}
+
+.felt-wrap.stud .seat .card-lines {
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.card-line {
+  display: flex;
+  justify-content: center;
+  gap: 0.2rem;
+  width: 100%;
+}
+
+.felt-wrap.stud .seat .card-line .playing-card.small {
+  flex: 0 0 var(--stud-card);
+  height: var(--stud-line-h);
+}
+
+.felt-wrap.stud .seat .card-line .playing-card.mid {
+  height: var(--stud-my-h);
+  font-size: var(--stud-my-font);
+  letter-spacing: -0.05em;
+}
+
+/* Пять карт стада у меня — в один ряд */
+.felt-wrap.stud .seat .card-row > .playing-card.mid,
+.felt-wrap.stud .seat .seat-cards > .playing-card.mid {
+  font-size: 0.8rem;
+  letter-spacing: -0.05em;
+}
+
 .best-row {
   gap: 1px;
 }
@@ -4678,6 +4768,20 @@ input.bet-amount {
   .seat.big.many .seat-cards .playing-card,
   .seat.big.many .card-row .playing-card.mid {
     font-size: 1.1rem;
+  }
+
+  .felt-wrap.stud {
+    --stud-big-w: max(var(--seat-w) * 1.3, 10.5rem);
+    --stud-card: min(1.45rem, calc((var(--seat-w) - 0.85rem) / 4));
+    --stud-font: 0.75rem;
+    --stud-line-h: 1.65rem;
+    --stud-my-h: 2.6rem;
+    --stud-my-font: 1.15rem;
+  }
+
+  .felt-wrap.stud .seat .card-row > .playing-card.mid,
+  .felt-wrap.stud .seat .seat-cards > .playing-card.mid {
+    font-size: 1rem;
   }
 }
 

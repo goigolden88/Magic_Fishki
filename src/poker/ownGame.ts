@@ -63,9 +63,21 @@ export type OwnGame = {
   // колоды 52 без общих карт (drawError), за столом — до DRAW_SEATS_MAX (у бадуги — до BADUGI_SEATS_MAX). Нет поля — обмена нет; приложение до него описание с полем
   // выбросило бы из копии — отсюда новые протокол и копия
   draw?: OwnDraws
+  // Стад (#395, Р-148): пять или семь карт, свои приходят между торгами по готовой раскладке STUD_DEALS. Остальные поля ей
+  // отвечают (studError): hole — столько же, up — 4, в board — нули по числу кругов после раздачи рук. За столом — до
+  // STUD_SEATS_MAX. Нет поля — все свои сразу; приложение до него описание с полем выбросило бы из копии — отсюда новые
+  // протокол и копия
+  stud?: OwnStud
 }
 
 export type OwnDraws = 1 | 2 | 3
+export type OwnStud = 5 | 7
+
+// Раскладка стада: что каждому сдаётся перед каждыми торгами — закрытых и открытых. Руками не настраивается
+export const STUD_DEALS: Record<OwnStud, { down: number; up: number }[]> = {
+  5: [{ down: 1, up: 1 }, { down: 0, up: 1 }, { down: 0, up: 1 }, { down: 0, up: 1 }],
+  7: [{ down: 2, up: 1 }, { down: 0, up: 1 }, { down: 0, up: 1 }, { down: 0, up: 1 }, { down: 1, up: 0 }],
+}
 
 export type OwnReveal = { after: number; count: number }
 export type OwnDiscard = { after: number; count: number }
@@ -101,8 +113,13 @@ export const DRAW_HOLE = 5
 export const DRAW_SEATS_MAX = 6
 // Бадуги (#394): мест больше — на руках не больше 32 карт, вне рук остаётся 20: на обмен всех четырёх хватает любому
 export const BADUGI_SEATS_MAX = 8
+// Стада (#395): семерым по семь карт нужно 49 из 52 — общей карты на последней улице не бывает; у пятикарточного карт
+// хватило бы и на большее, но стол на семь мест по решению (Р-128)
+export const STUD_SEATS_MAX = 7
+// Открытых карт у стада — всегда столько, у обоих видов
+export const STUD_UP = 4
 
-const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny', 'discard', 'lowball', 'draw']
+const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny', 'discard', 'lowball', 'draw', 'stud']
 const REVEAL_FIELDS = ['after', 'count'] // и у сброса (#388)
 // После сброса (#388) на руках — не меньше стольких карт, а вместе с картами стола — на пятёрку
 export const OWN_KEPT_MIN = 2
@@ -164,6 +181,11 @@ export function ownGameError(x: unknown): string | null {
   }
   if (!g.board.every((n) => isInt(n) && n >= OWN_ROUND_MIN && n <= OWN_ROUND_MAX)) {
     return `${name}: в круге стола — от ${OWN_ROUND_MIN} до ${OWN_ROUND_MAX} карт`
+  }
+  // Стад (#395) — раньше остального, и обмена: раскладка готовая, строка — о ней
+  if (g.stud !== undefined) {
+    const error = studError(g as OwnGame)
+    if (error) return `${name}: ${error}`
   }
   // Обмен (#392) — раньше остального: его границы уже, и строка — о нём
   if (g.draw !== undefined) {
@@ -261,6 +283,28 @@ function drawError(g: OwnGame): string | null {
   return null
 }
 
+// Стад (#395): вид и поля, которые обязаны ему отвечать; с чем не сочетается. Поля до карт стола уже проверены по
+// отдельности; reveal, discard, flipAny и draw — ещё нет, но вместе со стадом их не бывает вовсе. Годится — null
+function studError(g: OwnGame): string | null {
+  const n: unknown = g.stud
+  if (n !== 5 && n !== 7) return 'стад — на 5 или на 7 карт (не стад — когда не задано)'
+  if (g.hole !== n) return `стад на ${n} карт — и на руках ${n}, а не ${g.hole}`
+  if (upOf(g) !== STUD_UP) return `стад — открытых карт всегда ${STUD_UP}, а не ${upOf(g)}`
+  if (g.deck !== 52) return 'стад — только с колодой 52'
+  if (g.fromHand !== 'any') return 'стад — рука из любых своих карт, «ровно N из руки» не бывает'
+  if (g.lowball === 'badugi') return 'стад — не вместе с бадуги'
+  if (preBoardOf(g) > 0) return 'стад — не вместе с картой стола с руками'
+  if (g.boards !== undefined) return 'стад — не вместе с несколькими бордами'
+  if (g.discard !== undefined) return 'стад — не вместе со сбросом'
+  if (g.draw !== undefined) return 'стад — не вместе с обменом карт'
+  if (g.reveal !== undefined) return 'стад — не вместе с «открыть свои»'
+  if (g.flipAny !== undefined) return 'стад — не вместе с «открыть по желанию»'
+  if (g.board.some((c) => c !== 0)) return 'стад — только без общих карт'
+  const rounds = STUD_DEALS[n].length
+  if (g.board.length + 1 !== rounds) return `стад на ${n} карт — кругов торгов должно быть ${rounds}, а их ${g.board.length + 1}`
+  return null
+}
+
 // Сколько бордов у описания (#336): нет поля — один
 export function boardsOfOwn(game: Pick<OwnGame, 'boards'>): number {
   return game.boards ?? 1
@@ -298,7 +342,7 @@ export function ownGameDef(game: OwnGame): GameDef {
   const reveal = game.reveal
   // Сброс (#388): шаг discard — там же, первым в круге после discard.after
   const discard = game.discard
-  const rounds: GameRound[] = [
+  const rounds: GameRound[] = game.stud ? studRounds(game.stud) : [
     { street: 'preflop', deal: [{ kind: 'hole', down: game.hole - up, up }, ...(pre > 0 ? [{ kind: 'board' as const, count: pre }] : [])] },
     ...game.board.map((count, i) => ({
       street: BOARD_STREETS[i],
@@ -323,12 +367,22 @@ export function ownGameDef(game: OwnGame): GameDef {
   }
 }
 
-// Сколько мест за столом своей игры: игроки × карты на руках + карты стола × борды (#336) ≤ колода, но не больше
+// Круги стада (#395): в каждом — свой шаг hole по раскладке вида, карты на стол не кладутся вовсе
+function studRounds(stud: OwnStud): GameRound[] {
+  return STUD_DEALS[stud].map((cards, i) => ({ street: ALL_STREETS[i], deal: [{ kind: 'hole', ...cards }] }))
+}
+
+// Сколько мест за столом своей игры:игроки × карты на руках + карты стола × борды (#336) ≤ колода, но не больше
 // SEATS_MAX. Со сбросом (#388) — по картам до него: сброшенные в колоду не возвращаются. С обменом (#392) — не больше
-// DRAW_SEATS_MAX, у бадуги (#394) — BADUGI_SEATS_MAX
+// DRAW_SEATS_MAX, у бадуги (#394) — BADUGI_SEATS_MAX, у стада (#395) — STUD_SEATS_MAX
 export function seatsFor(game: OwnGame): number {
-  const most = game.draw === undefined ? SEATS_MAX : game.lowball === 'badugi' ? BADUGI_SEATS_MAX : DRAW_SEATS_MAX
-  return Math.min(most, Math.floor((game.deck - boardTotal(game) * boardsOfOwn(game)) / game.hole))
+  return Math.min(seatsCap(game), Math.floor((game.deck - boardTotal(game) * boardsOfOwn(game)) / game.hole))
+}
+
+function seatsCap(game: OwnGame): number {
+  if (game.stud !== undefined) return STUD_SEATS_MAX
+  if (game.draw !== undefined) return game.lowball === 'badugi' ? BADUGI_SEATS_MAX : DRAW_SEATS_MAX
+  return SEATS_MAX
 }
 
 // Свои игры стола: список до OWN_GAMES_MAX верных описаний без повторов id, и каждой хватает карт на maxSeats
@@ -343,8 +397,9 @@ export function ownGamesError(games: unknown, maxSeats: number): string | null {
     if (ids.has(own.id)) return `Своя игра „${own.name}“ — дважды`
     ids.add(own.id)
     const seats = seatsFor(own)
-    // У обмена (#392) предел — не от нехватки карт
-    if (maxSeats > seats) return `„${own.name}“: за столом не больше ${seats}${own.draw === undefined ? ' — карт на всех не хватит' : ''}`
+    // У обмена (#392) и стада (#395) предел — не от нехватки карт
+    const short = own.draw === undefined && own.stud === undefined
+    if (maxSeats > seats) return `„${own.name}“: за столом не больше ${seats}${short ? ' — карт на всех не хватит' : ''}`
   }
   return null
 }

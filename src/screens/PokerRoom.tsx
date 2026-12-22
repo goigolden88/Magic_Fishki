@@ -1578,22 +1578,36 @@ export function PlayingCard(props: { card: Card | null; size?: CardSize; mark?: 
 
 // best — пятёрка победителя: ряд плотнее, чтобы войти в место у стола;
 // win — карты из пятёрок победителей: они подсвечены, остальные в ряду приглушены;
-// fly — группа карт ряда для анимации раздачи (#133)
-function CardRow(props: { cards: (Card | null)[]; size?: CardSize; best?: boolean; win?: Card[] | null; fly?: string }) {
-  const { cards, size, best, win, fly } = props
+// fly — группа карт ряда для анимации раздачи (#133);
+// perRow — карты в несколько рядов, по столько в каждом (стад, #395); нет — все в один
+function CardRow(props: { cards: (Card | null)[]; size?: CardSize; best?: boolean; win?: Card[] | null; fly?: string; perRow?: number }) {
+  const { cards, size, best, win, fly, perRow } = props
   return (
-    <span className={best ? 'card-row best-row' : 'card-row'}>
-      {cards.map((c, i) => (
-        <PlayingCard
-          key={i}
-          card={c}
-          size={size}
-          mark={win && c ? (win.includes(c) ? 'win' : 'dim') : undefined}
-          fly={fly && flyKey(fly, i)}
-        />
-      ))}
+    <span className={['card-row', best && 'best-row', perRow && 'card-lines'].filter(Boolean).join(' ')}>
+      {cardLines(
+        cards.map((c, i) => (
+          <PlayingCard
+            key={i}
+            card={c}
+            size={size}
+            mark={win && c ? (win.includes(c) ? 'win' : 'dim') : undefined}
+            fly={fly && flyKey(fly, i)}
+          />
+        )),
+        perRow,
+      )}
     </span>
   )
+}
+
+// Карты рядами по perRow, порядок сдачи сохраняется; perRow нет — как есть, одним рядом
+function cardLines(cards: ReactNode[], perRow: number | undefined): ReactNode {
+  if (!perRow) return cards
+  return Array.from({ length: Math.ceil(cards.length / perRow) }, (_, k) => (
+    <span key={`line-${k}`} className="card-line">
+      {cards.slice(k * perRow, (k + 1) * perRow)}
+    </span>
+  ))
 }
 
 // Карты улицы в «Ходе раздачи» и «Истории»: общие — рядом; борды игры (#337) — каждый своей группой с подписью «Б1»
@@ -1634,8 +1648,10 @@ function PeekCards(props: {
   fly?: string
   seen?: number[]
   wrap?: boolean // подпись целиком, в сколько нужно строк (#337: рука по каждому борду игры); иначе — до двух строк
+  perRow?: number // карты рядами, по столько в каждом (стад на семь карт, #395); нет — в один ряд
 }) {
-  const { cards, open, size, hint, label = null, className = 'peek-cards', fly, seen = [], wrap = false } = props
+  const { cards, open, size, hint, label = null, fly, seen = [], wrap = false, perRow } = props
+  const className = `${props.className ?? 'peek-cards'}${perRow ? ' card-lines' : ''}`
   const [peek, setPeek] = useState(false)
   const on = () => setPeek(true)
   const off = () => setPeek(false)
@@ -1667,9 +1683,10 @@ function PeekCards(props: {
     return (
       <>
         <div className={className}>
-          {cards.map((c, i) => (
-            <PlayingCard key={i} card={c} size={size} fly={fly && flyKey(fly, i)} seen={seen.includes(i)} />
-          ))}
+          {cardLines(
+            cards.map((c, i) => <PlayingCard key={i} card={c} size={size} fly={fly && flyKey(fly, i)} seen={seen.includes(i)} />),
+            perRow,
+          )}
         </div>
         {now(true)}
       </>
@@ -1695,9 +1712,12 @@ function PeekCards(props: {
         onKeyUp={off}
         onBlur={off}
       >
-        {cards.map((c, i) => (
-          <PlayingCard key={i} card={peek || seen.includes(i) ? c : null} size={size} fly={fly && flyKey(fly, i)} seen={seen.includes(i)} />
-        ))}
+        {cardLines(
+          cards.map((c, i) => (
+            <PlayingCard key={i} card={peek || seen.includes(i) ? c : null} size={size} fly={fly && flyKey(fly, i)} seen={seen.includes(i)} />
+          )),
+          perRow,
+        )}
       </div>
       {now(peek)}
       {hint && <p className="muted">{peek ? 'Отпустите — карты закроются' : 'Подглядеть — держите палец на картах'}</p>}
@@ -1705,7 +1725,7 @@ function PeekCards(props: {
   )
 }
 
-const ORDINALS = ['первую', 'вторую', 'третью', 'четвёртую', 'пятую']
+const ORDINALS = ['первую', 'вторую', 'третью', 'четвёртую', 'пятую', 'шестую', 'седьмую']
 
 // После раздачи взял банк без вскрытия или сбросил (#278): показать всем все карты или одну — по желанию
 function ShowCard(props: {
@@ -1809,7 +1829,7 @@ export function PokerTable(props: {
   // Рамка стола (Р-63): на широком окне стол — по центру неё, своего размера из «Настроек»; на телефоне — во всю рамку
   const feltBox = (
     <div className="felt-box">
-      <div className="felt-wrap" ref={wrap}>
+      <div className={v.stud ? 'felt-wrap stud' : 'felt-wrap'} ref={wrap}>
         <div className="felt" />
         <div className={v.boards ? 'felt-center with-boards' : 'felt-center'} data-fly-origin>
           {/* Борды игры (#337) — без улицы в центре: она в строке над столом, а место по высоте — бордам */}
@@ -1917,6 +1937,7 @@ export function PokerTable(props: {
               cooler={cooler !== null && (cooler.winner === s.id || cooler.loser === s.id)}
               preflop={special?.kind === 'preflop' && s.isMe ? special.label : null}
               drawOpen={drawOpen}
+              stud={v.stud?.cards ?? null}
             />
           ))}
           {v.freeSeats.map((k) => (
@@ -2248,6 +2269,9 @@ function HandMark({ name }: { name: string }) {
   )
 }
 
+// Карт лицом в ряду у места в стаде на семь карт (#395)
+const STUD_ROW = 4
+
 // Место у стола. bottom — нижнее по центру: растёт вверх от низа рамки, остальные — от своей точки
 // в обе стороны. big — моё место крупно (я внизу): шире прочих, карты крупнее; «как сидим» (#315) — моё место
 // обычного размера, мои карты — как открытые карты соседей.
@@ -2278,8 +2302,11 @@ function SeatSpot(props: {
   // Розыгрыш кнопки (#316): карты розыгрыша открыты; пока летят рубашкой — false, и кнопки «D» у мест не видно
   drawOpen?: boolean
   handWrap?: boolean // борды игры (#337): моя рука по каждому борду — целиком, в несколько строк
+  // Стад (#395): сколько всего карт у каждого, 5 или 7; другая игра — null. Карты — в порядке сдачи: у соседей рубашки
+  // узкие, открытые — во всю ширину карты омахи; семь моих и семь открытых на вскрытии — рядами по четыре
+  stud: number | null
 }) {
-  const { seat: s, at, bottom, big, myCards, myHand, open, hudDetailed, onHud, note, labels, onNote, unit, onUnit, cooler = false, handWrap = false } = props
+  const { seat: s, at, bottom, big, myCards, myHand, open, hudDetailed, onHud, note, labels, onNote, unit, onUnit, cooler = false, handWrap = false, stud } = props
   const drawOpen = props.drawOpen ?? true
   // Карта розыгрыша у места — вместо карт и руки прошлой раздачи
   const draw = s.draw
@@ -2298,7 +2325,10 @@ function SeatSpot(props: {
   const side = betSide(at)
   const swapped = s.swapped && <span className="seat-mark whole">{s.swapped}</span>
   // Омаха (#80): четыре карты у места — карты плотнее, моё место шире
-  const many = (myCards ?? s.cards ?? []).length > 2
+  const many = stud === null && (myCards ?? s.cards ?? []).length > 2
+  // Семь карт стада — рядами: мои — всегда, у соседа — когда открыто больше, чем входит в ряд (вскрытие)
+  const rows = stud === 7 ? STUD_ROW : undefined
+  const openCount = (s.cards ?? []).filter((c) => c !== null).length
   const cls = [
     'seat',
     bottom ? 'bottom' : edgeOf(at),
@@ -2312,7 +2342,7 @@ function SeatSpot(props: {
     many && 'many',
     cooler && 'cooler',
     preflop && 'special',
-    s.swapped && side === 'below' && 'tall-top',
+    (s.swapped || stud !== null) && side === 'below' && 'tall-top',
   ]
     .filter(Boolean)
     .join(' ')
@@ -2368,13 +2398,23 @@ function SeatSpot(props: {
           fly={seatGroup(s.seat)}
           seen={seenOf(s.cards)}
           wrap={handWrap}
+          perRow={rows}
         />
       ) : (
-        s.cards && <CardRow cards={s.cards} size={cardSize} fly={seatGroup(s.seat)} />
+        s.cards && (
+          <CardRow
+            cards={s.cards}
+            size={cardSize}
+            fly={seatGroup(s.seat)}
+            win={stud !== null && s.best && s.cards.length > s.best.length ? s.best : null}
+            perRow={big || openCount > STUD_ROW ? rows : undefined}
+          />
+        )
       )}
       {draw && s.button && drawOpen && <span className="seat-mark draw-button">Баттон</span>}
       {!draw && s.handName && <HandMark name={s.handName} />}
-      {!draw && s.best && <CardRow cards={s.best} size="small" best />}
+      {/* Стад (#395): свои карты и есть вся рука — пятёрка отмечена в них, отдельного ряда нет */}
+      {!draw && s.best && stud === null && <CardRow cards={s.best} size="small" best />}
       {marks.length > 0 && <span className="seat-mark">{marks.join(' · ')}</span>}
       {side !== 'below' && swapped}
       {s.bet > 0 && <span className={`bet-chip ${side}`}>{stackText(s.bet, unit)}</span>}
