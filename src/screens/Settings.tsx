@@ -1413,7 +1413,7 @@ function OwnGameEditor(props: {
           «Бадуги» (#401, Р-147) — только у дро, карт на руках с ним четыре */}
       <fieldset className="players-pick">
         <legend className="muted">Кто берёт банк</legend>
-        <div className={draw ? 'row own-win' : 'row'}>
+        <div className={fixedCards ? 'row own-win' : 'row'}>
           {winChoices(kind).map(([win, label]) => (
             <Pick
               key={label}

@@ -1732,7 +1732,7 @@ async function ownStudEditor(d: Device): Promise<void> {
   await save()
   await d.waitText('стад, 7 карт · фикс-лимит · до 7 игроков')
   await noSideScroll(d, '.own-games')
-  await d.eval(`(document.querySelector('.own-games').scrollIntoView({ block: 'center' }), true)`)
+  await d.eval(`(document.querySelector('.own-games li:last-child').scrollIntoView({ block: 'center' }), true)`)
   await sleep(300)
   await d.shot('05zs-spisok', false)
   await d.eval(`([...document.querySelectorAll('.own-games button')].find((b) => b.innerText.startsWith('7-Card Stud')).click(), true)`)
