@@ -452,7 +452,7 @@ describe('файл-копия формата 6: покер-рум', () => {
   })
 
   it('«Быстрая комната» со страддлом по желанию (#377) — формат 18, в копии и обратно', () => {
-    expect(BACKUP_FORMAT).toBe(18)
+    expect(BACKUP_FORMAT).toBeGreaterThanOrEqual(18)
     const format = { format: 'cash' as const, ante: 0, straddle: 'optional' as const }
     const optional = { ...POKER, quickRoom: { ...ROOM, format } }
     const backup = makeBackup([], SETTINGS, NOW, [], {}, {}, undefined, optional)
@@ -463,7 +463,7 @@ describe('файл-копия формата 6: покер-рум', () => {
   })
 
   it('«Быстрая комната» с рестраддлом (#378) — в копии и обратно, формат копии прежний (18)', () => {
-    expect(BACKUP_FORMAT).toBe(18)
+    expect(BACKUP_FORMAT).toBeGreaterThanOrEqual(18)
     const format = { format: 'cash' as const, ante: 0, straddle: 'optional' as const, restraddle: true as const }
     const backup = makeBackup([], SETTINGS, NOW, [], {}, {}, undefined, { ...POKER, quickRoom: { ...ROOM, format } })
     const text = backupText(backup)
@@ -682,6 +682,17 @@ describe('файл-копия формата 8: свои игры', () => {
     expect(JSON.parse(text).ownGames[0].flipAny).toBe(true)
     expect(parse(text)).toEqual({ ok: true, backup })
     const old = parse(JSON.stringify({ ...withGames([ownGame('a')]), format: 16 }))
+    expect(old.ok && old.backup.ownGames).toEqual([ownGame('a')])
+  })
+
+  it('формат 19 (#388): своя игра со сбросом — в копии и обратно; копия 18 читается так же', () => {
+    expect(BACKUP_FORMAT).toBeGreaterThanOrEqual(19)
+    const backup = withGames([{ ...ownGame('d', 'Pineapple'), hole: 3, fromHand: 'any', discard: { after: 1, count: 1 } }])
+    const text = backupText(backup)
+    expect(JSON.parse(text).format).toBe(BACKUP_FORMAT)
+    expect(JSON.parse(text).ownGames[0].discard).toEqual({ after: 1, count: 1 })
+    expect(parse(text)).toEqual({ ok: true, backup })
+    const old = parse(JSON.stringify({ ...withGames([ownGame('a')]), format: 18 }))
     expect(old.ok && old.backup.ownGames).toEqual([ownGame('a')])
   })
 

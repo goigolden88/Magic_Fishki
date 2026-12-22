@@ -5,7 +5,7 @@
 // Функции меняют переданную раздачу; копию состояния делает table.ts (handle)
 import type { Card } from './cards'
 import { PICK_WAIT } from './cardPick'
-import { dealRound, newCards, type DealStep, type GameDef, type HandCards, type Limit } from './game'
+import { dealRound, discardAhead, discardStep, newCards, type DealStep, type GameDef, type HandCards, type Limit } from './game'
 import type { BetAction } from './protocol'
 import { buildPots, splitPot, type Pot } from './pots'
 
@@ -245,8 +245,8 @@ function startBomb(hand: Hand, bomb: number, deal: { game: GameDef; deck: Card[]
 
 // Ход игрока. Ошибка — строка с причиной (раздача тогда не тронута), иначе null
 export function act(hand: Hand, playerId: string, action: BetAction): string | null {
+  if (picking(hand) || discardWaits(hand)) return PICK_WAIT
   if (hand.stage === 'showdown') return 'Торги закрыты — ведущий отмечает победителя'
-  if (picking(hand)) return PICK_WAIT
   const index = hand.seats.findIndex((s) => s.id === playerId)
   if (index === -1) return 'Вы не играете в этой раздаче'
   if (index !== hand.toAct) return 'Сейчас не ваш ход'
@@ -450,19 +450,29 @@ function nextStreet(hand: Hand): void {
   dealStreet(hand)
 }
 
-// Шаг выбора карт следующего круга описания (#340): открыть свои закрытые (flip); нет — null. Живые карты — null
-export function pickAhead(hand: Hand): Extract<DealStep, { kind: 'flip' }> | null {
-  const round = hand.cards?.game.rounds[hand.cards.dealt]
-  return round?.deal.find((s): s is Extract<DealStep, { kind: 'flip' }> => s.kind === 'flip') ?? null
+// Шаг выбора карт следующего круга описания: открыть свои закрытые (flip, #340) или сбросить (discard, #388, ещё не
+// прошедший); нет — null. Живые карты — null
+export function pickAhead(hand: Hand): Extract<DealStep, { kind: 'flip' | 'discard' }> | null {
+  if (!hand.cards) return null
+  const round = hand.cards.game.rounds[hand.cards.dealt]
+  return round?.deal.find((s): s is Extract<DealStep, { kind: 'flip' }> => s.kind === 'flip') ?? discardStep(hand.cards)
 }
 
-// Раздача ждёт выбора карт (#340): торги круга закрыты, следующий круг с шагом выбора не сдан
+// Раздача ждёт выбора карт (#340): торги круга закрыты, следующий круг с шагом выбора не сдан. Ставить некому
+// (showdown) — нет: открытие тогда идёт само, а сброс ждёт по-своему (discardWaits)
 export function picking(hand: Hand): boolean {
   return hand.stage !== 'showdown' && hand.toAct === -1 && pickAhead(hand) !== null
 }
 
-// Сдать следующий круг и открыть его торги. picks — выбор шага flip (#340): кто какие свои закрытые открывает
-// (кого нет — первые по порядку); после паузы выбора его передаёт table.ts
+// Торги закрыты насовсем (ва-банк), в раздаче двое и больше, а сброс (#388) впереди: до вскрытия и «прогнать несколько
+// раз» каждый сначала выбирает, что сбросить (table.ts, runPick)
+export function discardWaits(hand: Hand): boolean {
+  if (hand.stage !== 'showdown' || !hand.cards) return false
+  return hand.seats.filter((s) => !s.folded).length > 1 && discardAhead(hand.cards) !== null
+}
+
+// Сдать следующий круг и открыть его торги. picks — выбор шага flip (#340) или discard (#388): кто какие свои закрытые
+// открывает или сбрасывает (кого нет — по умолчанию, defaultPick); после паузы выбора его передаёт table.ts
 export function dealStreet(hand: Hand, picks?: Record<string, number[]>): void {
   const streets = streetsOf(hand)
   hand.stage = streets[streets.indexOf(hand.stage as Street) + 1]

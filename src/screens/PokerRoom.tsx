@@ -889,7 +889,7 @@ export function FlipDock(props: {
 
 // Шаг выбора карт (#340, Р-127) — внизу экрана в паузе между кругами торгов: выбирающему — свои карты (касание отмечает
 // закрытую), «Готово» и отсчёт; ответ уходит один раз. Ответил или не выбирает — строка с отсчётом. Не ответил —
-// откроются первые закрытые по порядку
+// откроются первые закрытые по порядку. Сброс (#388) — та же полоса: «Сбросить», не ответил — уйдут последние
 export function PickDock(props: { pick: PickView; online: boolean; onPick: (cards: number[]) => void }) {
   const { pick, online, onPick } = props
   const [picked, setPicked] = useState<number[]>([])
@@ -930,10 +930,10 @@ export function PickDock(props: { pick: PickView; online: boolean; onPick: (card
           disabled={!online || picked.length !== pick.count}
           onClick={() => onPick([...picked].sort((a, b) => a - b))}
         >
-          Готово
+          {pick.button}
         </button>
       </div>
-      <p className="muted dock-note">Карты увидят все · не выберете — откроются первые по порядку</p>
+      <p className="muted dock-note">{pick.note}</p>
     </section>
   )
 }

@@ -1,9 +1,9 @@
 // Открыть свои карты на экране (#341, Р-127): кнопка «Открыть карту» у моих карт в свой ход в своей игре
 // с «открыть по желанию» и строки открытий в «Ходе раздачи», «Истории» и прошлой раздаче — из списка открытий
 // раздачи (cards.reveals, record.reveals), а не из журнала ходов. Правило — в src/poker/table.ts (flipNow)
-import { closedOf } from '../poker/cardPick'
+import { cardsText, closedOf } from '../poker/cardPick'
 import type { Card } from '../poker/cards'
-import type { HandCards, Reveal } from '../poker/game'
+import type { Discard, HandCards, Reveal } from '../poker/game'
 import { picking, type HandLogEntry, type Street } from '../poker/hand'
 import { hiddenOf, type HandRecord, type TableState } from '../poker/table'
 import { afterRoundText } from './ownGameForm'
@@ -35,20 +35,25 @@ export function flipConfirm(card: Card): string {
   return `Открыть ${cardText(card)} всем? Обратно не закрыть`
 }
 
-// Откуда брать открытия и их карты: список раздачи и карта игрока по номеру (открытые видны всем)
-export type RevealSource = { reveals: Reveal[]; cardOf: (id: string, i: number) => Card | null }
+// Откуда брать открытия и их карты: список раздачи и карта игрока по номеру (открытые видны всем); discards — сбросы
+// раздачи (#388): сами карты — только у своих
+export type RevealSource = { reveals: Reveal[]; cardOf: (id: string, i: number) => Card | null; discards?: Discard[] }
 
 // Идущая раздача: карты на телефоне (viewFor) — открытые видны всем
 export function handReveals(cards: HandCards | undefined): RevealSource | null {
-  if (!cards?.reveals) return null
-  return { reveals: cards.reveals, cardOf: (id, i) => cards.hole[id]?.[i] ?? null }
+  if (!cards?.reveals && !cards?.discards) return null
+  return { reveals: cards.reveals ?? [], cardOf: (id, i) => cards.hole[id]?.[i] ?? null, discards: cards.discards }
 }
 
 // Запись раздачи: открытые — в shown; у взявшего без вскрытия — в закрытых записи
 export function recordReveals(record: HandRecord | undefined): RevealSource | null {
-  if (!record?.reveals) return null
+  if (!record?.reveals && !record?.discards) return null
   const hidden = hiddenOf(record)
-  return { reveals: record.reveals, cardOf: (id, i) => record.shown[id]?.[i] ?? hidden[id]?.[i] ?? null }
+  return {
+    reveals: record.reveals ?? [],
+    cardOf: (id, i) => record.shown[id]?.[i] ?? hidden[id]?.[i] ?? null,
+    discards: record.discards,
+  }
 }
 
 // Номер круга торгов улицы (1 — префлоп) — для «После префлопа открыли…» теми же словами, что в редакторе
@@ -56,7 +61,8 @@ const ROUND_OF: Record<Street, number> = { preflop: 1, flop: 2, turn: 3, river: 
 
 // Ходы круга street словами вперемешку с открытиями (#341): открывший по желанию — «Аня открыл K♠» на своём месте
 // среди ходов (перед ходом с номером at в журнале); обязательное открытие после круга — одной строкой в его конце:
-// «После префлопа открыли: Аня K♠, Боря 7♦». moveLine — ход журнала словами
+// «После префлопа открыли: Аня K♠, Боря 7♦». Сброс (#388) — так же: «После флопа сбросили: Аня 1 карту, Боря 1 карту
+// (7♦)» — сами карты только у своего сброса. moveLine — ход журнала словами
 export function streetMoves(
   log: HandLogEntry[],
   street: Street,
@@ -83,6 +89,11 @@ export function streetMoves(
   flush(Infinity)
   const forced = reveals.filter((r) => typeof r.at !== 'number')
   if (forced.length > 0) out.push(`${capital(afterRoundText(ROUND_OF[street]))} открыли: ${forced.map((r) => `${nameOf(r.playerId)} ${cardsOf(r)}`).join(', ')}`)
+  const dropped = (source?.discards ?? []).filter((d) => d.street === street)
+  if (dropped.length > 0) {
+    const text = (d: Discard) => `${nameOf(d.playerId)} ${cardsText(d.count)}${d.cards ? ` (${d.cards.map(cardText).join(' ')})` : ''}`
+    out.push(`${capital(afterRoundText(ROUND_OF[street]))} сбросили: ${dropped.map(text).join(', ')}`)
+  }
   return out
 }
 

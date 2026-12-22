@@ -1,11 +1,12 @@
 // Экран стола: что показать каждому по состоянию стола. Правил не держит — только читает
 // стол (src/poker/) и решает, какие кнопки показать и с какими суммами; отказ всё равно
 // скажет сервер. Время — параметром now, как у стола
-import { bestHand, bestLow, type Card, type HandResult as Strength, type LowResult } from '../poker/cards'
+import { bestHand, bestLow, combinations, compareHands, compareLows, type Card, type HandResult as Strength, type LowResult } from '../poker/cards'
+import { closedOf } from '../poker/cardPick'
 import { splitFives, splitLines, splitText, withLow } from './hiLoView'
-import { boardsOf, publicCards, type GameDef, type GameRound } from '../poker/game'
+import { boardsOf, discardAhead, hasDiscard, publicCards, type GameDef, type GameRound } from '../poker/game'
 import { formatDate } from '../dates'
-import { FIXED_CAP, fixedCapped, fixedTarget, potLimit, type Hand, type HandLogEntry, type Stage, type Street } from '../poker/hand'
+import { discardWaits, FIXED_CAP, fixedCapped, fixedTarget, potLimit, type Hand, type HandLogEntry, type Stage, type Street } from '../poker/hand'
 import { HUD_FEW_HANDS, type HudCounts } from '../poker/hud'
 import { buildPots } from '../poker/pots'
 import { handFor, hiddenOwner, hiddenWinner, type HistoryHand } from '../poker/history'
@@ -258,7 +259,7 @@ export type TableView = {
   // Моя лучшая комбинация сейчас (#105) — с флопа, пока я в раздаче и не спасовал: «Пара, дамы».
   // Видна только вместе с открытыми картами — это решает экран. Префлоп, пас, живые карты — null
   // Борды игры (#337) — по каждому борду коротко (shortHand): «Б1: пара A · Б2: флеш»; полные названия пяти бордов
-  // под картами места не помещаются
+  // под картами места не помещаются. Сброс впереди (#388) — лучшая из тех, что останутся после него
   myHand: string | null
   // После раздачи — взял банк без вскрытия (won) или сбросил (#278): что можно показать
   canShow: { cards: Card[]; shown: boolean[]; won: boolean } | null
@@ -311,8 +312,12 @@ export const STAGE_LABELS: Record<Stage, string> = {
 export const NO_CARDS_STAGE = 'торги без карт'
 export const NO_CARDS_STREET = 'без новых карт'
 
+// Пауза сброса при ва-банке (#388): торги закрыты, но раздача ждёт не вскрытия, а выбора
+export const DISCARD_STAGE = 'Сброс'
+
 // Круг раздачи за столом; круг своей игры без новых карт стола (Р-124) — с NO_CARDS_STAGE
 function stageLabelOf(hand: Hand): string {
+  if (discardWaits(hand)) return DISCARD_STAGE
   const rounds = hand.cards?.game.rounds
   const label = STAGE_LABELS[hand.stage]
   if (!rounds || hand.stage === 'showdown') return label
@@ -394,19 +399,19 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
   const fromHand = cards?.game.variant.fromHand
   const boardNeed = Math.max(3, typeof fromHand === 'number' ? 5 - fromHand : 0)
   // Хай/лоу (#227) — и мой лоу: «Флеш, старший туз · лоу 7-5-3-2-A»
-  const handOn = (board: Card[]) =>
-    cards && myCards
-      ? withLow(
-          bestHand(cards.game.variant, myCards, board).name,
-          cards.game.hiLo ? bestLow(cards.game.variant, myCards, board)?.name : null,
-        )
-      : null
+  // Сброс впереди (#388) — лучшая из тех, что останутся после него (keptCards, bestKept)
+  const kept = cards && myCards ? keptCards(table, meId, myCards) : []
+  const handOn = (board: Card[]) => {
+    if (!cards || !myCards) return null
+    const { hand: best, low } = bestKept(cards.game, kept, board)
+    return withLow(best.name, low?.name)
+  }
   // Бордов несколько (#337) — по каждому, коротко: «Б1: пара A · Б2: флеш»; хай/лоу — «Б1: пара A, лоу 7»
   const liveBoards = cards && boardsOf(cards) > 1 && cards.boards ? cards.boards : null
   const onBoard = (board: Card[]) => {
     if (!cards || !myCards) return ''
-    const low = cards.game.hiLo ? bestLow(cards.game.variant, myCards, board) : null
-    return `${shortHand(bestHand(cards.game.variant, myCards, board))}${low ? `, ${shortLow(low)}` : ''}`
+    const { hand: best, low } = bestKept(cards.game, kept, board)
+    return `${shortHand(best)}${low ? `, ${shortLow(low)}` : ''}`
   }
   const myHand =
     cards && myCards && mySeat && !mySeat.folded && cards.board.length >= boardNeed
@@ -479,6 +484,29 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
     bombNext: bombDue(table) !== null,
     bombMark: isHost && table.settings.bombPot && table.settings.format !== 'tournament' ? table.bombNext === true : null,
   }
+}
+
+// Какие руки у меня останутся (#388): сброса впереди нет — одна, мои карты; сброс впереди — все варианты без лишних
+// закрытых, а когда я уже ответил на паузе — ровно выбранная
+function keptCards(table: TableState, meId: string, mine: Card[]): Card[][] {
+  const cards = table.hand?.cards
+  const step = cards ? discardAhead(cards) : null
+  if (!cards || !step) return [mine]
+  const pick = table.cardPick
+  const answer = pick?.kind === 'discard' && pick.hand === table.hand?.number ? pick.answers[meId] : undefined
+  const gone = answer ? [answer] : combinations(closedOf(cards, meId), step.count)
+  return gone.map((g) => mine.filter((_, i) => !g.includes(i)))
+}
+
+// Лучшая рука на борде из оставшихся вариантов; лоу хай/лоу — тех же карт: обещать хай и лоу из разных нельзя.
+// Старшие равны — вариант с лоу получше
+function bestKept(game: GameDef, kept: Card[][], board: Card[]): { hand: Strength; low: LowResult | null } {
+  const all = kept.map((own) => ({ hand: bestHand(game.variant, own, board), low: game.hiLo ? bestLow(game.variant, own, board) : null }))
+  return all.reduce((best, x) => {
+    const d = compareHands(x.hand, best.hand)
+    const lower = x.low !== null && (best.low === null || compareLows(x.low, best.low) > 0)
+    return d > 0 || (d === 0 && lower) ? x : best
+  })
 }
 
 // Рука коротко (#337) — у своих карт по каждому борду игры, где места на полные названия нет: «пара 8», «две пары», «тройка Q»,
@@ -949,9 +977,10 @@ function splitOf(record: HandRecord, labels: string[]): string[] | null {
 }
 
 // Шансы каждого дошедшего до вскрытия в момент ва-банка — строкой; улица — та, где закрылись торги.
-// Хай/лоу (#227) — шансов нет: они считают только старшую руку
+// Хай/лоу (#227) — шансов нет: они считают только старшую руку. Игра со сбросом (#388) — тоже: что сбросят и что уже
+// сброшено, честно не посчитать
 function oddsLine(record: HandRecord): string | null {
-  if (record.game?.hiLo) return null
+  if (record.game?.hiLo || hasDiscard(record.game)) return null
   const odds = allInOdds(record)
   if (!odds) return null
   const players = odds.players.map((p) => `${p.name} ${p.percent}${NBSP}%`).join(', ')

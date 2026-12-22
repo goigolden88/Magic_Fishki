@@ -46,9 +46,15 @@ export type OwnGame = {
   // Открыть по желанию (#341, Р-127): в свой ход до действия — любые свои закрытые, всем и необратимо; в чужой ход
   // нельзя. Нет поля — нельзя; приложение до него описание с полем выбросило бы из копии — отсюда новые протокол и копия
   flipAny?: true
+  // Сброс (#388, как в Pineapple): после круга торгов after (1…число кругов − 1) каждый, кто в раздаче, сбрасывает
+  // закрытыми count своих закрытых — какие, выбирает сам за паузу выбора. Не вместе с reveal и flipAny: номера карт
+  // после сброса сдвигаются. Нет поля — сброса нет; приложение до него описание с полем выбросило бы из копии —
+  // отсюда новые протокол и копия
+  discard?: OwnDiscard
 }
 
 export type OwnReveal = { after: number; count: number }
+export type OwnDiscard = { after: number; count: number }
 
 // Квалификатор лоу в описании: 7, 9 или «без» (null); 8 — без поля
 export type OwnLowMax = 7 | 9 | null
@@ -74,8 +80,11 @@ export const OWN_GAMES_MAX = 8
 // Мест за столом — не больше, сколько бы карт ни хватало
 export const SEATS_MAX = 10
 
-const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny']
-const REVEAL_FIELDS = ['after', 'count']
+const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny', 'discard']
+const REVEAL_FIELDS = ['after', 'count'] // и у сброса (#388)
+// После сброса (#388) на руках — не меньше стольких карт, а вместе с картами стола — на пятёрку
+export const OWN_KEPT_MIN = 2
+const FIVE = 5
 
 export const HI_LO_DECK_ERROR = 'Хай/лоу — только с колодой 52: в 36 картах лоу не собрать'
 // Круги стола по порядку — имена кругов торгов после раздачи рук
@@ -140,8 +149,12 @@ export function ownGameError(x: unknown): string | null {
   }
   // Открыть по желанию (#341): только true — «нельзя» пишется без поля
   if (g.flipAny !== undefined && g.flipAny !== true) return `${name}: открыть по желанию — да или без поля`
-  // Карты стола — на каждый борд (#336): за стол должны сесть хотя бы двое
   const own = g as OwnGame
+  if (g.discard !== undefined) {
+    const error = discardError(own)
+    if (error) return `${name}: ${error}`
+  }
+  // Карты стола — на каждый борд (#336): за стол должны сесть хотя бы двое
   if (seatsFor(own) < 2) return `${name}: на 2 игроков с ${boardsOfOwn(own)} бордами карт не хватит`
   return null
 }
@@ -154,6 +167,28 @@ function revealError(r: unknown, rounds: number, closed: number): string | null 
   if (Object.keys(x).some((k) => !REVEAL_FIELDS.includes(k))) return 'открыть свои — после какого круга и сколько карт'
   if (!isInt(x.after) || x.after < 1 || x.after > rounds - 1) return `открыть свои — после круга торгов от 1 до ${rounds - 1}`
   if (!isInt(x.count) || x.count < 1 || x.count > closed) return `открыть свои — от 1 до ${closed} закрытых карт`
+  return null
+}
+
+// Сброс (#388): после круга торгов 1…rounds − 1, от одной карты и только закрытые; оставшихся должно хватить на игру.
+// Остальные поля описания уже проверены. Годится — null
+function discardError(g: OwnGame): string | null {
+  const d: unknown = g.discard
+  if (typeof d !== 'object' || d === null || Array.isArray(d)) return 'сброс — после какого круга и сколько карт'
+  const x = d as Record<string, unknown>
+  if (Object.keys(x).some((k) => !REVEAL_FIELDS.includes(k))) return 'сброс — после какого круга и сколько карт'
+  if (g.reveal !== undefined) return 'сброс — не вместе с «открыть свои»'
+  if (g.flipAny !== undefined) return 'сброс — не вместе с «открыть по желанию»'
+  const rounds = g.board.length + 1
+  if (!isInt(x.after) || x.after < 1 || x.after > rounds - 1) return `сброс — после круга торгов от 1 до ${rounds - 1}`
+  if (!isInt(x.count) || x.count < 1) return 'сброс — хотя бы одна карта'
+  const closed = g.hole - upOf(g)
+  if (x.count > closed) return `сбросить можно только закрытые карты — не больше ${closed}`
+  const left = g.hole - x.count
+  if (g.fromHand !== 'any' && left < g.fromHand) return `из руки ровно ${g.fromHand}, а после сброса на руках останется ${left}`
+  const board = boardTotal(g)
+  if (left + board < FIVE) return `после сброса на руках ${left} и на столе ${board} — на руку из ${FIVE} карт не хватит`
+  if (left < OWN_KEPT_MIN) return `после сброса на руках — не меньше ${OWN_KEPT_MIN} карт, а останется ${left}`
   return null
 }
 
@@ -191,11 +226,17 @@ export function ownGameDef(game: OwnGame): GameDef {
   const pre = preBoardOf(game)
   // Открытие (#340): шаг flip — в начале круга после круга торгов reveal.after, до его карт стола
   const reveal = game.reveal
+  // Сброс (#388): шаг discard — там же, первым в круге после discard.after
+  const discard = game.discard
   const rounds: GameRound[] = [
     { street: 'preflop', deal: [{ kind: 'hole', down: game.hole - up, up }, ...(pre > 0 ? [{ kind: 'board' as const, count: pre }] : [])] },
     ...game.board.map((count, i) => ({
       street: BOARD_STREETS[i],
-      deal: [...(reveal?.after === i + 1 ? [{ kind: 'flip' as const, count: reveal.count }] : []), { kind: 'board' as const, count }],
+      deal: [
+        ...(discard?.after === i + 1 ? [{ kind: 'discard' as const, count: discard.count }] : []),
+        ...(reveal?.after === i + 1 ? [{ kind: 'flip' as const, count: reveal.count }] : []),
+        { kind: 'board' as const, count },
+      ],
     })),
   ]
   const boards = boardsOfOwn(game)
@@ -211,7 +252,7 @@ export function ownGameDef(game: OwnGame): GameDef {
 }
 
 // Сколько мест за столом своей игры: игроки × карты на руках + карты стола × борды (#336) ≤ колода, но не больше
-// SEATS_MAX
+// SEATS_MAX. Со сбросом (#388) — по картам до него: сброшенные в колоду не возвращаются
 export function seatsFor(game: OwnGame): number {
   return Math.min(SEATS_MAX, Math.floor((game.deck - boardTotal(game) * boardsOfOwn(game)) / game.hole))
 }

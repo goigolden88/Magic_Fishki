@@ -45,9 +45,9 @@ export function keepHand(history: HistoryHand[], hand: HistoryHand | null): Hist
 
 // Что из записи видит игрок: закрытые карты взявшего банк без вскрытия и сбросивших (#278) — каждый только свои,
 // пока не показал; у сбросившего без показа на вскрытии (#279) — и рука, пятёрка, лоу (как прошлая раздача в viewFor,
-// recordFor). null — не вошедший
+// recordFor). Сброшенные шагом сброса (#388) — каждый только свои, и когда показали все. null — не вошедший
 export function handFor(hand: HistoryHand, playerId: string | null): HistoryHand {
-  if (!hand.record?.hidden) return hand
+  if (!hand.record || (!hand.record.hidden && !hand.record.discards)) return hand
   return { ...hand, record: recordFor(hand.record, playerId) }
 }
 

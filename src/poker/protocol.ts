@@ -86,7 +86,10 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 //      straddleNext (игрок за себя, ведущий за любого — playerId). Телефон до 44 'optional' счёл бы обязательным
 // 45 — рестраддл (#378, Р-135): settings.restraddle, в журнале раздачи — запись 'straddle' на каждое звено цепочки;
 //      straddleNext можно и у обязательного страддла с рестраддлом. Телефон до 45 показал бы только первое звено
-export const PROTOCOL_VERSION = 45
+// 46 — сброс (#388): у своей игры поле discard (settings.games), шаг discard в описании раздачи; пауза выбора карт
+//      (cardPick) — ещё и с kind 'discard', и при закрытых торгах (ва-банк); список сбросов в раздаче (cards.discards)
+//      и записи (record.discards) — чужие без самих карт. Телефон до 46 описание с discard не пропустил бы проверкой
+export const PROTOCOL_VERSION = 46
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 
@@ -184,8 +187,8 @@ export type ClientBody =
   | { type: 'runChoice'; times: number }
   // «Мак по выбору» (#286): решающий на паузе muckVote — «Показать» (show: true) или «Сбросить»; один раз
   | { type: 'muck'; show: boolean }
-  // Шаг выбора карт (#340): выбирающий на паузе cardPick — номера своих закрытых карт по порядку сдачи, ровно
-  // cardPick.count; один раз
+  // Шаг выбора карт (#340, #388): выбирающий на паузе cardPick — номера своих закрытых карт по порядку сдачи, ровно
+  // cardPick.count: открыть или сбросить (cardPick.kind); один раз
   | { type: 'pickCards'; cards: number[] }
 
 export type ClientMessage = ClientBody & { v: number }

@@ -192,7 +192,8 @@ function evaluateLow(five: Parsed[]): LowResult | null {
   return { cards: sorted.map((c) => c.card), value, name }
 }
 
-function combinations<T>(items: T[], k: number): T[][] {
+// Все наборы по k из items, порядок внутри набора — как в items
+export function combinations<T>(items: T[], k: number): T[][] {
   if (k === 0) return [[]]
   const out: T[][] = []
   for (let i = 0; i <= items.length - k; i++) {
