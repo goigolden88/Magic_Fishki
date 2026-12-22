@@ -7,6 +7,7 @@ import {
   betRoundsText,
   boardsText,
   discardHint,
+  drawsText,
   fromHandText,
   holeText,
   limitText,
@@ -21,8 +22,9 @@ import {
   type OwnLowChoice,
 } from './ownGameForm'
 import { bombPotRule } from './bombPot'
-import { formatNumber } from './format'
-import { boardsOfOwn, preBoardOf, upOf, type OwnGame } from '../poker/ownGame'
+import { formatNumber, pluralForm } from './format'
+import { DRAW_MS } from '../poker/cardPick'
+import { boardsOfOwn, DRAW_HOLE, preBoardOf, upOf, type OwnGame } from '../poker/ownGame'
 import { limitFor, ownGameOf, type Settings } from '../poker/table'
 
 export type GameRules = { title: string; lines: string[] }
@@ -57,6 +59,26 @@ export function hiLoRule(low: OwnLowChoice): string {
 export const RULE_NO_BOARD = 'Общих карт нет'
 export const RULE_OWN_FIVE = 'Рука — лучшие пять из своих карт'
 
+// Обмен (дро, #393, Р-143, Р-145): сколько раз, порядок, время каждому и что с колодой. turnSeconds — время стола на ход,
+// null — без него: тогда DRAW_MS
+export const RULE_DRAW_ORDER = `Меняют по очереди, первым — слева от кнопки: от 0 до ${DRAW_HOLE} своих карт на новые. Сколько сменили — видят все, какие — никто`
+export const RULE_DRAW_ALLIN = 'Все в олл-ине — обмены всё равно идут до последнего, потом вскрытие'
+export const RULE_DRAW_DECK = 'Колода кончилась — замешиваются сброшенные раньше'
+
+export function drawCountRule(draws: number): string {
+  const when = draws === 1 ? 'между ними' : 'после каждого круга, кроме последнего'
+  return `${betRoundsText(draws + 1)}, ${drawsText(draws)} — ${when}`
+}
+
+export function drawTimeRule(turnSeconds: number | null): string {
+  const s = turnSeconds ?? DRAW_MS / 1000
+  return `На обмен у каждого — ${s} ${pluralForm(s, 'секунда', 'секунды', 'секунд')}. Не ответил — карты остаются`
+}
+
+function drawRules(draws: number, turnSeconds: number | null): string[] {
+  return [drawCountRule(draws), RULE_DRAW_ORDER, drawTimeRule(turnSeconds), RULE_DRAW_ALLIN, RULE_DRAW_DECK]
+}
+
 // Стол холдема: флоп, тёрн, ривер. Кругов стола больше — пятые торги
 const HOLDEM_BOARD = [3, 1, 1]
 const HOLDEM_ROUNDS = HOLDEM_BOARD.length
@@ -76,7 +98,7 @@ function gameOnly(settings: Settings): GameRules | null {
   if (own) {
     // Готовая игра (#332) — её описание первой строкой, пока все поля как у неё (название — любое)
     const preset = ownPresetOf(own)
-    return { title: own.name, lines: [...(preset ? [preset.about] : []), ...ownRules(own, bb)] }
+    return { title: own.name, lines: [...(preset ? [preset.about] : []), ...ownRules(own, bb, settings.turnSeconds ?? null)] }
   }
   if (settings.game === 'omaha') {
     return { title: 'Омаха', lines: [`${holeText(4)} на руках`, fromHandLine(2, false), ...limitLines(settings, bb)] }
@@ -94,16 +116,17 @@ function limitLines(settings: Settings, bb: number | null): string[] {
 }
 
 // Своя игра: только то, что не как в холдеме; число мест — всегда (оно от карт игры). bb — для строки фикс-лимита
-// (в турнире — null)
-function ownRules(game: OwnGame, bb: number | null): string[] {
+// (в турнире — null), turnSeconds — для времени обмена
+function ownRules(game: OwnGame, bb: number | null, turnSeconds: number | null): string[] {
   const up = upOf(game)
   const lines: string[] = []
   if (game.hole !== 2 || up > 0) {
     lines.push(`${holeText(game.hole)} на руках${up > 0 ? `, ${openText(up)} — ${up === 1 ? 'её' : 'их'} видят все` : ''}`)
   }
   // «Любые» из двух карт — как в холдеме; из большего числа — сказать
-  const noBoard = ownKindOf(game) === 'noBoard'
-  if (noBoard) lines.push(RULE_NO_BOARD, betRoundsText(betRoundsOf(game)), RULE_OWN_FIVE)
+  const noBoard = ownKindOf(game) !== 'board'
+  if (game.draw !== undefined) lines.push(RULE_NO_BOARD, ...drawRules(game.draw, turnSeconds))
+  else if (noBoard) lines.push(RULE_NO_BOARD, betRoundsText(betRoundsOf(game)), RULE_OWN_FIVE)
   else if (game.fromHand !== 'any') lines.push(fromHandLine(game.fromHand, game.fromHand === 2))
   else if (game.hole !== 2) lines.push(`Рука — ${fromHandText('any')} и стола`)
   // Карта стола с руками — не больше одной (OWN_PRE_BOARD_MAX)

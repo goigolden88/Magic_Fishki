@@ -17,7 +17,7 @@ import {
   type Backup,
 } from './backup'
 import type { OwnChart } from './ownCharts'
-import { OWN_PRESETS, ownGameOf, ownKindOf, ownPresetOf } from './ownGameForm'
+import { canAddOwnGame, OWN_PRESETS, ownGameOf, ownKindOf, ownPresetOf } from './ownGameForm'
 import { QUICK_ROOM_DEFAULT } from './quickRoom'
 
 const NOW = '2026-10-14T19:00:00.000Z'
@@ -745,7 +745,7 @@ describe('файл-копия формата 8: свои игры', () => {
   })
 
   it('готовые игры с лоуболлом (#398) — в копии и обратно, и узнаются как готовые', () => {
-    const presets = OWN_PRESETS.filter((p) => p.form.lowball)
+    const presets = OWN_PRESETS.filter((p) => p.form.lowball && !p.form.draw)
     const backup = withGames(presets.map((p, i) => ownGameOf(p.form, `own-p${i}`)))
     const parsed = parse(backupText(backup))
     expect(parsed).toEqual({ ok: true, backup })
@@ -760,6 +760,29 @@ describe('файл-копия формата 8: свои игры', () => {
     const games = parsed.ok ? parsed.backup.ownGames : []
     expect(games.map((g) => ownPresetOf(g)?.form.name)).toEqual(['Пять карт', undefined])
     expect(games.map(ownKindOf)).toEqual(['noBoard', 'board'])
+  })
+
+  it('готовые дро (#393) — в копии и обратно, со своим видом; формат копии прежний', () => {
+    expect(BACKUP_FORMAT).toBe(22)
+    const backup = withGames(OWN_PRESETS.filter((p) => p.form.draw).map((p, i) => ownGameOf(p.form, `own-p${i}`)))
+    const parsed = parse(backupText(backup))
+    expect(parsed).toEqual({ ok: true, backup })
+    const games = parsed.ok ? parsed.backup.ownGames : []
+    expect(games.map((g) => ownPresetOf(g)?.form.name)).toEqual(['5-Card Draw', '2-7 Triple Draw'])
+    expect(games.map(ownKindOf)).toEqual(['draw', 'draw'])
+  })
+
+  it('шестнадцать своих игр (#393) — в копии и обратно все; слияние 16 + 16 ничего не выбрасывает', () => {
+    const many = (prefix: string) => Array.from({ length: 16 }, (_, i) => ownGame(`${prefix}${i}`, `${prefix}-${i}`))
+    const backup = withGames(many('a'))
+    const parsed = parse(backupText(backup))
+    expect(parsed).toEqual({ ok: true, backup })
+    expect(parsed.ok && parsed.backup.ownGames).toHaveLength(16)
+    const merged = mergeOwnGames(many('b'), many('a'))
+    expect(merged).toEqual([...many('b'), ...many('a')])
+    expect(canAddOwnGame(merged)).toBe(false)
+    // И новая копия с 32 играми — тоже целиком
+    expect(parse(backupText(withGames(merged)))).toEqual({ ok: true, backup: withGames(merged) })
   })
 
   it('копии форматов 8–13 со своими играми читаются как раньше', () => {

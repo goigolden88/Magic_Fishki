@@ -22,6 +22,7 @@ import {
   MAX_RUNS_CHOICES,
   MIX_SHARE_CHOICES,
   MUCK_CHOICES,
+  ownLeftOutNote,
   ownSeatsNote,
   pickLimit,
   roomGameChoice,
@@ -134,8 +135,10 @@ export function RoomFields(props: { form: RoomForm; players: number; own: OwnGam
   const game = formSettings(form.format)
   const cards = form.cards
   const variant = roomGameChoice(cards, form.variant, own)
-  // #225: мест меньше обычного — из-за какой своей игры
-  const seatsNote = ownSeatsNote(roomOwnGames({ cards, variant, mix: form.mix }, own))
+  // #225: мест меньше обычного — из-за какой своей игры; #393: своих игр больше, чем берёт стол, — кто не войдёт
+  const table = { cards, variant, mix: form.mix }
+  const seatsNote = ownSeatsNote(roomOwnGames(table, own))
+  const leftOutNote = ownLeftOutNote(table, own)
   return (
     <>
       <TableFields
@@ -180,6 +183,7 @@ export function RoomFields(props: { form: RoomForm; players: number; own: OwnGam
       />
       {/* #166: «Микс» — только карты на телефонах */}
       {cards === 'phones' && <MixFields mix={form.mix} onChange={(mix) => set({ mix })} />}
+      {leftOutNote && <p className="muted">{leftOutNote}</p>}
       {seatsNote && <p className="muted">{seatsNote}</p>}
       {/* #167: «Прогнать несколько раз» — только карты на телефонах, кэш и турнир */}
       {cards === 'phones' && (

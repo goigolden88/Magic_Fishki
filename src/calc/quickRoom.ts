@@ -175,13 +175,23 @@ export function roomGameChoice(cards: CardsMode, variant: GameChoice, own: OwnGa
   return cards === 'phones' && own.some((g) => g.id === variant.game) ? variant : DEFAULT_GAME
 }
 
-// Свои игры в комнату (#224, Р-85): только карты на телефонах; с «Миксом» — все свои (выбранная — первой), иначе —
-// выбранная. Выбранной уже нет на телефоне (own) — ни одной
+// Свои игры в комнату (#224, Р-85): только карты на телефонах; с «Миксом» — свои по порядку списка, выбранная — первой,
+// до OWN_GAMES_MAX (кто не вошёл — ownLeftOutNote); иначе — выбранная. Выбранной уже нет на телефоне (own) — ни одной
 export function roomOwnGames(c: Pick<RoomChoice, 'cards' | 'variant' | 'mix'>, own: OwnGame[]): OwnGame[] {
   if (c.cards !== 'phones') return []
   const chosen = isOwnGameId(c.variant.game) ? own.find((g) => g.id === c.variant.game) : undefined
   const mixed = c.mix ? own.filter((g) => g !== chosen) : []
   return [...(chosen ? [chosen] : []), ...mixed].slice(0, OWN_GAMES_MAX)
+}
+
+// Строка под «Миксом» (#393, Р-145), когда своих игр больше, чем берёт стол (OWN_GAMES_MAX): «За стол — 8 своих игр
+// из 11. Не войдут: „Razz“, „Омаха-6“, „Бадуги“»; входят все, «Микс» выключен или карты живые — null
+export function ownLeftOutNote(c: Pick<RoomChoice, 'cards' | 'variant' | 'mix'>, own: OwnGame[]): string | null {
+  if (!c.mix || c.cards !== 'phones') return null
+  const games = roomOwnGames(c, own)
+  const out = own.filter((g) => !games.includes(g))
+  if (out.length === 0) return null
+  return `За стол — ${games.length} своих игр из ${own.length}. Не войдут: ${out.map((g) => `„${g.name}“`).join(', ')}`
 }
 
 // Мест за столом — меньшее из обычного и того, на сколько хватит карт каждой своей игры (seatsFor)

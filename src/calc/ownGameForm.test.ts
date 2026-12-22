@@ -36,7 +36,13 @@ import {
   OWN_LIMIT_LABELS,
   OWN_LOW_LABELS,
   OWN_NO_CARDS_LABEL,
+  drawChoices,
+  OWN_DRAWS_HINT,
+  OWN_GAMES_SAVED_MAX,
+  OWN_PRESET_GROUPS,
   OWN_PRESETS,
+  type OwnPreset,
+  withDraws,
   OWN_ROUNDS_HINT,
   ownFormError,
   ownGameFormOf,
@@ -75,6 +81,12 @@ import {
 
 const OMAHA6: OwnGameForm = { name: 'Омаха-6', hole: 6, fromHand: 2, deck: 52, order: 'standard', board: [3, 1, 1], limit: 'pot' }
 
+function presetOf(name: string): OwnPreset {
+  const preset = OWN_PRESETS.find((p) => p.form.name === name)
+  if (!preset) throw new Error(`нет готовой игры «${name}»`)
+  return preset
+}
+
 describe('готовые игры (#332)', () => {
   it('состав и места: каждая проходит проверку описания', () => {
     const seats = OWN_PRESETS.map((p) => {
@@ -95,7 +107,20 @@ describe('готовые игры (#332)', () => {
       ['Холдем 2-7', 10],
       ['Омаха лоу', 10],
       ['Пять карт', 10],
+      ['5-Card Draw', 6],
+      ['2-7 Triple Draw', 6],
     ])
+  })
+
+  it('ряд — двумя группами с подписями (#393): все игры, каждая — раз, порядок прежний; дро — без общих карт', () => {
+    expect(OWN_PRESET_GROUPS.map(([title, games]) => [title, games.map((p) => p.form.name)])).toEqual([
+      [
+        'С общими картами',
+        ['Омаха-5', 'Омаха-6', 'Омаха хай/лоу', 'Big O', 'Шорт-дек', 'Куршевель', 'Pineapple', 'Crazy Pineapple', 'Irish', 'Холдем 2-7', 'Омаха лоу'],
+      ],
+      ['Без общих карт', ['Пять карт', '5-Card Draw', '2-7 Triple Draw']],
+    ])
+    expect(OWN_PRESET_GROUPS.flatMap(([, games]) => games)).toEqual(OWN_PRESETS)
   })
 
   it('поля — как в задаче', () => {
@@ -113,6 +138,8 @@ describe('готовые игры (#332)', () => {
       'Холдем 2-7': '2 карты, любые из руки · стол 3-1-1 · без лимита · лоуболл 2-7 · до 10 игроков',
       'Омаха лоу': '4 карты, ровно 2 из руки · стол 3-1-1 · пот-лимит · лоуболл A-5 · до 10 игроков',
       'Пять карт': '5 карт (2 открытые) · без общих карт · 2 круга торгов · без лимита · до 10 игроков',
+      '5-Card Draw': '5 карт · дро, 1 обмен · без лимита · до 6 игроков',
+      '2-7 Triple Draw': '5 карт · дро, 3 обмена · фикс-лимит · лоуболл 2-7 · до 6 игроков',
     })
   })
 
@@ -154,7 +181,7 @@ describe('готовые игры (#332)', () => {
   })
 
   it('игры с лоуболлом (#398) узнаются; другая шкала или старшая рука — другая игра', () => {
-    const [low27, lowA5] = OWN_PRESETS.filter((p) => p.form.lowball)
+    const [low27, lowA5] = OWN_PRESETS.filter((p) => p.form.lowball && !p.form.draw)
     for (const p of [low27, lowA5]) expect(ownPresetOf(ownGameOf({ ...p.form, name: 'Наша' }, 'own-x'))).toBe(p)
     expect(ownPresetOf(withLowball(low27.form, 'A-5'))).toBeNull()
     expect(ownPresetOf(withLowball(low27.form, null))).toBeNull()
@@ -265,13 +292,14 @@ describe('форма своей игры (#225)', () => {
       expect(OWN_KIND_LABELS).toEqual([
         ['board', 'С общими картами'],
         ['noBoard', 'Без общих карт'],
+        ['draw', 'Дро (обмен карт)'],
       ])
       expect(OWN_PRESETS.filter((p) => ownKindOf(p.form) === 'noBoard').map((p) => p.form.name)).toEqual(['Пять карт'])
       for (const board of [[3, 1, 1], [3, 0, 2], [0, 3], [3, 1, 1, 0]]) expect(ownKindOf({ board })).toBe('board')
       for (const board of [[0], [0, 0, 0, 0]]) expect(ownKindOf({ board })).toBe('noBoard')
       expect(ownKindOf({ board: [0, 0], preBoard: 1 })).toBe('board')
       // Сохранённая игра открывается со своим видом
-      const dry = OWN_PRESETS[OWN_PRESETS.length - 1].form
+      const dry = presetOf('Пять карт').form
       expect(ownKindOf(ownGameFormOf(ownGameOf(dry, 'own-x')))).toBe('noBoard')
       expect(ownKindOf(ownGameFormOf(ownGameOf(OMAHA6, 'own-x')))).toBe('board')
     })
@@ -374,12 +402,94 @@ describe('форма своей игры (#225)', () => {
     })
 
     it('«Пять карт» узнаётся; другой круг или число открытых — другая игра', () => {
-      const five = OWN_PRESETS[OWN_PRESETS.length - 1]
-      expect(five.form.name).toBe('Пять карт')
+      const five = presetOf('Пять карт')
       expect(ownPresetOf(ownGameOf({ ...five.form, name: 'Наша' }, 'own-x'))).toBe(five)
       expect(ownPresetOf(withBetRounds(five.form, 3))).toBeNull()
       expect(ownPresetOf({ ...five.form, up: 1 })).toBeNull()
       expect(ownPresetOf(withKind(five.form, 'noBoard', 'board'))).toBeNull()
+    })
+  })
+
+  describe('дро (#393, Р-145)', () => {
+    const base: OwnGameForm = { ...OWN_GAME_NEW, name: 'Наша' }
+    const KINDS = OWN_KIND_LABELS.map(([k]) => k)
+
+    it('вид — по обмену: сохранённая открывается со своим видом, прежние — с прежним', () => {
+      for (const p of OWN_PRESETS) {
+        const kind = p.form.draw ? 'draw' : p.form.name === 'Пять карт' ? 'noBoard' : 'board'
+        expect([p.form.name, ownKindOf(ownGameFormOf(ownGameOf(p.form, 'own-x')))]).toEqual([p.form.name, kind])
+      }
+      expect(ownKindOf({ board: [0, 0] })).toBe('noBoard')
+      expect(ownKindOf({ board: [0, 0], draw: 2 })).toBe('draw')
+    })
+
+    it('в дро: остаются название, лимит и кто берёт банк, остальное — как требует обмен', () => {
+      const from: OwnGameForm = {
+        ...base, hole: 7, up: 2, fromHand: 2, preBoard: 1, board: [2, 1], boards: 2, limit: 'pot', lowball: 'A-5', reveal: { after: 1, count: 1 }, flipAny: true,
+      }
+      const same = { hole: 5, up: 0, fromHand: 'any', deck: 52, order: 'standard', board: [0], draw: 1 }
+      expect(withKind(from, 'board', 'draw')).toEqual({ ...same, name: 'Наша', limit: 'pot', lowball: 'A-5' })
+      const short: OwnGameForm = { ...withDeck(base, 36), hole: 6, limit: 'fixed', board: [0, 0, 0], discard: { after: 1, count: 1 } }
+      expect(withKind(short, 'noBoard', 'draw')).toEqual({ ...same, name: 'Наша', limit: 'fixed' })
+      expect(withKind(withLowMax(withHiLo(base, true), 9), 'board', 'draw')).toEqual({ ...same, name: 'Наша', limit: 'nolimit' })
+      for (const form of [from, short]) expect(ownFormError(withKind(form, 'board', 'draw'), 'draw')).toBeNull()
+    })
+
+    it('из дро: к общим картам — стол 3-1-1, к игре без них — торгов столько же; обмена нет, имя и лимит те же', () => {
+      const triple = presetOf('2-7 Triple Draw').form
+      const board = withKind({ ...triple, name: 'Наша' }, 'draw', 'board')
+      expect(board).toEqual({ ...base, hole: 5, board: [3, 1, 1], limit: 'fixed', lowball: '2-7' })
+      expect(board).not.toHaveProperty('draw')
+      expect(ownFormError(board, 'board')).toBeNull()
+      const dry = withKind(triple, 'draw', 'noBoard')
+      expect(dry).not.toHaveProperty('draw')
+      expect(betRoundsOf(dry)).toBe(4)
+      expect(ownFormError(dry, 'noBoard')).toBeNull()
+    })
+
+    it('любой переход туда и обратно — вид тот, форма проходит проверку, имя и лимит целы', () => {
+      for (const a of KINDS) {
+        for (const b of KINDS) {
+          const from = withKind({ ...base, limit: 'pot' }, 'board', a)
+          const to = withKind(from, a, b)
+          expect([a, b, ownKindOf(to), ownFormError(to, b)]).toEqual([a, b, b, null])
+          const back = withKind(to, b, a)
+          expect([a, b, ownKindOf(back), ownFormError(back, a)]).toEqual([a, b, a, null])
+          expect(back).toMatchObject({ name: 'Наша', limit: 'pot' })
+        }
+      }
+    })
+
+    it('обменов — 1, 2, 3, торгов на один больше; любой лимит и кто берёт банк проходят проверку описания', () => {
+      expect(drawChoices()).toEqual([1, 2, 3])
+      expect(OWN_DRAWS_HINT).toBe('Торгов — на один больше, чем обменов')
+      expect(holeChoices('draw')).toEqual([5])
+      for (const n of drawChoices()) {
+        for (const [limit] of OWN_LIMIT_LABELS) {
+          for (const [win] of OWN_WIN_LABELS) {
+            const form = withLowball({ ...withDraws(withKind(base, 'board', 'draw'), n), limit }, win)
+            expect(form.draw).toBe(n)
+            expect(betRoundsOf(form)).toBe(n + 1)
+            expect(ownGameError(ownGameOf(form, 'own-x'))).toBeNull()
+          }
+        }
+      }
+      expect(ownFormError({ ...withKind(base, 'board', 'draw'), name: '' }, 'draw')?.field).toBe('name')
+    })
+
+    it('строки: «дро, 2 обмена», мест — до шести', () => {
+      const two = withDraws(withKind(base, 'board', 'draw'), 2)
+      expect(ownGameLine(two)).toBe('5 карт · дро, 2 обмена · без лимита · до 6 игроков')
+      expect(ownSeatsLine(two)).toBe('За столом — до 6 игроков')
+    })
+
+    it('готовые узнаются; другое число обменов, лимит или рука — другая игра', () => {
+      const [one, triple] = [presetOf('5-Card Draw'), presetOf('2-7 Triple Draw')]
+      for (const p of [one, triple]) expect(ownPresetOf(ownGameOf({ ...p.form, name: 'Наша' }, 'own-x'))).toBe(p)
+      expect(ownPresetOf(withKind(base, 'board', 'draw'))).toBe(one)
+      expect(ownPresetOf(withDraws(one.form, 2))).toBeNull()
+      expect(ownPresetOf({ ...triple.form, limit: 'pot' })).toBeNull()
+      expect(ownPresetOf(withLowball(triple.form, null))).toBeNull()
     })
   })
 
@@ -696,13 +806,19 @@ describe('форма своей игры (#225)', () => {
     )
   })
 
-  it('список: та же игра — на своём месте, новая — в конец, не больше восьми', () => {
+  it('список: та же игра — на своём месте, новая — в конец; на телефоне — не больше шестнадцати (#393)', () => {
     const a: OwnGame = { id: 'own-a', ...OMAHA6 }
     const b: OwnGame = { id: 'own-b', ...OMAHA6, name: 'Б' }
     expect(putOwnGame([a], b)).toEqual([a, b])
     expect(putOwnGame([a, b], { ...a, name: 'А2' })).toEqual([{ ...a, name: 'А2' }, b])
     expect(removeOwnGame([a, b], 'own-a')).toEqual([b])
-    expect(canAddOwnGame(Array(7).fill(a))).toBe(true)
-    expect(canAddOwnGame(Array(8).fill(a))).toBe(false)
+    expect(OWN_GAMES_SAVED_MAX).toBe(16)
+    expect(canAddOwnGame(Array(8).fill(a))).toBe(true)
+    expect(canAddOwnGame(Array(15).fill(a))).toBe(true)
+    expect(canAddOwnGame(Array(16).fill(a))).toBe(false)
+    // Из копии вышло больше — все на месте и правятся, новую не добавить
+    const many = Array.from({ length: 20 }, (_, i): OwnGame => ({ ...a, id: `own-${i}` }))
+    expect(canAddOwnGame(many)).toBe(false)
+    expect(putOwnGame(many, { ...many[19], name: 'Последняя' })).toHaveLength(20)
   })
 })

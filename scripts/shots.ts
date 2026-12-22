@@ -56,6 +56,8 @@
 // Без общих карт и пятый круг торгов (#391): комната своей игры — стол, «Ход раздачи», вскрытие (09w), с замером центра
 // стола; npm run shots -- bezstola. «Какая игра» в редакторе (#399): без общих карт и с ними, готовая «Пять карт» (05y) и её
 // правила за столом (09v-pyat-kart-pravila); npm run shots -- vid.
+// Дро в редакторе и шестнадцать своих игр (#393): готовые игры двумя группами, редактор дро, список (05z), форма комнаты
+// со строкой, кто за стол не войдёт (03i), правила за столом (09v-dro-pravila); npm run shots -- vid-dro.
 // Обмен карт (#400): шесть мест, мой и чужой черёд, ва-банк, «Ход раздачи» и история (09x); npm run shots -- dro.
 // «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
 // закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
@@ -1359,6 +1361,8 @@ async function ownGamesStep(d: Device): Promise<void> {
   })
   await screen('Свои игры: кто берёт банк', d.size, () => ownWinEditor(d))
   await screen('Свои игры: какая игра', d.size, () => ownKindEditor(d))
+  await screen('Свои игры: дро', d.size, () => ownDrawEditor(d))
+  await screen('Шестнадцать своих игр', d.size, () => ownManyGames(d))
   await screen('Новая комната: своя игра', d.size, async () => {
     await d.goto('#/poker')
     await d.waitText('Войти по ссылке')
@@ -1429,11 +1433,11 @@ async function ownKindEditor(d: Device): Promise<void> {
 
   await d.click('Добавить игру')
   await d.waitFor('.own-editor input')
-  same('вид новой игры', await buttons('Какая игра'), '+С общими картами, Без общих карт')
+  same('вид новой игры', await buttons('Какая игра'), '+С общими картами, Без общих карт, Дро (обмен карт)')
   await ownFieldClick(d, 'Готовые игры', 'Пять карт')
   await d.waitText('Общих карт нет: пять карт каждому, две из них видят все. Два круга ставок — и вскрытие')
   await d.waitText('За столом — до 10 игроков')
-  same('вид «Пяти карт»', await buttons('Какая игра'), 'С общими картами, +Без общих карт')
+  same('вид «Пяти карт»', await buttons('Какая игра'), 'С общими картами, +Без общих карт, Дро (обмен карт)')
   same('карт на руках', await buttons('Карт на руках'), '+5, 6, 7')
   same('кругов торгов', await buttons('Кругов торгов'), '+2, 3, 4, 5')
   const extra = (await legends()).filter((l) => tableOnly.includes(l))
@@ -1481,9 +1485,157 @@ async function ownKindEditor(d: Device): Promise<void> {
   await d.shot('05y-spisok', false)
   await d.eval(`([...document.querySelectorAll('.own-games button')].find((b) => b.innerText.startsWith('Пять карт')).click(), true)`)
   await d.waitFor('.own-editor input')
-  same('вид сохранённой игры', await buttons('Какая игра'), 'С общими картами, +Без общих карт')
+  same('вид сохранённой игры', await buttons('Какая игра'), 'С общими картами, +Без общих карт, Дро (обмен карт)')
   await ownEditorClick(d, 'Отмена')
   await d.waitText('Добавить игру')
+}
+
+// Дро в редакторе (#393, Р-145), «Настройки» открыты: готовая «5-Card Draw» — готовые игры двумя группами
+// (05z-gotovye), редактор целиком (05z-dro) — только группы дро; «2-7 Triple Draw» — три обмена (05z-obmenov); вид
+// туда и обратно — стол 3-1-1, название цело; сохранена — строка в списке (05z-spisok), открывается со своим видом
+async function ownDrawEditor(d: Device): Promise<void> {
+  const legends = () =>
+    d.eval<string>(`[...document.querySelectorAll('.own-editor legend')].map((l) => l.innerText.trim()).join(', ')`)
+  const chosen = (legend: string) =>
+    d.eval<string>(`[...document.querySelectorAll('.own-editor fieldset')].find((f) => f.querySelector('legend')?.innerText.trim() === ${JSON.stringify(legend)})?.querySelector('button[aria-pressed="true"]')?.innerText.trim() ?? '—'`)
+  const same = (what: string, got: string, want: string) => {
+    if (got !== want) throw new Error(`${what} — «${got}», а не «${want}»`)
+  }
+
+  await d.click('Добавить игру')
+  await d.waitFor('.own-editor input')
+  await ownFieldClick(d, 'Готовые игры', '5-Card Draw')
+  await d.waitText('Классика: пять карт, один обмен, два круга ставок')
+  await d.waitText('Торгов — на один больше, чем обменов')
+  await d.waitText('За столом — до 6 игроков')
+  same('группы дро', await legends(), 'Готовые игры, Какая игра, Карт на руках, Обменов, Лимит, Кто берёт банк')
+  same('вид', await chosen('Какая игра'), 'Дро (обмен карт)')
+  same('обменов', await chosen('Обменов'), '1')
+  same('лимит', await chosen('Лимит'), 'Без лимита')
+  await choicesFit(d, 'Свои игры: дро')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Готовые игры', '05z-gotovye')
+  await d.shot('05z-dro')
+
+  await ownFieldClick(d, 'Готовые игры', '2-7 Triple Draw')
+  await d.waitText('Три обмена и четыре круга ставок')
+  same('обменов', await chosen('Обменов'), '3')
+  same('лимит', await chosen('Лимит'), 'Фикс-лимит')
+  same('банк', await chosen('Кто берёт банк'), 'Младшая, 2-7')
+  await choicesFit(d, 'Свои игры: три обмена')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Обменов', '05z-obmenov')
+
+  await ownFieldClick(d, 'Какая игра', 'С общими картами')
+  same(
+    'стол после дро',
+    await d.eval<string>(`[...document.querySelectorAll('.own-editor .own-round')].map((r) => r.querySelector('button[aria-pressed="true"]')?.innerText.split('\\n')[0].trim() ?? '?').join('-')`),
+    '3-1-1',
+  )
+  same('название после дро', await d.eval<string>(`document.querySelector('.own-editor input').value`), '2-7 Triple Draw')
+  same('лимит после дро', await chosen('Лимит'), 'Фикс-лимит')
+  await ownFieldClick(d, 'Какая игра', 'Дро (обмен карт)')
+  same('обменов снова', await chosen('Обменов'), '1')
+  await ownFieldClick(d, 'Обменов', '3')
+  await d.eval(`(document.querySelector('.own-editor').requestSubmit(), true)`)
+  await d.waitText('5 карт · дро, 3 обмена · фикс-лимит · лоуболл 2-7 · до 6 игроков')
+  await noSideScroll(d, '.own-games')
+  await d.eval(`(document.querySelector('.own-games').scrollIntoView({ block: 'center' }), true)`)
+  await sleep(300)
+  await d.shot('05z-spisok', false)
+  await d.eval(`([...document.querySelectorAll('.own-games button')].find((b) => b.innerText.startsWith('2-7 Triple Draw')).click(), true)`)
+  await d.waitFor('.own-editor input')
+  same('вид сохранённой', await chosen('Какая игра'), 'Дро (обмен карт)')
+  await ownEditorClick(d, 'Отмена')
+  await d.waitText('Добавить игру')
+}
+
+// Шестнадцать своих игр (#393): список с неактивной «Добавить игру» (05z-16-igr); форма комнаты — кнопки всех
+// (03i-komnata-16-igr), с «Миксом» — кто за стол не войдёт (03i-ne-voidut), выбрана последняя — входит она, а не
+// другая (03i-vybrana-poslednyaya). Список телефона потом — прежний
+async function ownManyGames(d: Device): Promise<void> {
+  const KEY = 'fishki.poker.ownGames'
+  const before = await d.eval<string | null>(`localStorage.getItem('${KEY}')`)
+  const form = (
+    await runnerImport<Record<string, any>>(join(process.cwd(), 'src/calc/ownGameForm.ts'), { configFile: false, logLevel: 'silent' })
+  ).module
+  const forms = [
+    ...form.OWN_PRESETS.map((p: { form: Record<string, unknown> }) => p.form),
+    { ...form.OWN_GAME_NEW, name: 'Холдем друзей' },
+    { ...form.OWN_GAME_NEW, name: 'Пятничная с тремя', hole: 3 },
+  ]
+  const games = forms.map((f: Record<string, unknown>, i: number) => form.ownGameOf(f, `own-many${i}`))
+  if (games.length !== 16) throw new Error(`своих игр в сценарии ${games.length}, а не 16`)
+  await d.eval(`(localStorage.setItem('${KEY}', ${JSON.stringify(JSON.stringify(games))}), true)`)
+
+  await openSettings(d, 'Покер онлайн и стол')
+  await d.waitText('Не больше 16 своих игр')
+  const off = await d.eval<boolean>(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Добавить игру').disabled`)
+  if (!off) throw new Error('с шестнадцатью играми «Добавить игру» активна')
+  await noSideScroll(d, '.own-games')
+  await d.eval(`([...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Добавить игру').scrollIntoView({ block: 'center' }), true)`)
+  await sleep(300)
+  await d.shot('05z-16-igr', false)
+
+  const line = () =>
+    d.eval<string>(`[...document.querySelectorAll('p.muted')].map((p) => p.innerText.trim()).find((t) => t.startsWith('За стол — ')) ?? '—'`)
+  const lineShot = async (file: string) => {
+    await d.eval(`([...document.querySelectorAll('p.muted')].find((p) => p.innerText.startsWith('За стол — ')).scrollIntoView({ block: 'center' }), true)`)
+    await sleep(300)
+    await d.shot(file, false)
+  }
+  await d.goto('#/poker')
+  await d.waitText('Войти по ссылке')
+  await d.click('Настроить…')
+  await d.waitText('Новая комната')
+  await d.click('На телефонах')
+  await d.waitText('Пятничная с тремя')
+  if ((await line()) !== '—') throw new Error('без «Микса» — строка, кто не войдёт')
+  await d.click('Батон предлагает игру перед раздачей')
+  await d.waitText('За стол — 8 своих игр из 16. Не войдут: ')
+  if (!(await line()).includes('„Пятничная с тремя“')) throw new Error(`последняя игра без выбора вошла: ${await line()}`)
+  await choicesFit(d, 'Новая комната: шестнадцать своих игр')
+  await noSideScroll(d, 'main')
+  await d.shot('03i-komnata-16-igr')
+  await lineShot('03i-ne-voidut')
+  await d.click('Пятничная с тремя')
+  await sleep(200)
+  const last = await line()
+  if (last.includes('„Пятничная с тремя“') || !last.includes('„Crazy Pineapple“')) throw new Error(`выбрана последняя, а строка — ${last}`)
+  await lineShot('03i-vybrana-poslednyaya')
+  await d.click('Отмена')
+  await d.waitText('Сесть за стол')
+  await d.eval(`(${before === null ? `localStorage.removeItem('${KEY}')` : `localStorage.setItem('${KEY}', ${JSON.stringify(before)})`}, true)`)
+}
+
+// npm run shots -- vid-dro (#393): дро в редакторе, шестнадцать своих игр и карточка «Правила: 2-7 Triple Draw»
+// (09v-dro-pravila)
+async function ownDrawKindOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Дро в редакторе, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Свои игры: дро', size, async () => {
+      await openSettings(d, 'Покер онлайн и стол')
+      await ownDrawEditor(d)
+    })
+    await screen('Шестнадцать своих игр', size, () => ownManyGames(d))
+    await screen('Стол: правила дро', size, async () => {
+      const text = await rulesTable({ name: '2-7 Triple Draw', hole: 5, fromHand: 'any', limit: 'fixed', lowball: '2-7', board: [0, 0, 0], draw: 3 })
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.local', ${JSON.stringify(text)}), true)`)
+      await d.goto('#/poker/local')
+      await d.reload()
+      await d.waitFor('button.rules-line')
+      await sleep(1500) // раздача долетела
+      await d.eval(`(document.querySelector('button.rules-line').click(), true)`)
+      await d.waitText('Правила: 2-7 Triple Draw')
+      await d.waitText('Колода кончилась — замешиваются сброшенные раньше')
+      await noSideScroll(d, '.rules-pop')
+      await d.shot('09v-dro-pravila', false)
+    })
+  }
 }
 
 // npm run shots -- vid (#399): «Какая игра» в редакторе и карточка «Правила: Пять карт» (09v-pyat-kart-pravila)
@@ -2763,7 +2915,7 @@ async function noSideScroll(d: Device, what: string): Promise<void> {
   const widths = d.size.width < 600 ? [320, 360, 390] : [d.size.width]
   const bad: string[] = []
   for (const width of widths) {
-    if (width !== d.size.width) await d.setWidth(width)
+    if (widths.length > 1) await d.setWidth(width) // и 390 после 360: само окно не вернётся
     const r = await d.eval<string[]>(`(() => {
       const el = document.querySelector(${JSON.stringify(what)})
       if (!el) return ['нет на экране']
@@ -5641,7 +5793,9 @@ async function main(): Promise<void> {
     const onlyLowball = process.argv.includes('louboll') // npm run shots -- louboll: лоуболл — вскрытие (#390), редактор и правила (#398)
     const onlyNoBoard = process.argv.includes('bezstola') // npm run shots -- bezstola: без общих карт и пятый круг (#391)
     const onlyKind = process.argv.includes('vid') // npm run shots -- vid: «Какая игра» в редакторе и правила «Пяти карт» (#399)
+    const onlyDrawKind = process.argv.includes('vid-dro') // npm run shots -- vid-dro: дро в редакторе, шестнадцать своих игр (#393)
     const part =
+      onlyDrawKind ||
       onlyKind ||
       onlyNoBoard ||
       onlyLowball ||
@@ -5686,6 +5840,7 @@ async function main(): Promise<void> {
       onlyStraddle ||
       onlyOwnGames
     if (onlyKind) await ownKindOnly(cdp)
+    if (onlyDrawKind) await ownDrawKindOnly(cdp)
     if (onlyNoBoard) await noBoardOnly(cdp)
     if (onlyLowball) await lowballOnly(cdp)
     if (onlyLastLine) await lastLineOnly(cdp)

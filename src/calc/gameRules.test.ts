@@ -254,6 +254,27 @@ describe('правила игры за столом (#277)', () => {
     expect(gameRules(own({ hole: 5, board: [0, 0], reveal: { after: 2, count: 1 } }))?.lines.join()).toContain('После второго круга каждый открывает')
   })
 
+  it('дро (#393, Р-145): сколько обменов и торгов, порядок, время каждому, ва-банк и кончившаяся колода', () => {
+    const draw = (game: Partial<OwnGame>, table: Partial<Settings> = {}) => gameRules({ ...own({ hole: 5, ...game }), ...table })?.lines
+    expect(draw({ board: [0], draw: 1 })).toEqual([
+      about('5-Card Draw'),
+      '5 карт на руках',
+      'Общих карт нет',
+      '2 круга торгов, 1 обмен — между ними',
+      'Меняют по очереди, первым — слева от кнопки: от 0 до 5 своих карт на новые. Сколько сменили — видят все, какие — никто',
+      'На обмен у каждого — 30 секунд. Не ответил — карты остаются',
+      'Все в олл-ине — обмены всё равно идут до последнего, потом вскрытие',
+      'Колода кончилась — замешиваются сброшенные раньше',
+      'За столом — до 6 игроков',
+    ])
+    const triple = draw({ board: [0, 0, 0], draw: 3, limit: 'fixed', lowball: '2-7' }, { turnSeconds: 20 })
+    expect(triple?.[0]).toBe(about('2-7 Triple Draw'))
+    expect(triple).toContain('4 круга торгов, 3 обмена — после каждого круга, кроме последнего')
+    expect(triple).toContain('На обмен у каждого — 20 секунд. Не ответил — карты остаются')
+    expect(triple).toContain(RULE_FIXED(10))
+    expect(triple).toContain(lowballHint('2-7'))
+  })
+
   it('сохранённая готовая игра (#332): первая строка — её описание; переименовали — остаётся, сменили поле — нет', () => {
     for (const preset of OWN_PRESETS) {
       const game = ownGameOfForm(preset.form, 'own-saved')
