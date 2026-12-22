@@ -48,8 +48,9 @@ export function readHand(hand: Hand): HandRead {
   let level = 0
   const moves: Move[] = []
   for (const e of hand.log) {
-    // Страддл (#222) — у ботов его нет (форма не предлагает); запись пропускается, как анте
-    if (e.type === 'ante' || e.type === 'straddle') {
+    // Страддл (#222) — у ботов его нет (форма не предлагает); запись пропускается, как анте. Bring-in (#397) — тоже: своих
+    // игр боты не знают
+    if (e.type === 'ante' || e.type === 'straddle' || e.type === 'bringin') {
       pot += e.bet
       continue
     }

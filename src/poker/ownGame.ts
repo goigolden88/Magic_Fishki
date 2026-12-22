@@ -68,6 +68,10 @@ export type OwnGame = {
   // STUD_SEATS_MAX. Нет поля — все свои сразу; приложение до него описание с полем выбросило бы из копии — отсюда новые
   // протокол и копия
   stud?: OwnStud
+  // Порядок стада как в казино (#397, Р-151): блайндов нет, все ставят анте, первую ставку обязана сделать младшая открытая
+  // карта (bring-in), дальше первой говорит лучшая открытая рука. Только у стада и только с фикс-лимитом. Нет поля — «от
+  // кнопки», с блайндами; приложение до него описание с полем выбросило бы из копии — отсюда новые протокол и копия
+  bringIn?: true
 }
 
 export type OwnDraws = 1 | 2 | 3
@@ -119,7 +123,7 @@ export const STUD_SEATS_MAX = 7
 // Открытых карт у стада — всегда столько, у обоих видов
 export const STUD_UP = 4
 
-const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny', 'discard', 'lowball', 'draw', 'stud']
+const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny', 'discard', 'lowball', 'draw', 'stud', 'bringIn']
 const REVEAL_FIELDS = ['after', 'count'] // и у сброса (#388)
 // После сброса (#388) на руках — не меньше стольких карт, а вместе с картами стола — на пятёрку
 export const OWN_KEPT_MIN = 2
@@ -186,6 +190,12 @@ export function ownGameError(x: unknown): string | null {
   if (g.stud !== undefined) {
     const error = studError(g as OwnGame)
     if (error) return `${name}: ${error}`
+  }
+  // Bring-in (#397): только true — «от кнопки» пишется без поля
+  if (g.bringIn !== undefined) {
+    if (g.bringIn !== true) return `${name}: bring-in — да или без поля`
+    if (g.stud === undefined) return `${name}: bring-in — только у стада: его ставит младшая открытая карта`
+    if (g.limit !== 'fixed') return `${name}: bring-in — только с фикс-лимитом`
   }
   // Обмен (#392) — раньше остального: его границы уже, и строка — о нём
   if (g.draw !== undefined) {
@@ -364,6 +374,7 @@ export function ownGameDef(game: OwnGame): GameDef {
     ...(game.hiLo ? { hiLo: true as const } : {}),
     ...(boards > 1 ? { boards } : {}),
     ...(game.flipAny ? { flipAny: true as const } : {}),
+    ...(game.bringIn ? { bringIn: true as const } : {}),
   }
 }
 

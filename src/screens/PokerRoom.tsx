@@ -1264,7 +1264,7 @@ function HistoryBody({ view: v, trainer }: { view: HistoryHandView; trainer: str
       <ul className="list history-seats">
         {v.players.map((p, i) => (
           <li key={i} className={i === v.meIndex ? 'row history-me' : 'row'}>
-            <span className="history-pos">{v.positions[i]}</span>
+            {v.positions[i] && <span className="history-pos">{v.positions[i]}</span>}
             <span className="grow">{p.name}</span>
             <span className="num muted">{formatNumber(v.chips[i])}</span>
           </li>
@@ -1526,7 +1526,7 @@ export function HandHistory(props: {
                           {item.cooler && <span className="history-cooler">кулер</span>}
                           {item.bomb && <span className="history-bomb">бомб-пот</span>}
                           {item.mine?.cards && <CardRow cards={item.mine.cards} size="small" />}
-                          {item.mine && <span className="history-pos">{item.mine.position}</span>}
+                          {item.mine?.position && <span className="history-pos">{item.mine.position}</span>}
                           {item.mine && <NetText mine={item.mine} />}
                           {item.board.length > 0 && <CardRow cards={item.board} size="small" />}
                           {item.more?.map((board, k) => <CardRow key={k} cards={board} size="small" />)}

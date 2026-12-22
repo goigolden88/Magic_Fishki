@@ -5,6 +5,7 @@
 // сообщениями и поднимает снова. Время — параметром now (мс), не из часов.
 // Карты на телефонах (Р-23): колоду тасует сервер и подаёт в handle; после торгов банки
 // раздаются сами по силе руки; каждому телефону — свой вид стола (viewFor)
+import { bringInSize, isBringIn } from './bringIn'
 import { bestHand, bestLow, lowWinners, winners as bestHands, type Card } from './cards'
 // Время докрутки улицы на экране (#384) — только константа анимации; правила стола анимацию не знают
 import { STREET_TOTAL_MS } from '../calc/dealAnimation'
@@ -33,7 +34,7 @@ import {
   type Reveal,
 } from './game'
 import { closedOf, defaultPick, DRAW_MS, DRAW_NOT_TURN, DRAW_OTHER, PICK_MS, PICK_WAIT, pickError, type CardPick } from './cardPick'
-import { act, awardPots, awardRuns, dealOrder, dealStreet, discardWaits, pickAhead, picking, pickWaits, startHand, utgOf, type Hand, type HandLogEntry, type StraddleStart } from './hand'
+import { act, awardPots, awardRuns, bringInDue, dealOrder, dealStreet, discardWaits, pickAhead, picking, pickWaits, startHand, utgOf, type Hand, type HandLogEntry, type StraddleStart } from './hand'
 import { addHand, type Hud } from './hud'
 import { isOwnGameId, ownGameDef, ownGamesError, type OwnGame, type TableGameId } from './ownGame'
 import { isMixShare, MIX_VOTE_MS, mixPasses, type MixResult, type MixShare, type MixVote } from './mix'
@@ -236,6 +237,12 @@ export function limitFor(settings: Settings): Limit {
 export function ownGameOf(settings: Settings): OwnGame | null {
   const id = settings.game
   return isOwnGameId(id) ? (settings.games?.find((g) => g.id === id) ?? null) : null
+}
+
+// За столом идёт игра без блайндов — стад с bring-in (#397, Р-151): большого блайнда нет, поэтому вернувшемуся ждать и
+// ставить нечего, а отметки «Отойду перед своим BB», «Поставить BB» и страддла ждут игры с блайндами («Микс»)
+function noBlinds(settings: Settings): boolean {
+  return isBringIn(ownGameOf(settings))
 }
 
 // Встроенная игра стола; своя — холдем (до неё не доходит: settingsError не пускает чужой id)
@@ -652,16 +659,18 @@ function autoAway(state: TableState): string | null {
 }
 
 // Кого сдают в следующей раздаче, не считая «ждущих свой BB» (#323): кэш — с фишками и не пропускают;
-// турнир — все с фишками, и отошедшие
+// турнир — все с фишками, и отошедшие. Игра без блайндов (#397) — и «ждущие свой BB»: его там не бывает
 export function dealtNext(state: TableState): TablePlayer[] {
   const tournament = state.settings.format === 'tournament'
-  return state.players.filter((p) => p.chips > 0 && (tournament || !p.sittingOut))
+  const waiters = noBlinds(state.settings)
+  return state.players.filter((p) => p.chips > 0 && (tournament || !p.sittingOut || (waiters && p.waitBB === true)))
 }
 
 // Кэш (#323): вернуться в раздачи — с выбором «Поставить BB и играть» или «Ждать свой BB»: игрок пропускает,
-// с тех пор как встал, сдана хотя бы одна раздача, а играют без него хотя бы двое. Иначе (и в турнире) — сразу
+// с тех пор как встал, сдана хотя бы одна раздача, а играют без него хотя бы двое. Иначе (и в турнире, и пока идёт игра
+// без блайндов, #397) — сразу
 export function returnOwesBB(state: TableState, playerId: string): boolean {
-  if (state.settings.format === 'tournament') return false
+  if (state.settings.format === 'tournament' || noBlinds(state.settings)) return false
   const p = state.players.find((x) => x.id === playerId)
   if (!p?.sittingOut || typeof p.outAt !== 'number' || state.handCount <= p.outAt) return false
   return dealtNext(state).filter((x) => x.id !== playerId).length >= 2
@@ -754,7 +763,8 @@ export function showdownPause(hand: Hand, mode: Exclude<AutoStart, 'off'>): numb
 function autoReady(state: TableState): boolean {
   const ended = typeof state.tournament?.endedAt === 'number'
   const playing = dealtNext(state)
-  const someone = playing.some((p) => !p.sittingOut)
+  // Отошедшие среди сдаваемых бывают только в турнире; в кэше пропуск — это «ждущий свой BB» в игре без блайндов (#397)
+  const someone = playing.some((p) => !p.sittingOut || p.waitBB)
   const voting = Boolean(state.mixVote) || Boolean(state.muckVote) || Boolean(state.dealVote)
   return !state.hand && !state.paused && !voting && state.handCount > 0 && !ended && !alone(state) && playing.length >= 2 && someone
 }
@@ -1136,20 +1146,22 @@ function start(state: TableState, deck: Card[] | undefined, now: number): string
   for (const p of leaving) goOut(state, p)
   for (const p of joining) comeBack(p)
   // «Поставить BB и играть» — ставит в этой раздаче; кому BB и так выпал — без лишнего. Бомб-пот — долг остаётся
-  // на следующую обычную
-  const posts = bomb ? [] : playing.filter((p) => p.postBB).map((p) => p.id)
-  if (!bomb) for (const p of playing) delete p.postBB
+  // на следующую обычную; игра без блайндов (#397) — на следующую с блайндами
+  const blinds = !bomb && !noBlinds(state.settings)
+  const posts = blinds ? playing.filter((p) => p.postBB).map((p) => p.id) : []
+  if (blinds) for (const p of playing) delete p.postBB
   state.handCount++
   if (state.bombNext) delete state.bombNext
   // Докрутка прошлой (#297) — только до начала следующей: колода та же по составу, её карт в ходе раздачи телефону не слать
   if (state.lastHand) delete state.lastHand.runout
   const { sb, bb, ante } = blindsNow(state, now)
   // Страддл (#377, Р-135): обязательный — у каждого UTG; по желанию — если UTG отметил. В обычной раздаче отметка UTG
-  // снята, поставил он или нет (шанс этой прошёл); вдвоём UTG нет, бомб-пот — отметки ждут следующей обычной
+  // снята, поставил он или нет (шанс этой прошёл); вдвоём UTG нет, бомб-пот — отметки ждут следующей обычной, игра без
+  // блайндов (#397) — следующей с блайндами
   // Рестраддл (#378): звенья 2 и дальше — по отметкам; поставивший звено — без отметки, до кого цепочка не дошла
   // (или оборвалась на нём из-за фишек) — с отметкой. Обязательный с рестраддлом: UTG ставит сам, его отметка — на
   // звенья, она остаётся
-  const utg = n >= 3 && !bomb ? playing[utgOf(n, button)] : undefined
+  const utg = n >= 3 && blinds ? playing[utgOf(n, button)] : undefined
   const cash = state.settings.format !== 'tournament'
   const mode = cash ? (state.settings.straddle ?? false) : false
   const straddle: StraddleStart =
@@ -1200,13 +1212,16 @@ function bigBlindOf(state: TableState, playing: TablePlayer[]): TablePlayer {
 // Кто играет новую раздачу, по местам (dealtNext). Кэш (#323): BB выпал отметившему «Отойду перед своим BB» —
 // он встаёт (leaving), BB — следующему играющему по кругу, и так, пока BB не у неотмеченного; «ждущий свой BB», кому
 // с ним за столом BB выпал бы, — в раздаче (joining), такой один. Меньше двоих — playing короче двух: раздачи нет.
-// Бомб-пот (bomb, #338): BB нет — играют все сдаваемые, отметки ждут обычной раздачи
+// Бомб-пот (bomb, #338): BB нет — играют все сдаваемые, отметки ждут обычной раздачи. Игра без блайндов (#397) — так же, и
+// «ждущие свой BB» — сразу в раздаче, без долга: иначе за столом без «Микса» они ждали бы вечно
 function whoPlays(state: TableState, bomb = false): { playing: TablePlayer[]; leaving: TablePlayer[]; joining: TablePlayer[] } {
   const bySeat = (list: TablePlayer[]) => [...list].sort((a, b) => a.seat - b.seat)
   let playing = bySeat(dealtNext(state))
   const leaving: TablePlayer[] = []
   const joining: TablePlayer[] = []
-  if (state.settings.format === 'tournament' || bomb) return { playing, leaving, joining }
+  if (state.settings.format === 'tournament') return { playing, leaving, joining }
+  if (noBlinds(state.settings)) return { playing, leaving, joining: playing.filter((p) => p.sittingOut) }
+  if (bomb) return { playing, leaving, joining }
   const waiters = bySeat(state.players.filter((p) => p.chips > 0 && p.sittingOut && p.waitBB))
   while (playing.length >= 2) {
     const bb = bigBlindOf(state, playing)
@@ -1445,6 +1460,8 @@ function skip(state: TableState): string | null {
   if (hand && (picking(hand) || pickWaits(hand))) return PICK_WAIT
   if (!hand || hand.toAct === -1) return 'Нет хода, который можно пропустить'
   const seat = hand.seats[hand.toAct]
+  // Обязанный поставить bring-in (#397) ни пасовать, ни чекнуть не может — bring-in ставится за него
+  if (bringInDue(hand) !== null) return act(hand, seat.id, { type: 'bringin' })
   return act(hand, seat.id, { type: seat.bet < hand.currentBet ? 'fold' : 'check' })
 }
 
@@ -1770,16 +1787,17 @@ export function showdownOrder(hand: Hand): string[] {
 }
 
 // Последний, кто поднял ставку круга на последнем круге торгов (ставка, повышение, олл-ин выше ставки);
-// не было — null. Анте и взнос бомб-пота (#338) — не ход; страддл — ставка вслепую, как блайнд
+// не было — null. Анте и взнос бомб-пота (#338) — не ход; страддл — ставка вслепую, как блайнд. Bring-in (#397) — тоже
+// вынужденная: ставка круга после него — полный bring-in, хоть он и вышел коротким, а дополнение до полной — ставка
 function lastAggressor(hand: Hand): string | null {
   const moves = hand.log.filter((e) => e.type !== 'ante')
   const street = moves.at(-1)?.street
-  let max = street === 'preflop' ? hand.bb : 0
+  let max = street === 'preflop' && !isBringIn(hand.cards?.game) ? hand.bb : 0
   let who: string | null = null
   for (const e of moves) {
     if (e.street !== street) continue
     if ((e.type === 'raise' || e.type === 'allin') && e.bet > max) who = e.playerId
-    max = Math.max(max, e.bet)
+    max = Math.max(max, e.type === 'bringin' ? bringInSize(hand.sb, hand.bb) : e.bet)
   }
   return who
 }
@@ -2292,7 +2310,7 @@ function isInt(x: unknown): x is number {
 function isAction(a: unknown): a is BetAction {
   if (!isRecord(a)) return false
   if (a.type === 'raise') return typeof a.to === 'number'
-  return a.type === 'fold' || a.type === 'check' || a.type === 'call' || a.type === 'allin'
+  return a.type === 'fold' || a.type === 'check' || a.type === 'call' || a.type === 'allin' || a.type === 'bringin'
 }
 
 function isPositiveInt(x: unknown): x is number {

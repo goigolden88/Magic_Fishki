@@ -3,6 +3,7 @@
 // отметит победителя каждого банка (awardPots). Карты на телефонах (cards) — сдаются
 // по описанию игры перед каждым кругом торгов; банки после торгов раздаёт table.ts.
 // Функции меняют переданную раздачу; копию состояния делает table.ts (handle)
+import { bestOpen, bringInAnte, bringInPayer, bringInSize, isBringIn } from './bringIn'
 import type { Card } from './cards'
 import { PICK_WAIT } from './cardPick'
 import { dealRound, discardAhead, discardStep, drawStep, newCards, type DealStep, type GameDef, type HandCards, type Limit } from './game'
@@ -35,7 +36,9 @@ export type HandSeat = {
 // 'ante' — анте в начале раздачи (#78) и взнос бомб-пота (#338): bet — сколько поставил в банк, ставкой круга оно не считается.
 // 'straddle' — страддл UTG после блайндов (#222): bet — его ставка круга, 2 ББ; рестраддл (#378) — запись на каждое
 // звено цепочки по порядку, bet — сумма звена (4, 8, 16 ББ…).
-// 'post' — BB вслепую вернувшегося в кэш (#323, «Поставить BB и играть»), после блайндов: bet — его ставка круга, ББ
+// 'post' — BB вслепую вернувшегося в кэш (#323, «Поставить BB и играть»), после блайндов: bet — его ставка круга, ББ.
+// 'bringin' — bring-in стада (#397): ход младшей открытой карты, но ставка вынужденная — не вход и не рейз; bet — сколько
+// поставил (фишек не хватило — меньше bringInSize, а уравнивать остальным всё равно полный)
 export type HandLogEntry = {
   street: Street
   playerId: string
@@ -120,14 +123,14 @@ export type StraddleStart = boolean | { forced: boolean; restraddle: boolean; ma
 // доставляют свою ставку круга до ББ вслепую (не хватает — олл-ин тем, что есть), это не ход: в свой ход
 // без повышения — чек. Кому выпал BB — ничего сверх.
 // bomb — бомб-пот (#338, Р-126), взнос с каждого в фишках (0 — обычная раздача): см. startBomb; ante, straddle
-// и posts тогда не смотрятся
+// и posts тогда не смотрятся. Игра с bring-in (#397) — см. startBringIn; straddle и posts тоже не смотрятся
 export function startHand(
   number: number,
   seats: StartSeat[],
   button: number,
   sb: number,
   bb: number,
-  deal?: { game: GameDef; deck: Card[]; boards?: number },
+  deal?: Deal,
   ante = 0,
   limit: Limit = 'nolimit',
   straddle: StraddleStart = false,
@@ -161,22 +164,12 @@ export function startHand(
   if (limit !== 'nolimit') hand.limit = limit
   if (limit === 'fixed') hand.raises = 1 // BB — ставка круга
   if (bomb > 0) return startBomb(hand, bomb, deal)
+  if (deal && isBringIn(deal.game)) return startBringIn(hand, bringInAnte(ante, bb), deal)
   if (ante > 0) {
     hand.ante = ante
-    // Анте — только в банк: вложено за раздачу, но не ставка круга (иначе засчитается в колл
-    // большого блайнда). Не хватает — олл-ин на остаток, как с блайндами
-    for (const s of hand.seats) {
-      const amount = Math.min(ante, s.chips)
-      s.chips -= amount
-      s.committed += amount
-      if (s.chips === 0) s.allIn = true
-      hand.log.push({ street: 'preflop', playerId: s.id, type: 'ante', bet: amount, allIn: s.allIn })
-    }
+    putAntes(hand, ante)
   }
-  if (deal) {
-    hand.cards = newCards(deal.game, deal.deck, seats.map((s) => s.id), deal.boards)
-    dealRound(hand.cards, dealOrder(hand))
-  }
+  dealFirst(hand, deal)
   const n = seats.length
   // Хедз-ап: кнопка ставит малый блайнд и ходит первой до флопа
   const sbIndex = n === 2 ? button : (button + 1) % n
@@ -230,23 +223,83 @@ export function startHand(
 // его торги пропускаются: сразу следующий круг стола, ход — от первого после кнопки (nextStreet). Торговаться
 // некому (все или все, кроме одного, в олл-ине взносом) — торги закрыты: непокрытая часть взноса — назад, стол
 // досдаёт table.ts. hand.bb остаётся мерой ставок: минимальный рейз, размер круга фикс-лимита
-function startBomb(hand: Hand, bomb: number, deal: { game: GameDef; deck: Card[]; boards?: number } | undefined): Hand {
+function startBomb(hand: Hand, bomb: number, deal: Deal | undefined): Hand {
   hand.bomb = bomb
+  putAntes(hand, bomb)
+  dealFirst(hand, deal)
+  hand.currentBet = 0
+  hand.fullBet = 0
+  nextStreet(hand)
+  return hand
+}
+
+type Deal = { game: GameDef; deck: Card[]; boards?: number }
+
+// Анте или взнос бомб-пота с каждого — только в банк: вложено за раздачу, но не ставка круга (иначе засчитается в колл
+// большого блайнда). Не хватает — олл-ин на остаток, как с блайндами
+function putAntes(hand: Hand, ante: number): void {
   for (const s of hand.seats) {
-    const amount = Math.min(bomb, s.chips)
+    const amount = Math.min(ante, s.chips)
     s.chips -= amount
     s.committed += amount
     if (s.chips === 0) s.allIn = true
     hand.log.push({ street: 'preflop', playerId: s.id, type: 'ante', bet: amount, allIn: s.allIn })
   }
-  if (deal) {
-    hand.cards = newCards(deal.game, deal.deck, hand.seats.map((s) => s.id), deal.boards)
-    dealRound(hand.cards, dealOrder(hand))
-  }
+}
+
+// Карты первого круга описания; живые карты — ничего
+function dealFirst(hand: Hand, deal: Deal | undefined): void {
+  if (!deal) return
+  hand.cards = newCards(deal.game, deal.deck, hand.seats.map((s) => s.id), deal.boards)
+  dealRound(hand.cards, dealOrder(hand))
+}
+
+// Стад с bring-in (#397, Р-151): анте с каждого, блайндов, страддла и BB вслепую нет. Первым ходит плательщик — по открытой
+// карте, поэтому сдача раньше выбора ходящего; до его хода ставки круга нет. Кнопка остаётся: по ней сдают и ею ломают
+// ничьи. С фишками меньше двух — bring-in нет, торги закрыты: карты досдаёт table.ts
+function startBringIn(hand: Hand, ante: number, deal: Deal): Hand {
+  hand.ante = ante
+  putAntes(hand, ante)
+  dealFirst(hand, deal)
   hand.currentBet = 0
   hand.fullBet = 0
-  nextStreet(hand)
+  hand.raises = 0
+  const ids = hand.seats.filter(canAct).map((s) => s.id)
+  if (ids.length < 2) nextStreet(hand)
+  else hand.toAct = hand.seats.findIndex((s) => s.id === bringInPayer(hand.cards as HandCards, ids))
   return hand
+}
+
+// Ход плательщика bring-in (#397): сколько он обязан поставить (фишек меньше — всё, что есть); уже поставил, не такая игра
+// или бомб-пот — null. В журнале до него — только анте
+export function bringInDue(hand: Hand): number | null {
+  if (!isBringIn(hand.cards?.game) || hand.bomb || hand.stage !== 'preflop' || hand.toAct === -1) return null
+  if (hand.log.some((e) => e.type !== 'ante')) return null
+  return Math.min(bringInSize(hand.sb, hand.bb), hand.seats[hand.toAct].chips)
+}
+
+// Плательщик: bring-in (due) или сразу полная ставка — большой блайнд; олл-ин между ними — неполный. Пас и чек — отказ.
+// Остальным уравнивать полный bring-in, хоть он и вышел коротким, — как с коротким большим блайндом. Неполная ставка:
+// fullBet и raises — 0, поэтому дополнение — ровно до большого блайнда и в три повышения не идёт. Большой блайнд 1 —
+// bring-in и есть полная ставка. Вид записи в журнале или { error }
+function payBringIn(hand: Hand, seat: HandSeat, action: BetAction, due: number): { type: HandLogEntry['type'] } | { error: string } {
+  if (action.type === 'fold' || action.type === 'check' || action.type === 'call') {
+    const full = Math.min(hand.bb, seat.chips)
+    return { error: `Ставить обязана ваша открытая карта: ${full > due ? `bring-in ${due} или сразу ${full}` : due} — ни паса, ни чека` }
+  }
+  const to = action.type === 'raise' ? action.to : action.type === 'allin' ? seat.chips : due
+  if (to !== due) {
+    const error = raise(hand, seat, to)
+    return error ? { error } : { type: action.type }
+  }
+  put(seat, due)
+  const size = bringInSize(hand.sb, hand.bb)
+  hand.currentBet = size
+  if (size >= hand.bb) {
+    hand.fullBet = size
+    hand.raises = 1
+  }
+  return { type: 'bringin' }
 }
 
 // Ход игрока. Ошибка — строка с причиной (раздача тогда не тронута), иначе null
@@ -258,7 +311,13 @@ export function act(hand: Hand, playerId: string, action: BetAction): string | n
   if (index !== hand.toAct) return 'Сейчас не ваш ход'
   const seat = hand.seats[index]
   const toCall = hand.currentBet - seat.bet
-  switch (action.type) {
+  const due = bringInDue(hand)
+  let type: HandLogEntry['type'] = action.type
+  if (due !== null) {
+    const paid = payBringIn(hand, seat, action, due)
+    if ('error' in paid) return paid.error
+    type = paid.type
+  } else switch (action.type) {
     case 'fold':
       seat.folded = true
       break
@@ -283,12 +342,14 @@ export function act(hand: Hand, playerId: string, action: BetAction): string | n
       }
       break
     }
+    case 'bringin':
+      return 'Bring-in сейчас не ставят'
     default:
       return 'Неизвестный ход — обновите приложение'
   }
   seat.acted = true
   seat.actedAt = hand.currentBet
-  hand.log.push({ street: hand.stage, playerId, type: action.type, bet: seat.bet, allIn: seat.allIn })
+  hand.log.push({ street: hand.stage, playerId, type, bet: seat.bet, allIn: seat.allIn })
   proceed(hand, (index + 1) % hand.seats.length)
   return null
 }
@@ -504,7 +565,18 @@ export function dealStreet(hand: Hand, picks?: Record<string, number[]>): void {
   hand.minRaise = hand.limit === 'fixed' ? fixedSize(hand) : hand.bb
   if (hand.limit === 'fixed') hand.raises = 0
   hand.fullBet = 0
-  proceed(hand, (hand.button + 1) % hand.seats.length)
+  proceed(hand, firstToAct(hand))
+}
+
+// С кого начинается круг после первого: следующий за кнопкой; в игре с bring-in (#397) — лучшая открытая рука среди тех,
+// кто может ставить (равны — первый по кругу после кнопки): карты ва-банкующего видны, но первым он не говорит
+function firstToAct(hand: Hand): number {
+  const after = (hand.button + 1) % hand.seats.length
+  if (!hand.cards || !isBringIn(hand.cards.game)) return after
+  const ids = fromButton(hand, hand.seats.filter(canAct).map((s) => s.id))
+  if (ids.length === 0) return after
+  const first = bestOpen(hand.cards, ids)
+  return hand.seats.findIndex((s) => s.id === first)
 }
 
 function closeBetting(hand: Hand): void {

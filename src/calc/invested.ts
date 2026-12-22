@@ -2,6 +2,7 @@
 // за всё время (pokerAllTime, #197) и у кулера (#262). Вложенное — как у стола (hand.ts): анте, блайнды
 // (в журнале ходов их нет — до первого хода ставка улицы и есть блайнд), на каждой улице — ставка после
 // последнего хода; непокрытая часть самой большой ставки вернулась хозяину (closeBetting)
+import { isBringIn } from '../poker/bringIn'
 import type { Street } from '../poker/hand'
 import type { HandRecord } from '../poker/table'
 
@@ -27,8 +28,8 @@ export function invested(record: HandRecord): Map<string, number> {
     const id = seats[index]?.id
     if (id !== undefined) betsOf('preflop').set(id, Math.max(0, Math.min(amount, left.get(id) ?? 0)))
   }
-  // Бомб-пот (#338): блайндов не было — только взносы (записи 'ante') и ходы
-  if (n >= 2 && !record.bomb) {
+  // Бомб-пот (#338) и стад с bring-in (#397): блайндов не было — только взносы или анте (записи 'ante') и ходы
+  if (n >= 2 && !record.bomb && !isBringIn(record.game)) {
     // Хедз-ап: кнопка ставит малый (startHand)
     const sb = n === 2 ? record.button : (record.button + 1) % n
     blind(sb, record.sb)
