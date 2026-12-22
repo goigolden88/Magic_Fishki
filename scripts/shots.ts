@@ -61,6 +61,8 @@
 // Стад (#395): семь мест по семь и пять карт — первая и последняя улица, вскрытие (09z), с замером мест и карт, ещё и на
 // 360 × 640; npm run shots -- stad. В редакторе (#396): готовые игры, раскладки, список (05zs), форма комнаты (03s), правила
 // (09v-stad-pravila), справка; npm run shots -- vid-stad. Карты стада по улицам (#402): «Ход раздачи», история и «Текстом» (09z); npm run shots -- stad-ulitsy.
+// Стад с bring-in (#403): редактор (05zt), полоса плательщика и соседа, метка, «Мои фишки», история, правила (09zt), справка
+// (14zt); npm run shots -- bringin.
 // Обмен карт (#400): шесть мест, мой и чужой черёд, ва-банк, «Ход раздачи» и история (09x); npm run shots -- dro.
 // «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
 // закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
@@ -1669,7 +1671,7 @@ async function ownStudEditor(d: Device): Promise<void> {
     const got = await field(legend)
     if (got !== want) throw new Error(`«${legend}» — «${got}», а не «${want}»`)
   }
-  const groups = 'Готовые игры, Какая игра, Карт на руках, Лимит, Кто берёт банк, Хай/лоу'
+  const groups = 'Готовые игры, Какая игра, Карт на руках, Лимит, Кто начинает, Кто берёт банк, Хай/лоу'
   const legends = async () => {
     const got = await d.eval<string>(`[...document.querySelectorAll('.own-editor legend')].map((l) => l.innerText.trim()).join(', ')`)
     if (got !== groups) throw new Error(`группы стада — «${got}», а не «${groups}»`)
@@ -1791,7 +1793,7 @@ async function ownStudKindOnly(cdp: Cdp): Promise<void> {
         line.scrollIntoView({ block: 'start' })
         return true
       })()`)
-      await d.waitText('Чем он здесь отличается от казино')
+      await d.waitText('Второе — порядок казино')
       await sleep(300)
       await noSideScroll(d, 'main')
       await d.shot('14zs-spravka-stad', false)
@@ -4228,6 +4230,256 @@ async function studTable(cards: 5 | 7, phase: StudPhase, folds = false): Promise
   return { table: table.viewFor(state, 'me'), hands: hand ? [history.handFor(hand, 'me')] : [] }
 }
 
+// npm run shots -- bringin (#403): стад с bring-in. Редактор — «Кто начинает» включено (05zt-vklyuchen, целиком —
+// 05zt-redaktor) и недоступно без фикс-лимита (05zt-nedostupen), строка в списке; комната на семерых: я обязан начать —
+// «Bring-in 5» и «Ставка 10» (09zt-plata), 7 фишек (09zt-7), 3 фишки (09zt-3); сосед после bring-in (09zt-sosed); платит
+// кнопка, идёт отсчёт (09zt-knopka), и верхнее место, до которого ход дошёл снова, со ставкой (09zt-snova); «Мои фишки» пропускающего (09zt-fishki); раздача в истории
+// (09zt-istoriya); правила (09zt-pravila) и справка (14zt-spravka). Замеры — studFit, bringInFit, choicesFit
+type BringInPhase = 'full' | 'seven' | 'three' | 'neighbour' | 'button' | 'again' | 'out' | 'ended'
+const BRING_IN_GAME = { id: 'own-bringin', name: '7-Card Stud', hole: 7, up: 4, fromHand: 'any', deck: 52, order: 'standard', board: [0, 0, 0, 0], limit: 'fixed', stud: 7, bringIn: true }
+const BRING_IN_SCREENS: { file: string; phase: BringInPhase; buttons: string[] }[] = [
+  { file: '09zt-plata', phase: 'full', buttons: ['Bring-in 5', 'Ставка 10'] },
+  { file: '09zt-7', phase: 'seven', buttons: ['Bring-in 5', 'Олл-ин 7'] },
+  { file: '09zt-3', phase: 'three', buttons: ['Bring-in 3 — олл-ин'] },
+  { file: '09zt-sosed', phase: 'neighbour', buttons: ['Пас', 'Колл 5', 'Ставка 10'] },
+  { file: '09zt-knopka', phase: 'button', buttons: [] },
+  { file: '09zt-snova', phase: 'again', buttons: [] },
+]
+
+async function bringInOnly(cdp: Cdp): Promise<void> {
+  const bad: string[] = []
+  for (const size of STUD_SIZES) {
+    console.log(`Bring-in, ${size.width} × ${size.height}`)
+    const open = async (d: Device, phase: BringInPhase) => {
+      const { table, hands } = await bringInTable(phase)
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', 'on'), true)`)
+      await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(table)}, ${JSON.stringify(hands)}), true`)
+      await d.goto(`#/poker/${SHOW_CODE}`)
+      await d.waitText('7-Card Stud, фикс-лимит · Анте 2 · bring-in 5 · ставки 10/20')
+    }
+    for (const s of BRING_IN_SCREENS) {
+      const d = await Device.open(cdp, size)
+      await themeOnly(d)
+      await screen(`Комната: ${s.file}`, size, async () => {
+        await open(d, s.phase)
+        await d.waitFor('.felt-wrap.stud')
+        await sleep(1800) // раздача долетела
+        bad.push(...(await studFit(d, 3)).map((line) => `${s.file}, ${size.width} × ${size.height}, ${line}`))
+        bad.push(...(await bringInFit(d, s.buttons)).map((line) => `${s.file}, ${size.width} × ${size.height}, ${line}`))
+        await d.tableShot(s.file)
+      })
+    }
+    if (size.height === 640) continue // самое тесное окно — только стол
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Комната: «Мои фишки» без BB', size, async () => {
+      await open(d, 'out')
+      await d.waitText('Вернуться в раздачи')
+      const text = await d.eval<string>(`document.querySelector('.table-below').innerText`)
+      for (const word of ['Отойду перед своим BB', 'Страддл', 'Ждать свой BB', 'Блайнды']) if (text.includes(word)) throw new Error(`под столом — «${word}»`)
+      await d.eval(`([...document.querySelectorAll('h2')].find((h) => h.innerText.trim() === 'Мои фишки').scrollIntoView({ block: 'center' }), true)`)
+      await noSideScroll(d, '.table-below')
+      await d.shot('09zt-fishki', false)
+    })
+    await screen('История: раздача с bring-in', size, async () => {
+      await open(d, 'ended')
+      await d.waitText('Прошлая раздача')
+      await d.click('История раздач')
+      await d.waitFor('.history-hand')
+      await d.eval(`(document.querySelector('.history-hand').click(), true)`)
+      await d.waitFor('.history-hand-head')
+      await d.waitText('7-Card Stud, фикс-лимит · анте 2, bring-in 5')
+      await d.waitText('Лена: bring-in 5')
+      await d.waitText('Борис: ставка 10')
+      await noSideScroll(d, '.card:has(> .history-hand-head)')
+      await d.eval(`(document.querySelector('.history-hand-head').scrollIntoView({ block: 'start' }), true)`)
+      await d.shot('09zt-istoriya', false)
+      await d.click('Текстом')
+      await d.waitText('Лена: brings in for 5')
+      await d.waitText('Борис: completes to 10')
+    })
+    await screen('Правила: bring-in', size, async () => {
+      const text = await rulesTable(BRING_IN_GAME)
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.local', ${JSON.stringify(text)}), true)`)
+      await d.goto('#/poker/local')
+      await d.reload()
+      await d.waitFor('button.rules-line')
+      await sleep(1500) // раздача долетела
+      await d.eval(`(document.querySelector('button.rules-line').click(), true)`)
+      await d.waitText('Младшая открытая карта обязана начать: bring-in 5 или сразу полная ставка 10.')
+      await noSideScroll(d, '.rules-pop')
+      await d.shot('09zt-pravila', false)
+    })
+    await screen('Свои игры: кто начинает', size, async () => {
+      await openSettings(d, 'Покер онлайн и стол')
+      await bringInEditor(d)
+    })
+    await screen('Справка: bring-in', size, async () => {
+      await d.goto('#/help/own-games')
+      await d.waitText('Дро: обмен карт')
+      await d.eval(`(() => {
+        const line = [...document.querySelectorAll('summary')].find((s) => s.innerText.trim() === 'Стад как в казино: bring-in')
+        line.click()
+        line.scrollIntoView({ block: 'start' })
+        return true
+      })()`)
+      await d.waitText('Bring-in (бринг-ин) — обязательная первая ставка')
+      await noSideScroll(d, 'main')
+      await d.shot('14zt-spravka', false)
+    })
+  }
+  if (bad.length > 0) throw new Error(`стол с bring-in не помещается:\n${bad.join('\n')}`)
+}
+
+// «Кто начинает» в редакторе: без фикс-лимита — неактивна с пояснением; включена — другой лимит неактивен, строка в списке
+async function bringInEditor(d: Device): Promise<void> {
+  const same = async (legend: string, want: string) => {
+    const got = await d.eval<string>(`[...[...document.querySelectorAll('.own-editor fieldset')].find((f) => f.querySelector('legend')?.innerText.trim() === ${JSON.stringify(legend)}).querySelectorAll('button')].map((b) => (b.disabled ? '×' : '') + (b.getAttribute('aria-pressed') === 'true' ? '+' : '') + b.innerText.trim()).join(' / ')`)
+    if (got !== want) throw new Error(`«${legend}» — «${got}», а не «${want}»`)
+  }
+  await d.click('Добавить игру')
+  await d.waitFor('.own-editor input')
+  await ownFieldClick(d, 'Готовые игры', '5-Card Stud')
+  await same('Кто начинает', '+От кнопки, с блайндами / ×Младшая карта (bring-in)')
+  await d.waitText('«Младшая карта (bring-in)» — только с фикс-лимитом')
+  await choicesFit(d, 'Кто начинает: недоступно')
+  await ownFieldShot(d, 'Кто начинает', '05zt-nedostupen')
+
+  await ownFieldClick(d, 'Готовые игры', '7-Card Stud')
+  await same('Кто начинает', '+От кнопки, с блайндами / Младшая карта (bring-in)')
+  await ownFieldClick(d, 'Кто начинает', 'Младшая карта (bring-in)')
+  await d.waitText('младшая открытая карта обязана начать')
+  await same('Кто начинает', 'От кнопки, с блайндами / +Младшая карта (bring-in)')
+  await same('Лимит', '×Без лимита / ×Пот-лимит / +Фикс-лимит')
+  await choicesFit(d, 'Кто начинает: bring-in')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Кто начинает', '05zt-vklyuchen')
+  await d.shot('05zt-redaktor')
+  await d.eval(`(document.querySelector('.own-editor').requestSubmit(), true)`)
+  await d.waitText('стад, 7 карт · bring-in · фикс-лимит · до 7 игроков')
+}
+
+// Метка «bring-in» — одна, целиком в окне, не на кнопке «D», отсчёте, картах и соседних местах; кнопки хода — ровно buttons
+// (не мой ход — пусто), надписи внутри, от 44 px, в одном ряду одной высоты. На телефоне — ещё на соседних ширинах
+async function bringInFit(d: Device, buttons: string[]): Promise<string[]> {
+  const bad: string[] = []
+  const widths = d.size.width === 390 ? [320, 360, 390] : [d.size.width]
+  for (const width of widths) {
+    if (widths.length > 1) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const box = (el) => el.getBoundingClientRect()
+      const hit = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
+      const marks = [...document.querySelectorAll('.seat-pos')]
+      if (marks.map((m) => m.innerText.trim()).join() !== 'bring-in') bad.push('подписи у мест — «' + marks.map((m) => m.innerText.trim()).join() + '»')
+      for (const m of marks) {
+        const seat = m.closest('.seat')
+        const b = box(m)
+        if (b.left < 0 || b.right > innerWidth || b.top < 0) bad.push('метка за краем окна')
+        for (const s of ['.seat-dealer', '.seat-timer', '.playing-card', '.bet-chip']) for (const el of seat.querySelectorAll(s)) if (hit(b, box(el))) bad.push('метка на ' + s)
+        for (const other of document.querySelectorAll('.seat')) if (other !== seat && hit(b, box(other))) bad.push('метка на месте ' + other.querySelector('.seat-name').innerText)
+        const timer = seat.querySelector('.seat-timer')
+        if (timer) {
+          if (box(timer).left < 0) bad.push('отсчёт за краем окна')
+          for (const chip of seat.querySelectorAll('.bet-chip, .seat-dealer')) if (hit(box(timer), box(chip))) bad.push('отсчёт на ' + chip.className)
+          // У моего большого места отсчёт — где у любой игры; у соседей его сдвигает метка
+          if (!seat.classList.contains('big')) for (const other of document.querySelectorAll('.seat')) if (other !== seat && hit(box(timer), box(other))) bad.push('отсчёт на месте ' + other.querySelector('.seat-name').innerText)
+        }
+      }
+      const all = [...document.querySelectorAll('.table-dock .action-grid button')].filter((b) => b.offsetParent !== null)
+      const labels = all.map((b) => b.innerText.trim().replace(/\\s+/g, ' ')).join(' / ')
+      if (labels !== ${JSON.stringify(buttons.join(' / '))}) bad.push('кнопки хода — «' + labels + '»')
+      for (const b of all) {
+        if (b.scrollWidth > b.clientWidth) bad.push('«' + b.innerText + '» вылезает')
+        if (box(b).height < 44) bad.push('«' + b.innerText + '» ниже 44 px')
+        for (const o of all) if (Math.abs(box(o).top - box(b).top) < 1 && Math.abs(box(o).height - box(b).height) > 1) bad.push('ряд кнопок разной высоты')
+      }
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `окно ${width}: ${line}`))
+  }
+  return bad
+}
+
+// Комната стада с bring-in на семерых, вид моего телефона. Кто платит, решает открытая карта — колода подбирается: я, моя
+// соседка справа (следующий ход — мой) или игрок на кнопке
+async function bringInTable(phase: BringInPhase): Promise<{ table: unknown; hands: unknown[] }> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const own = await load('ownGame.ts')
+  const history = await load('history.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 7, cards: 'phones', autoStart: 'off', publicHud: true, turnSeconds: 30, straddle: 'optional', games: [BRING_IN_GAME], game: BRING_IN_GAME.id }
+  const created = table.createTable('me', 'Борис', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  let hand: unknown = null
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    hand = history.finishedHand(state, r.state) ?? hand
+    state = r.state
+  }
+  const people = [['vera', 'Вера'], ['kostya', 'Константин'], ['sasha', 'Александра'], ['gosha', 'Гоша'], ['vlad', 'Владислав'], ['lena', 'Лена']]
+  for (const [id, name] of people) send(id, { type: 'sit', name })
+  if (phase === 'seven' || phase === 'three') send('me', { type: 'setStack', playerId: 'me', chips: phase === 'seven' ? 9 : 5 })
+  let seed = 403
+  const bytes = (b: Uint8Array) => {
+    for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+    return b
+  }
+  const act = (action: Record<string, unknown>) => send(state.hand.seats[state.hand.toAct].id, { type: 'act', action })
+  const wanted = (h: { toAct: number; button: number; seats: { id: string }[] }) => {
+    const id = h.seats[h.toAct].id
+    if (phase === 'button') return h.toAct === h.button && id !== 'me'
+    if (phase === 'again') return id === 'gosha'
+    return id === (phase === 'neighbour' || phase === 'ended' ? 'lena' : 'me')
+  }
+  const deal = () => {
+    for (let i = 0; i < 500; i++) {
+      const deck = rules.shuffle(rules.deckFor(own.ownGameDef(BRING_IN_GAME)), bytes)
+      const r = table.handle(state, 'me', { v: PROTOCOL_VERSION, type: 'start' }, now, deck)
+      if (!r.ok) throw new Error(r.error)
+      if (!wanted(r.state.hand)) continue
+      state = r.state
+      return
+    }
+    throw new Error('колода с нужной младшей картой не нашлась')
+  }
+  if (phase === 'button') {
+    // Кнопка — не у меня: первая раздача может начаться с меня
+    send('me', { type: 'start' }, rules.shuffle(rules.deckFor(own.ownGameDef(BRING_IN_GAME)), bytes))
+    act({ type: 'bringin' })
+    while (state.hand) act({ type: 'fold' })
+  }
+  deal()
+  if (phase === 'neighbour') act({ type: 'bringin' })
+  if (phase === 'again') {
+    act({ type: 'bringin' })
+    act({ type: 'raise', to: 10 })
+    while (state.hand.seats[state.hand.toAct].id !== 'gosha') act({ type: 'call' })
+  }
+  if (phase === 'ended') {
+    act({ type: 'bringin' })
+    act({ type: 'raise', to: 10 })
+    act({ type: 'raise', to: 20 })
+    while (state.hand) act({ type: state.hand.currentBet > state.hand.seats[state.hand.toAct].bet ? 'call' : 'check' })
+  }
+  if (phase === 'out') {
+    act({ type: 'bringin' })
+    while (state.hand) act({ type: 'fold' })
+    send('me', { type: 'sitOut', sittingOut: true })
+  }
+  return { table: table.viewFor(state, 'me'), hands: hand ? [history.handFor(hand, 'me')] : [] }
+}
+
 // npm run shots -- stad-ulitsy (#402): карты стада по улицам, семеро, Гоша и Владислав спасовали по дороге. «Ход раздачи»
 // на последней улице, мой ход: начало (09z-stad-hod) и конец (09z-stad-hod-konec); раздача из истории после вскрытия: с
 // начала (09z-stad-istoriya), с первой улицы (09z-stad-istoriya-ulitsy), «Текстом» (09z-stad-tekst). Замер — studDealtFit
@@ -6415,7 +6667,9 @@ async function main(): Promise<void> {
     const onlyStudKind = process.argv.includes('vid-stad') // npm run shots -- vid-stad: стад в редакторе, форма комнаты, правила, справка (#396)
     const onlyStud = process.argv.includes('stad')// npm run shots -- stad: стад на семь мест (#395)
     const onlyStudStreets = process.argv.includes('stad-ulitsy') // npm run shots -- stad-ulitsy: карты стада по улицам (#402)
+    const onlyBringIn = process.argv.includes('bringin') // npm run shots -- bringin: стад с bring-in (#403)
     const part =
+      onlyBringIn ||
       onlyStudStreets ||
       onlyStud ||
       onlyStudKind ||
@@ -6468,6 +6722,7 @@ async function main(): Promise<void> {
     if (onlyStud) await studOnly(cdp)
     if (onlyStudKind) await ownStudKindOnly(cdp)
     if (onlyStudStreets) await studStreetsOnly(cdp)
+    if (onlyBringIn) await bringInOnly(cdp)
     if (onlyKind) await ownKindOnly(cdp)
     if (onlyDrawKind) await ownDrawKindOnly(cdp)
     if (onlyBadugiKind) await ownBadugiOnly(cdp)
@@ -6550,6 +6805,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await noBoardOnly(cdp)
     if (!onlyTable && !uchet && !part) await studOnly(cdp)
     if (!onlyTable && !uchet && !part) await studStreetsOnly(cdp)
+    if (!onlyTable && !uchet && !part) await bringInOnly(cdp)
     if (!onlyTable && !uchet && !part) await breakOnly(cdp)
     if (!onlyTable && !uchet && !part) await addonOnly(cdp)
     if (!onlyTable && !uchet && !part) await dealOnly(cdp)

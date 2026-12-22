@@ -2388,7 +2388,7 @@ function SeatSpot(props: {
       )}
       {preflop && <HandBurst title={preflop} ms={PREFLOP_MS} />}
       {/* Стад с bring-in (#403): позиций нет, на их месте — метка того, кто обязан начать */}
-      {(s.position || s.bringIn) && <span className="seat-pos">{s.bringIn ? 'bring-in' : s.position}</span>}
+      {(s.position || s.bringIn) && <span className={s.bringIn ? 'seat-pos bring-in' : 'seat-pos'}>{s.bringIn ? 'bring-in' : s.position}</span>}
       {s.button && drawOpen && (
         <span className="seat-dealer" aria-label="кнопка">
           D
