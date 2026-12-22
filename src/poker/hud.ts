@@ -14,6 +14,7 @@
 // и олл-ин до флопа тоже), сколько дошёл до вскрытия (не сбросил, и не сбросивших двое и больше);
 // W$SD — из дошедших до вскрытия, сколько взял банк или его часть; bb/100 — итог игрока в больших
 // блайндах на 100 раздач, со знаком: ББ — свой у каждой раздачи, итог копится целым в сотых ББ
+import { bringInSize, isBringIn } from './bringIn'
 import type { Hand, HandLogEntry, Street } from './hand'
 
 // Поля #241 необязательны: у столов до него и от старого сервера их нет — с нуля (EMPTY_HUD), а экран
@@ -72,23 +73,27 @@ export type HudEnd = { won: string[]; net: Record<string, number> }
 
 // Что addHand читает из раздачи: идущая раздача стола (Hand) подходит целиком; сохранённую раздачу
 // прошлого вечера собирают из её записи (покер за всё время, #164)
-// bomb — бомб-пот (#338): у записи — record.bomb
+// bomb — бомб-пот (#338): у записи — record.bomb. sb — нужен только стаду с bring-in (#397): из него — размер bring-in
 export type HudHand = Pick<Hand, 'button' | 'bb' | 'bomb'> & {
+  sb?: number
   seats: { id: string }[]
   log: HandLogEntry[]
-  cards?: { game: { rounds: { street: Street }[] } }
+  cards?: { game: { rounds: { street: Street }[]; bringIn?: true } }
 }
 
 // Счётчики после конца раздачи: прежние плюс эта. Чистая — прежние не меняет.
 // Бомб-пот (#338, Р-126) — только в итог в фишках (net, netHands): флоп в нём видят все без выбора, раздачей
-// и знаменателем остальных счётчиков он не считается
+// и знаменателем остальных счётчиков он не считается.
+// Стад с bring-in (#397, Р-151): блайндов и позиций нет — ATS не считается; bring-in — вынужденная ставка, не вход и не
+// рейз, а дополнение до большого блайнда — первое повышение круга
 export function addHand(hud: Hud, hand: HudHand, end: HudEnd): Hud {
   if (hand.bomb) return addNet(hud, hand, end)
   const streets: Street[] = hand.cards ? hand.cards.game.rounds.map((r) => r.street) : ['preflop', 'flop']
   const [first, second] = streets
   const n = hand.seats.length
   const counts = new Map(hand.seats.map((s) => [s.id, { ...EMPTY_HUD, ...hud[s.id] }]))
-  const steal = new Set(hand.seats.filter((_, i) => stealSeat((i - hand.button + n) % n, n)).map((s) => s.id))
+  const bringIn = isBringIn(hand.cards?.game)
+  const steal = new Set(hand.seats.filter((_, i) => !bringIn && stealSeat((i - hand.button + n) % n, n)).map((s) => s.id))
   const vpip = new Set<string>()
   const pfr = new Set<string>()
   const actedFirst = new Set<string>() // уже ходили до флопа
@@ -96,7 +101,7 @@ export function addHand(hud: Hud, hand: HudHand, end: HudEnd): Hud {
   const foldedFirst = new Set<string>() // сбросили до флопа
   const folded = new Set<string>() // сбросили за раздачу
   let street: Street = first
-  let toBeat = hand.bb // ставка круга перед ходом: до флопа — большой блайнд
+  let toBeat = bringIn ? 0 : hand.bb // ставка круга перед ходом: до флопа — большой блайнд, у стада с bring-in — её ещё нет
   let raises = 0 // повышений до флопа
   let opener: string | null = null // первый повысивший до флопа
   let foldTo3BetSeen = false // открывший уже ходил против 3-бета
@@ -113,6 +118,11 @@ export function addHand(hud: Hud, hand: HudHand, end: HudEnd): Hud {
     // и не первый ход
     if (e.type === 'straddle' || e.type === 'post') {
       toBeat = Math.max(toBeat, e.bet)
+      continue
+    }
+    // Bring-in (#397) — так же; вышел коротким — уравнивать всё равно полный
+    if (e.type === 'bringin') {
+      toBeat = Math.max(e.bet, bringInSize(hand.sb ?? hand.bb, hand.bb))
       continue
     }
     const c = counts.get(e.playerId)

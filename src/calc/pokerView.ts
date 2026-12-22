@@ -15,6 +15,7 @@ import {
 } from '../poker/cards'
 import { closedOf } from '../poker/cardPick'
 import { splitFives, splitLines, splitText, withLow } from './hiLoView'
+import { isBringIn } from '../poker/bringIn'
 import { boardsOf, discardAhead, hasDiscard, noBoardGame, publicCards, studOf, type GameDef, type GameRound } from '../poker/game'
 import { formatDate } from '../dates'
 import { ALL_STREETS, discardWaits, FIXED_CAP, fixedCapped, fixedTarget, HOLDEM_STREETS, pickWaits, potLimit, type Hand, type HandLogEntry, type Stage, type Street } from '../poker/hand'
@@ -374,7 +375,8 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
   const names = new Map(table.players.map((p) => [p.id, p.name]))
   const nameOf = (id: string) => names.get(id) ?? 'Ушёл'
   const host = table.players.find((p) => p.id === table.hostId)
-  const positions = hand ? positionLabels(hand.seats.length) : []
+  // Стад с bring-in (#397) — ход не от кнопки: позиций у мест нет
+  const positions = hand && !isBringIn(hand.cards?.game) ? positionLabels(hand.seats.length) : null
   const cards = hand?.cards
   const record = hand ? undefined : table.lastHand?.record // прошлая раздача — пока новой нет
   const fives = hand ? new Map<string, Card[]>() : winningFives(table)
@@ -410,7 +412,7 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
         isHost: p.id === table.hostId,
         // Между раздачами после розыгрыша (#316) — у вытянувшего старшую: с неё начнётся следующая
         button: hand ? index === hand.button : draw ? draw.button === p.id : table.buttonSeat === p.seat,
-        position: hand && index !== -1 ? positions[(index - hand.button + positions.length) % positions.length] : null,
+        position: hand && positions && index !== -1 ? positions[(index - hand.button + positions.length) % positions.length] : null,
         toAct: hand !== null && index !== -1 && (index === hand.toAct || swap?.turn === p.id),
         inHand: s !== null,
         folded: s?.folded ?? false,
@@ -1090,8 +1092,9 @@ function dealtOn(dealt: StreetDealt[][] | null, i: number): { dealt?: StreetDeal
 }
 
 // Я в раздаче (#239): мои карты — и после паса (телефон их не видел — null), позиция, итог фишками
-// (handNet; блайнды неизвестны — null) и большой блайнд раздачи — показать итог в ББ (Р-62; неизвестен — null)
-export type MyHandView = { cards: Card[] | null; position: string; net: number | null; bb: number | null }
+// (handNet; блайнды неизвестны — null) и большой блайнд раздачи — показать итог в ББ (Р-62; неизвестен — null). Позиции
+// нет у стада с bring-in (#397) — null
+export type MyHandView = { cards: Card[] | null; position: string | null; net: number | null; bb: number | null }
 
 // Строка списка «История раздач» (#113, #239): номер, я в раздаче (меня не было или телефон общий — null),
 // стол (общие карты), кто сколько взял; прогнали несколько раз (#167) — в more остальные борды, по порядку
@@ -1120,7 +1123,7 @@ export type HistoryHandView = LastHandView & {
   head: string
   time: string
   chips: number[]
-  positions: string[]
+  positions: (string | null)[] // null — стад с bring-in (#397): позиций нет
   meIndex: number | null
   mine: MyHandView | null
   drawn?: true // игра с обменом (#400): mine.cards — последние карты, а не сданные; у других игр поля нет
@@ -1347,7 +1350,13 @@ export function liveHandView(table: TableState, inBB = false, me: string | null 
     const seats = hand.seats.map((s) => ({ id: s.id, name: names.get(s.id) ?? 'Ушёл', chips: s.chips + s.committed }))
     // Банков раздачи до конца торгов нет — handMoney считает банк улиц по журналу и блайндам
     const pots = hand.pots.map((p) => ({ amount: p.amount, winners: [] }))
-    const live = { seats, button: hand.button, log: hand.log, ...(hand.bomb ? { bomb: hand.bomb } : {}) }
+    const live = {
+      seats,
+      button: hand.button,
+      log: hand.log,
+      ...(hand.bomb ? { bomb: hand.bomb } : {}),
+      ...(isBringIn(hand.cards?.game) ? { bringIn: true as const } : {}),
+    }
     const h: HistoryHand = { number: hand.number, pots, payouts: {}, live }
     const cards = hand.cards
     const boards = cards?.boards && cards.boards.length > 1 ? cards.boards : null
@@ -1393,8 +1402,10 @@ function betText(e: HandLogEntry, bb: number | null, re: boolean): string {
       const word = re ? 'рестраддл' : 'страддл'
       return e.allIn ? `${word} ${to}, олл-ин` : `${word} ${to}`
     }
+    case 'bringin':
+      return e.allIn ? `bring-in ${to}, олл-ин` : `bring-in ${to}`
     case 'post':
-      return e.allIn ? `BB вслепую ${to}, олл-ин` : `BB вслепую ${to}`
+      return e.allIn ?`BB вслепую ${to}, олл-ин` : `BB вслепую ${to}`
     case 'fold':
       return 'пас'
     case 'check':

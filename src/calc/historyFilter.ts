@@ -80,7 +80,7 @@ export function historyRows(hands: SavedHand[]): HistoryRow[] {
 export type PickOptions = { range: boolean; result: boolean; positions: string[]; streets: boolean; showdown: boolean; fifth?: true }
 
 export function pickOptions(rows: HistoryRow[]): PickOptions {
-  const positions = [...new Set(rows.flatMap((r) => (r.mine ? [r.mine.position] : [])))]
+  const positions = [...new Set(rows.flatMap((r) => (r.mine?.position ? [r.mine.position] : [])))]
   const rank = (p: string) => (POSITION_ORDER.includes(p) ? POSITION_ORDER.indexOf(p) : POSITION_ORDER.length)
   positions.sort((a, b) => rank(a) - rank(b))
   return {

@@ -11,6 +11,7 @@ export type LiveRecord = {
   button: number // индекс в seats
   log: HandLogEntry[]
   bomb?: number // бомб-пот (#338) идущей раздачи — для хода раздачи по касанию банка; блайндов в ней нет
+  bringIn?: true // стад с bring-in (#397) идущей раздачи — для того же; блайндов в ней тоже нет
 }
 
 export type HistoryHand = HandResult & { live?: LiveRecord }

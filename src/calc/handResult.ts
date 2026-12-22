@@ -2,6 +2,7 @@
 // для «Истории раздач» и для итога вечера. Ходы журнала — ставка «до N» на улице; блайнды в журнал
 // не пишутся — ставятся по местам от кнопки, как в раздаче (startHand): хедз-ап — малый у кнопки.
 // Непокрытая ставка вернулась — вложено больше, чем во всех банках: лишнее — у вложившего больше всех
+import { isBringIn } from '../poker/bringIn'
 import { ALL_STREETS, type Street } from '../poker/hand'
 import type { HistoryHand } from '../poker/history'
 
@@ -24,9 +25,15 @@ function buttonOf(h: HistoryHand): number {
   return h.record?.button ?? h.live?.button ?? 0
 }
 
-// Позиция каждого места раздачи — по порядку мест
-export function handPositions(h: HistoryHand): string[] {
+// Стад с bring-in (#397): блайндов нет, ход не от кнопки; у записи — по описанию игры, у идущей раздачи — пометкой live
+function noBlinds(h: HistoryHand): boolean {
+  return isBringIn(h.record?.game) || h.live?.bringIn === true
+}
+
+// Позиция каждого места раздачи — по порядку мест; у стада с bring-in позиций нет — null
+export function handPositions(h: HistoryHand): (string | null)[] {
   const n = seatsOf(h).length
+  if (noBlinds(h)) return seatsOf(h).map(() => null)
   const labels = positionLabels(n)
   return seatsOf(h).map((_, i) => labels[(i - buttonOf(h) + n) % n])
 }
@@ -66,9 +73,10 @@ export function handMoney(h: HistoryHand, fallback: Blinds | null = null): HandM
   for (const e of log) if (e.type === 'ante') put(e.playerId, e.bet)
   let bets = new Map<string, number>() // ставка улицы у каждого
   const n = seats.length
-  // Бомб-пот (#338): блайндов не было — банк до ходов — только взносы (записи 'ante')
+  // Бомб-пот (#338): блайндов не было — банк до ходов — только взносы (записи 'ante'); стад с bring-in (#397) — только
+  // анте: сам bring-in — уже ход
   const bomb = h.record?.bomb ?? h.live?.bomb
-  if (n >= 2 && !bomb) {
+  if (n >= 2 && !bomb && !noBlinds(h)) {
     const sbIndex = n === 2 ? buttonOf(h) : (buttonOf(h) + 1) % n
     for (const [index, blind] of [
       [sbIndex, blinds.sb],

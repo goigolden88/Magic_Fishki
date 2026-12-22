@@ -6,6 +6,7 @@
 // (handNet из handResult.ts); у живых карт блайнды — стола вечера, в турнире их нет — раздача в bb/100 не идёт.
 // Лучшие и худшие раздачи (#197) — только по раздачам с записью (record, карты на телефонах)
 import type { Regular } from '../model'
+import { isBringIn } from '../poker/bringIn'
 import { addHand, EMPTY_HUD, type HudCounts, type HudHand } from '../poker/hud'
 import type { HandRecord } from '../poker/table'
 import { eveningDay, eveningName, type Evening, type SavedHand } from './evenings'
@@ -56,11 +57,12 @@ function hudHand(s: SavedHand): (HudHand & { seats: { id: string; name: string }
     return {
       seats: record.seats,
       button: record.button,
+      sb: record.sb,
       bb: record.bb,
       log: record.log,
       // Бомб-пот (#338) — только в итог в фишках, как за столом
       ...(typeof record.bomb === 'number' && record.bomb > 0 ? { bomb: record.bomb } : {}),
-      ...(Array.isArray(rounds) ? { cards: { game: { rounds } } } : {}),
+      ...(Array.isArray(rounds) ? { cards: { game: { rounds, ...(isBringIn(record.game) ? { bringIn: true as const } : {}) } } } : {}),
     }
   }
   const live = s.hand.live

@@ -761,6 +761,17 @@ describe('файл-копия формата 8: свои игры', () => {
     expect(old.ok && old.backup.ownGames).toEqual([ownGame('a')])
   })
 
+  it('формат 25 (#397, Р-151): стад с bring-in — в копии и обратно; копия 24 читается так же — «от кнопки»', () => {
+    expect(BACKUP_FORMAT).toBeGreaterThanOrEqual(25)
+    const button: OwnGame = { ...ownGame('7', 'Стад семь'), hole: 7, up: 4, fromHand: 'any', board: [0, 0, 0, 0], limit: 'fixed', stud: 7 }
+    const backup = withGames([{ ...button, bringIn: true }])
+    const text = backupText(backup)
+    expect(JSON.parse(text).format).toBe(BACKUP_FORMAT)
+    expect(parse(text)).toEqual({ ok: true, backup })
+    const old = parse(JSON.stringify({ ...withGames([button]), format: 24 }))
+    expect(old.ok && old.backup.ownGames).toEqual([button])
+  })
+
   it('готовые игры со сбросом (#389) — в копии и обратно, и узнаются как готовые', () => {
     const presets = OWN_PRESETS.filter((p) => p.form.discard)
     const backup = withGames(presets.map((p, i) => ownGameOf(p.form, `own-p${i}`)))
