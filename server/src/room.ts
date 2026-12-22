@@ -165,8 +165,7 @@ export async function message(env: RoomEnv, peer: Peer, raw: string, now: number
   if (msg.type === 'reseat') return reseat(env, room, peer, me, msg.playerId, now)
   if (msg.type === 'history') return sendHistory(env, peer, me)
   if (msg.type === 'avatar') return changeAvatar(env, me, msg.avatar)
-  const deck = msg.type === 'start' ? newDeck(env, room.table) : msg.type === 'shuffleSeats' ? seatDeck(env) : undefined
-  const r = handle(room.table, me, msg, now, deck)
+  const r = handle(room.table, me, msg, now, deckOn(env, room.table, msg.type))
   if (!r.ok) return send(peer, { type: 'error', error: r.error })
   await keepHand(env, room.table, r.state)
   room.table = r.state
@@ -178,6 +177,21 @@ export async function message(env: RoomEnv, peer: Peer, raw: string, now: number
   await save(env, room, now)
   // Новый срок хода или раздачи «сама» — будильник не позже него
   await wake(env, room, now)
+}
+
+// Колода к сообщению: новая раздача, «Перемешать места» и ответ обмена; остальным не нужна
+function deckOn(env: RoomEnv, table: TableState, type: unknown): Card[] | undefined {
+  if (type === 'start') return newDeck(env, table)
+  if (type === 'shuffleSeats') return seatDeck(env)
+  return type === 'pickCards' ? drawDeck(env, table) : undefined
+}
+
+// Ответ обмена (дро, #392) — заново перемешанная полная колода игры этой раздачи, а не стола: ведущий мог сменить игру
+// посреди неё. Нужна, когда остаток раздачи кончился: порядок замешанных карт — случайный, а не порядок сброса.
+// Обмена нет — не тасуется; будильнику не нужна: «не меняет» карт не берёт
+function drawDeck(env: RoomEnv, table: TableState): Card[] | undefined {
+  const game = table.hand?.cards?.game
+  return game && table.cardPick?.kind === 'draw' ? shuffle(deckFor(game), env.random) : undefined
 }
 
 // Новая раздача с картами на телефонах — колоду тасует комната, стол её только сдаёт.

@@ -94,7 +94,11 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 // 48 — пятый круг торгов и игра без общих карт (#391, Р-128): у своей игры до четырёх кругов стола (settings.games,
 //      board), все нули — игры без общих карт; у раздачи и в журнале — круг 'fifth'. Сообщения те же. Телефон до 48
 //      такое описание не пропустил бы проверкой, а круга 'fifth' не знал бы
-export const PROTOCOL_VERSION = 48
+// 49 — обмен (дро, #392, Р-143): у своей игры поле draw (settings.games), шаг draw в описании раздачи; пауза выбора карт
+//      (cardPick) с kind 'draw' — по очереди: draw — который обмен, turn — чей черёд, deadline — его срок; ответ
+//      pickCards несёт draw; обмены — в списках cards.discards и record.discards, у своих ещё пришедшие карты (drawn).
+//      Телефон до 49 описание с draw не пропустил бы проверкой
+export const PROTOCOL_VERSION = 49
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 
@@ -193,8 +197,9 @@ export type ClientBody =
   // «Мак по выбору» (#286): решающий на паузе muckVote — «Показать» (show: true) или «Сбросить»; один раз
   | { type: 'muck'; show: boolean }
   // Шаг выбора карт (#340, #388): выбирающий на паузе cardPick — номера своих закрытых карт по порядку сдачи, ровно
-  // cardPick.count: открыть или сбросить (cardPick.kind); один раз
-  | { type: 'pickCards'; cards: number[] }
+  // cardPick.count: открыть или сбросить (cardPick.kind); один раз. Обмен (#392) — от 0 («Не менять») до count, в свой
+  // черёд (cardPick.turn); draw — на какой обмен ответ (cardPick.draw), не на идущий — отказ
+  | { type: 'pickCards'; cards: number[]; draw?: number }
 
 export type ClientMessage = ClientBody & { v: number }
 

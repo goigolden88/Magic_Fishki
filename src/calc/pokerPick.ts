@@ -21,7 +21,7 @@ export type PickView = {
   note: string
 }
 
-const WORDS: Record<PickKind, { ask: string; one: string; many: string; others: string; button: string; note: string }> = {
+const WORDS: Record<Exclude<PickKind, 'draw'>,{ ask: string; one: string; many: string; others: string; button: string; note: string }> = {
   reveal: {
     ask: 'Откройте',
     one: 'своей',
@@ -40,11 +40,12 @@ const WORDS: Record<PickKind, { ask: string; one: string; many: string; others: 
   },
 }
 
-// null — паузы нет
+// null — паузы нет. Обмен (дро, #392) этой полосой не показать — он по очереди и от 0 карт: свой экран ему — отдельной
+// задачей, а завести игру с обменом в приложении до неё нельзя
 export function pickView(table: TableState, me: string, now: number): PickView | null {
   const pick = table.cardPick
   const cards = table.hand?.cards
-  if (!pick || !cards || table.hand?.number !== pick.hand) return null
+  if (!pick || pick.kind === 'draw' || !cards || table.hand?.number !== pick.hand) return null
   const left = Math.max(0, Math.ceil((pick.deadline - now) / 1000))
   const mine = pick.players.includes(me)
   const answer = mine && Object.hasOwn(pick.answers, me) ? pick.answers[me] : null

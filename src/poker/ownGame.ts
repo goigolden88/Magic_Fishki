@@ -57,7 +57,14 @@ export type OwnGame = {
   // старшинством шорт-дека. Нет поля — старшая рука: так она и пишется; приложение до него описание с полем выбросило бы
   // из копии — отсюда новые протокол и копия
   lowball?: Lowball
+  // Обмен (дро, #392, Р-143): число обменов, 1…OWN_DRAWS_MAX — по одному после каждого круга торгов, кроме последнего; в
+  // board — столько же нулей. Каждый по очереди меняет от 0 до всех своих карт. Только 5 закрытых карт из колоды 52 без
+  // общих карт (drawError), за столом — до DRAW_SEATS_MAX. Нет поля — обмена нет; приложение до него описание с полем
+  // выбросило бы из копии — отсюда новые протокол и копия
+  draw?: OwnDraws
 }
+
+export type OwnDraws = 1 | 2 | 3
 
 export type OwnReveal = { after: number; count: number }
 export type OwnDiscard = { after: number; count: number }
@@ -86,8 +93,13 @@ export const OWN_BOARDS_MAX = 5
 export const OWN_GAMES_MAX = 8
 // Мест за столом — не больше, сколько бы карт ни хватало
 export const SEATS_MAX = 10
+// Обменов в дро (#392) — не больше; карт на руках — ровно столько; мест за столом — не больше, хотя карт хватило бы на
+// десятерых: вне рук всегда остаётся 22 карты — на обмен всех пяти хватает любому
+export const OWN_DRAWS_MAX = 3
+export const DRAW_HOLE = 5
+export const DRAW_SEATS_MAX = 6
 
-const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny', 'discard', 'lowball']
+const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny', 'discard', 'lowball', 'draw']
 const REVEAL_FIELDS = ['after', 'count'] // и у сброса (#388)
 // После сброса (#388) на руках — не меньше стольких карт, а вместе с картами стола — на пятёрку
 export const OWN_KEPT_MIN = 2
@@ -145,6 +157,11 @@ export function ownGameError(x: unknown): string | null {
   }
   if (!g.board.every((n) => isInt(n) && n >= OWN_ROUND_MIN && n <= OWN_ROUND_MAX)) {
     return `${name}: в круге стола — от ${OWN_ROUND_MIN} до ${OWN_ROUND_MAX} карт`
+  }
+  // Обмен (#392) — раньше остального: его границы уже, и строка — о нём
+  if (g.draw !== undefined) {
+    const error = drawError(g as OwnGame)
+    if (error) return `${name}: ${error}`
   }
   // Всего карт стола — с картой, сданной с руками (#331)
   const board = boardTotal(g as Pick<OwnGame, 'board' | 'preBoard'>)
@@ -214,6 +231,26 @@ function discardError(g: OwnGame): string | null {
   return null
 }
 
+// Обмен (дро, #392): сколько раз и с чем не сочетается. Поля до карт стола уже проверены по отдельности; reveal, discard
+// и flipAny — ещё нет, но вместе с обменом их не бывает вовсе. Годится — null
+function drawError(g: OwnGame): string | null {
+  const n: unknown = g.draw
+  if (!isInt(n) || n < 1 || n > OWN_DRAWS_MAX) return `обменов — от 1 до ${OWN_DRAWS_MAX} (без обмена — когда не задано)`
+  if (g.hole !== DRAW_HOLE) return `обмен — только с ${DRAW_HOLE} картами на руках, а не ${g.hole}`
+  if (upOf(g) > 0) return 'обмен — только когда все карты закрытые, без открытых'
+  if (g.deck !== 52) return 'обмен — только с колодой 52'
+  if (g.fromHand !== 'any') return 'обмен — рука из любых своих карт, «ровно N из руки» не бывает'
+  if (g.hiLo === true) return 'обмен — не вместе с хай/лоу'
+  if (preBoardOf(g) > 0) return 'обмен — не вместе с картой стола с руками'
+  if (g.boards !== undefined) return 'обмен — не вместе с несколькими бордами'
+  if (g.discard !== undefined) return 'обмен — не вместе со сбросом'
+  if (g.reveal !== undefined) return 'обмен — не вместе с «открыть свои»'
+  if (g.flipAny !== undefined) return 'обмен — не вместе с «открыть по желанию»'
+  if (g.board.some((c) => c !== 0)) return 'обмен — только без общих карт'
+  if (g.board.length !== n) return `обменов ${n} — кругов торгов должно быть ${n + 1}, а их ${g.board.length + 1}`
+  return null
+}
+
 // Сколько бордов у описания (#336): нет поля — один
 export function boardsOfOwn(game: Pick<OwnGame, 'boards'>): number {
   return game.boards ?? 1
@@ -256,6 +293,8 @@ export function ownGameDef(game: OwnGame): GameDef {
     ...game.board.map((count, i) => ({
       street: BOARD_STREETS[i],
       deal: [
+        // Обмен (#392) — в каждом круге, кроме первого: после прошлых торгов, до новых
+        ...(game.draw !== undefined ? [{ kind: 'draw' as const, count: game.hole }] : []),
         ...(discard?.after === i + 1 ? [{ kind: 'discard' as const, count: discard.count }] : []),
         ...(reveal?.after === i + 1 ? [{ kind: 'flip' as const, count: reveal.count }] : []),
         { kind: 'board' as const, count },
@@ -275,9 +314,10 @@ export function ownGameDef(game: OwnGame): GameDef {
 }
 
 // Сколько мест за столом своей игры: игроки × карты на руках + карты стола × борды (#336) ≤ колода, но не больше
-// SEATS_MAX. Со сбросом (#388) — по картам до него: сброшенные в колоду не возвращаются
+// SEATS_MAX. Со сбросом (#388) — по картам до него: сброшенные в колоду не возвращаются. С обменом (#392) — не больше
+// DRAW_SEATS_MAX
 export function seatsFor(game: OwnGame): number {
-  return Math.min(SEATS_MAX, Math.floor((game.deck - boardTotal(game) * boardsOfOwn(game)) / game.hole))
+  return Math.min(game.draw !== undefined ? DRAW_SEATS_MAX : SEATS_MAX,Math.floor((game.deck - boardTotal(game) * boardsOfOwn(game)) / game.hole))
 }
 
 // Свои игры стола: список до OWN_GAMES_MAX верных описаний без повторов id, и каждой хватает карт на maxSeats
@@ -292,7 +332,8 @@ export function ownGamesError(games: unknown, maxSeats: number): string | null {
     if (ids.has(own.id)) return `Своя игра „${own.name}“ — дважды`
     ids.add(own.id)
     const seats = seatsFor(own)
-    if (maxSeats > seats) return `„${own.name}“: за столом не больше ${seats} — карт на всех не хватит`
+    // У обмена (#392) предел — не от нехватки карт
+    if (maxSeats > seats) return `„${own.name}“: за столом не больше ${seats}${own.draw === undefined ? ' — карт на всех не хватит' : ''}`
   }
   return null
 }
