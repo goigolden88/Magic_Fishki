@@ -1,7 +1,18 @@
 // Экран стола: что показать каждому по состоянию стола. Правил не держит — только читает
 // стол (src/poker/) и решает, какие кнопки показать и с какими суммами; отказ всё равно
 // скажет сервер. Время — параметром now, как у стола
-import { bestHand, bestLow, combinations, compareHands, compareLows, type Card, type HandResult as Strength, type LowResult } from '../poker/cards'
+import {
+  BADUGI_HOLE,
+  BADUGI_NAMES,
+  bestHand,
+  bestLow,
+  combinations,
+  compareHands,
+  compareLows,
+  type Card,
+  type HandResult as Strength,
+  type LowResult,
+} from '../poker/cards'
 import { closedOf } from '../poker/cardPick'
 import { splitFives, splitLines, splitText, withLow } from './hiLoView'
 import { boardsOf, discardAhead, hasDiscard, noBoardGame, publicCards, type GameDef, type GameRound } from '../poker/game'
@@ -436,8 +447,10 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
     const { hand: best, low } = bestKept(cards.game, kept, board)
     return `${shortHand(best, cards.game.variant.lowball !== undefined)}${low ? `, ${shortLow(low)}` : ''}`
   }
-  // Без общих карт (#391) — сразу, как своих карт пять (сброс впереди — пять останется и после него)
-  const handReady = cards ? (noBoardGame(cards.game) ? kept.every((own) => own.length >= 5) : cards.board.length >= boardNeed) : false
+  // Без общих карт (#391) — сразу, как своих карт пять (сброс впереди — пять останется и после него); бадуги (#394) —
+  // четыре: рука там короче
+  const ownNeed = cards?.game.variant.lowball === 'badugi' ? BADUGI_HOLE : 5
+  const handReady = cards ? (noBoardGame(cards.game) ? kept.every((own) => own.length >= ownNeed) : cards.board.length >= boardNeed) : false
   const myHand =
     cards && myCards && mySeat && !mySeat.folded && handReady
       ? liveBoards
@@ -562,7 +575,15 @@ export function shortHand(hand: Strength, lowball = false): string {
       return `пара ${top}`
     case 'high':
       return lowball ? `лоу ${top}-${cardShort(hand.cards[1])}` : `старшая ${top}`
+    case null: // бадуги (#394): комбинации нет, имя и так короткое — «три карты 7-4-2»
+      return hand.name.charAt(0).toLowerCase() + hand.name.slice(1)
   }
+}
+
+// Имя руки у места — целиком, с переносом: у лоуболла (#390) и бадуги (#394) без последних карт рука непонятна;
+// остальные — в строку
+export function wholeHandName(name: string): boolean {
+  return ['Лоу', ...BADUGI_NAMES].some((start) => name.startsWith(`${start} `))
 }
 
 // Лоу коротко (#337): старшая карта лоу — «лоу 7» (туз — «лоу A» не бывает: туз в лоу младший)

@@ -31,8 +31,9 @@ export type Variant = {
 }
 
 // Шкалы лоуболла (#390, Р-139): 2-7 — туз только старший, стрит и флеш портят руку, лучшая — 7-5-4-3-2 разных мастей;
-// A-5 — туз только младший, стрит и флеш не считаются, лучшая — 5-4-3-2-A любых мастей
-export type Lowball = '2-7' | 'A-5'
+// A-5 — туз только младший, стрит и флеш не считаются, лучшая — 5-4-3-2-A любых мастей.
+// badugi (#394, Р-146) — рука не из пяти карт: набор из четырёх своих, где все ранги и все масти разные (evaluateBadugi)
+export type Lowball = '2-7' | 'A-5' | 'badugi'
 
 const STANDARD_ORDER: Category[] = ['high', 'pair', 'twoPair', 'trips', 'straight', 'flush', 'fullHouse', 'quads', 'straightFlush']
 // Шорт-дек: флеш старше фулл-хауса; тройка старше стрита — как у Triton (Р-52)
@@ -75,12 +76,16 @@ function parseAll(cards: Card[], ranks: number[]): Parsed[] {
 }
 
 export type HandResult = {
-  cards: Card[] // лучшая пятёрка: сначала карты комбинации, затем кикеры по старшинству
-  category: Category
+  // Лучшая пятёрка: сначала карты комбинации, затем кикеры по старшинству; у бадуги (#394) — набор из 1–4 карт от старшей
+  // к младшей, туз последним
+  cards: Card[]
+  category: Category | null // null — бадуги (#394): покерных комбинаций у него нет
   // Для сравнения, больше — лучше: место комбинации в порядке варианта, затем ранги по старшинству. У лоуболла (#390) —
-  // те же числа с минусом (туз в A-5 — 1): ранги руки брать отсюда нельзя, только из cards
+  // те же числа с минусом (туз в A-5 — 1): ранги руки брать отсюда нельзя, только из cards. У бадуги первым — сколько карт
+  // в наборе, дальше ранги с минусом (туз — 1)
   value: number[]
-  name: string // по-русски: «Две пары, короли и семёрки», у лоуболла без пары — «Лоу 8-6-4-3-2»
+  // По-русски: «Две пары, короли и семёрки», у лоуболла без пары — «Лоу 8-6-4-3-2», у бадуги — «Три карты 7-4-2»
+  name: string
 }
 
 // > 0 — a сильнее, < 0 — b сильнее, 0 — ничья
@@ -92,10 +97,17 @@ export function compareHands(a: HandResult, b: HandResult): number {
   return 0
 }
 
-// Лучшая пятёрка из руки и стола (на столе от 3 до 5 карт; ни одной — игра без общих карт, #391: пять из своих); у лоуболла — лучшая для его шкалы
+// Лучшая пятёрка из руки и стола (на столе от 3 до 5 карт; ни одной — игра без общих карт, #391: пять из своих); у лоуболла —
+// лучшая для его шкалы; у бадуги (#394) — лучший набор из четырёх своих
 export function bestHand(variant: Variant, hand: Card[], board: Card[]): HandResult {
   const ranks = deckRanks(variant)
   const all = parseAll([...hand, ...board], ranks)
+  if (variant.lowball === 'badugi') {
+    if (hand.length !== BADUGI_HOLE || board.length > 0) {
+      throw new Error(`Бадуги — из ${BADUGI_HOLE} своих карт без карт стола, а не ${hand.length} и ${board.length}`)
+    }
+    return evaluateBadugi(all)
+  }
   checkCounts(variant, hand.length, board.length)
   const own = all.slice(0, hand.length)
   const table = all.slice(hand.length)
@@ -249,7 +261,7 @@ const SHAPES: Record<string, Category> = { '41': 'quads', '32': 'fullHouse', '31
 // меньше — лучше; масти не сравниваются. value — с минусом, поэтому больше — по-прежнему лучше: compareHands, winners
 // и всё, что на них стоит, работают как есть. 2-7: A-5-4-3-2 — не стрит, а рука с тузом (одной масти — флеш).
 // A-5: туз — 1, стритов и флешей нет
-function evaluateLowball(scale: Lowball, five: Parsed[]): HandResult {
+function evaluateLowball(scale: Exclude<Lowball, 'badugi'>, five: Parsed[]): HandResult {
   const aceLow = scale === 'A-5'
   const rankOf = (c: Parsed) => (aceLow ? lowRank(c.rank) : c.rank)
   const counts = new Map<number, number>()
@@ -268,6 +280,30 @@ function evaluateLowball(scale: Lowball, five: Parsed[]): HandResult {
     // Имя — по рангам карт, туз — 14: по рангу сравнения 1 имени нет
     name: category === 'high' ? `Лоу ${cards.map((c) => c[0]).join('-')}` : handName(category, ranks.map((r) => (r === 1 ? 14 : r))),
   }
+}
+
+// Бадуги (#394, Р-146): карт на руках — ровно столько; начало имени руки — по числу карт в наборе, с одной
+export const BADUGI_HOLE = 4
+export const BADUGI_NAMES = ['Одна карта', 'Две карты', 'Три карты', 'Бадуги']
+
+// Рука бадуги (#394): из четырёх своих — набор, где все ранги и все масти разные. Больше карт — сильнее, при равном числе —
+// от старшей карты вниз, меньше — лучше, туз — младший. Наборов всего 15 — перебор; одна карта подходит всегда
+function evaluateBadugi(own: Parsed[]): HandResult {
+  let best: HandResult | null = null
+  for (let size = 1; size <= own.length; size++) {
+    for (const set of combinations(own, size)) {
+      if (new Set(set.map((c) => c.rank)).size < size || new Set(set.map((c) => c.suit)).size < size) continue
+      const sorted = [...set].sort((a, b) => lowRank(b.rank) - lowRank(a.rank))
+      const hand: HandResult = {
+        cards: sorted.map((c) => c.card),
+        category: null,
+        value: [size, ...sorted.map((c) => -lowRank(c.rank))],
+        name: `${BADUGI_NAMES[size - 1]} ${sorted.map((c) => c.card[0]).join('-')}`,
+      }
+      if (!best || compareHands(hand, best) > 0) best = hand
+    }
+  }
+  return best as HandResult
 }
 
 // Старшая карта стрита или 0. Младший стрит — туз и четыре младших ранга колоды (A-2-3-4-5, A-6-7-8-9)

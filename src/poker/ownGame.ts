@@ -2,7 +2,7 @@
 // колода и старшинство, карты стола по кругам, лимит. Описание превращается в GameDef (ownGameDef):
 // дальше стол сдаёт и считает руки так же, как у встроенных. Только карты на телефонах.
 // Проверка описания (ownGameError) — общая для телефона и сервера комнат: сервер ей не доверяет вслепую
-import { HOLDEM, SHORT_DECK, type Lowball, type Variant } from './cards'
+import { BADUGI_HOLE, HOLDEM, SHORT_DECK, type Lowball, type Variant } from './cards'
 import type { GameDef, GameId, GameRound, Limit } from './game'
 import { ALL_STREETS, type Street } from './hand'
 
@@ -55,11 +55,12 @@ export type OwnGame = {
   discard?: OwnDiscard
   // Лоуболл (#390, Р-139): весь банк — младшей руке по шкале 2-7 или A-5, без порога; не вместе с хай/лоу, колодой 36 и
   // старшинством шорт-дека. Нет поля — старшая рука: так она и пишется; приложение до него описание с полем выбросило бы
-  // из копии — отсюда новые протокол и копия
+  // из копии — отсюда новые протокол и копия. badugi (#394, Р-146) — банк берёт набор карт разных рангов и мастей
+  // (evaluateBadugi): только вместе с обменом, на руках ровно BADUGI_HOLE; по той же причине — новые протокол и копия
   lowball?: Lowball
   // Обмен (дро, #392, Р-143): число обменов, 1…OWN_DRAWS_MAX — по одному после каждого круга торгов, кроме последнего; в
-  // board — столько же нулей. Каждый по очереди меняет от 0 до всех своих карт. Только 5 закрытых карт из колоды 52 без
-  // общих карт (drawError), за столом — до DRAW_SEATS_MAX. Нет поля — обмена нет; приложение до него описание с полем
+  // board — столько же нулей. Каждый по очереди меняет от 0 до всех своих карт. Только 5 закрытых карт (у бадуги — 4) из
+  // колоды 52 без общих карт (drawError), за столом — до DRAW_SEATS_MAX (у бадуги — до BADUGI_SEATS_MAX). Нет поля — обмена нет; приложение до него описание с полем
   // выбросило бы из копии — отсюда новые протокол и копия
   draw?: OwnDraws
 }
@@ -98,6 +99,8 @@ export const SEATS_MAX = 10
 export const OWN_DRAWS_MAX = 3
 export const DRAW_HOLE = 5
 export const DRAW_SEATS_MAX = 6
+// Бадуги (#394): мест больше — на руках не больше 32 карт, вне рук остаётся 20: на обмен всех четырёх хватает любому
+export const BADUGI_SEATS_MAX = 8
 
 const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny', 'discard', 'lowball', 'draw']
 const REVEAL_FIELDS = ['after', 'count'] // и у сброса (#388)
@@ -141,10 +144,14 @@ export function ownGameError(x: unknown): string | null {
     if (g.lowMax !== 7 && g.lowMax !== 9 && g.lowMax !== null) return `${name}: квалификатор лоу — без, 7, 8 или 9 (8 — когда не задан)`
   }
   if (g.lowball !== undefined) {
-    if (g.lowball !== '2-7' && g.lowball !== 'A-5') return `${name}: лоуболл — 2-7 или A-5 (старшая рука — когда не задан)`
-    if (g.hiLo === true) return `${name}: лоуболл — не вместе с хай/лоу: весь банк берёт одна рука`
-    if (g.deck !== 52) return `${name}: лоуболл — только с колодой 52`
-    if (g.order !== 'standard') return `${name}: лоуболл — не вместе со старшинством как в шорт-деке`
+    if (g.lowball !== '2-7' && g.lowball !== 'A-5' && g.lowball !== 'badugi') {
+      return `${name}: лоуболл — 2-7, A-5 или бадуги (старшая рука — когда не задан)`
+    }
+    const what = g.lowball === 'badugi' ? 'бадуги' : 'лоуболл'
+    if (g.hiLo === true) return `${name}: ${what} — не вместе с хай/лоу: весь банк берёт одна рука`
+    if (g.deck !== 52) return `${name}: ${what} — только с колодой 52`
+    if (g.order !== 'standard') return `${name}: ${what} — не вместе со старшинством как в шорт-деке`
+    if (g.lowball === 'badugi' && g.draw === undefined) return `${name}: бадуги — только с обменом карт, от 1 до ${OWN_DRAWS_MAX} обменов`
   }
   if (g.preBoard !== undefined && (!isInt(g.preBoard) || g.preBoard < 0 || g.preBoard > OWN_PRE_BOARD_MAX)) {
     return `${name}: карт стола с руками — от 0 до ${OWN_PRE_BOARD_MAX}`
@@ -168,9 +175,10 @@ export function ownGameError(x: unknown): string | null {
   if (board !== 0 && (board < OWN_BOARD_MIN || board > OWN_BOARD_MAX)) {
     return `${name}: карт стола — от ${OWN_BOARD_MIN} до ${OWN_BOARD_MAX}, а не ${board}`
   }
-  // Без общих карт (#391): рука — из своих. Сброс — ниже, общей проверкой: после него своих тоже не меньше пяти
+  // Без общих карт (#391): рука — из своих. Сброс — ниже, общей проверкой: после него своих тоже не меньше пяти.
+  // Бадуги (#394) — рука из одной–четырёх карт: число карт на руках уже проверил drawError
   if (board === 0) {
-    if (g.hole < FIVE) return `${name}: без карт стола рука — из своих: карт на руках — не меньше ${FIVE}, а не ${g.hole}`
+    if (g.hole < FIVE && g.lowball !== 'badugi') return `${name}: без карт стола рука — из своих: карт на руках — не меньше ${FIVE}, а не ${g.hole}`
     if (g.fromHand !== 'any') return `${name}: без карт стола рука — любые из своих, «ровно N из руки» не бывает`
     if (g.boards !== undefined) return `${name}: без карт стола бордов нет — несколько не выбрать`
   }
@@ -236,7 +244,9 @@ function discardError(g: OwnGame): string | null {
 function drawError(g: OwnGame): string | null {
   const n: unknown = g.draw
   if (!isInt(n) || n < 1 || n > OWN_DRAWS_MAX) return `обменов — от 1 до ${OWN_DRAWS_MAX} (без обмена — когда не задано)`
-  if (g.hole !== DRAW_HOLE) return `обмен — только с ${DRAW_HOLE} картами на руках, а не ${g.hole}`
+  if (g.lowball === 'badugi') {
+    if (g.hole !== BADUGI_HOLE) return `бадуги — только с ${BADUGI_HOLE} картами на руках, а не ${g.hole}`
+  } else if (g.hole !== DRAW_HOLE) return `обмен — только с ${DRAW_HOLE} картами на руках, а не ${g.hole}`
   if (upOf(g) > 0) return 'обмен — только когда все карты закрытые, без открытых'
   if (g.deck !== 52) return 'обмен — только с колодой 52'
   if (g.fromHand !== 'any') return 'обмен — рука из любых своих карт, «ровно N из руки» не бывает'
@@ -315,9 +325,10 @@ export function ownGameDef(game: OwnGame): GameDef {
 
 // Сколько мест за столом своей игры: игроки × карты на руках + карты стола × борды (#336) ≤ колода, но не больше
 // SEATS_MAX. Со сбросом (#388) — по картам до него: сброшенные в колоду не возвращаются. С обменом (#392) — не больше
-// DRAW_SEATS_MAX
+// DRAW_SEATS_MAX, у бадуги (#394) — BADUGI_SEATS_MAX
 export function seatsFor(game: OwnGame): number {
-  return Math.min(game.draw !== undefined ? DRAW_SEATS_MAX : SEATS_MAX,Math.floor((game.deck - boardTotal(game) * boardsOfOwn(game)) / game.hole))
+  const most = game.draw === undefined ? SEATS_MAX : game.lowball === 'badugi' ? BADUGI_SEATS_MAX : DRAW_SEATS_MAX
+  return Math.min(most, Math.floor((game.deck - boardTotal(game) * boardsOfOwn(game)) / game.hole))
 }
 
 // Свои игры стола: список до OWN_GAMES_MAX верных описаний без повторов id, и каждой хватает карт на maxSeats

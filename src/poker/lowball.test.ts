@@ -1,11 +1,12 @@
 // Лоуболл своей игры (#390, Р-139): шкалы 2-7 и A-5 — сравнение и названия рук, описание, раздача до итога
 import { describe, expect, it } from 'vitest'
-import { bestHand, compareHands, HOLDEM, OMAHA, winners, type Card, type Lowball, type Variant } from './cards'
+import { bestHand, compareHands, HOLDEM, OMAHA, winners, type Card, type Lowball as AnyLowball, type Variant } from './cards'
 import { deckFor } from './game'
 import { HI_LO_DECK_ERROR, ownGameDef, ownGameError, type OwnGame } from './ownGame'
 import type { Settings, TableState } from './table'
 import { allin, call, check, fold, MODES, newTable, play, stackedDeck, start, type Step } from './testing'
 
+type Lowball = Exclude<AnyLowball, 'badugi'> // бадуги (#394) — рука не из пяти карт: badugi.test.ts
 const cards = (text: string): Card[] => text.split(' ')
 const scale = (lowball: Lowball, from: Variant = HOLDEM): Variant => ({ ...from, lowball })
 // Ровно эта пятёрка: две «из руки», три «со стола»
@@ -136,7 +137,7 @@ describe('описание своей игры: lowball', () => {
     expect(ownGameError({ ...LOW27, deck: 36, order: 'shortdeck', hiLo: true })).toBe(HI_LO_DECK_ERROR)
     expect(ownGameError({ ...LOW27, order: 'shortdeck' })).toBe('„Холдем 2-7“: лоуболл — не вместе со старшинством как в шорт-деке')
     for (const lowball of ['high', '', null, true, 27]) {
-      expect(ownGameError({ ...LOW27, lowball })).toBe('„Холдем 2-7“: лоуболл — 2-7 или A-5 (старшая рука — когда не задан)')
+      expect(ownGameError({ ...LOW27, lowball })).toBe('„Холдем 2-7“: лоуболл — 2-7, A-5 или бадуги (старшая рука — когда не задан)')
     }
   })
 })
