@@ -14,6 +14,7 @@ export type DealStep =
   | { kind: 'hole'; down: number; up: number } // каждому в раздаче: закрытых и открытых
   | { kind: 'flip'; count: number } // каждому открыть столько своих закрытых
   | { kind: 'discard'; count: number } // каждому сбросить закрытыми столько своих закрытых (#388)
+  | { kind: 'draw'; count: number } // каждому по очереди обменять от 0 до стольких своих закрытых (дро, #392)
   | { kind: 'board'; count: number } // на стол
 
 // Круг торгов и сдача перед ним. Свой режим со своими кругами — новое имя круга в Street
@@ -104,13 +105,15 @@ export type HandCards = {
   // ходов hand.log: его длина — счётчик хода для таймера. Открытий не было — поля нет
   reveals?: Reveal[]
   // Сбросы шага discard (#388): кто, после какого круга торгов и сколько карт сбросил, по порядку; самих карт в hole уже
-  // нет. Не журнал ходов hand.log — как reveals. Сброса не было — поля нет
+  // нет. Не журнал ходов hand.log — как reveals. Сброса не было — поля нет. Обмены дро (#392) — сюда же, по записи на
+  // каждый ответ, и «не менял» (count 0)
   discards?: Discard[]
 }
 
 // Сброс своих закрытых (#388): street — круг торгов, после которого сбросил; cards — сами карты, на сервере есть у всех,
-// в виде телефона (viewFor, recordFor) — только у своего сброса: чужие не видны никогда, видно лишь число
-export type Discard = { street: Street; playerId: string; count: number; cards?: Card[] }
+// в виде телефона (viewFor, recordFor) — только у своего сброса: чужие не видны никогда, видно лишь число.
+// drawn (#392) — у обмена: пришедшие взамен, по местам сброшенных; видны так же, как cards
+export type Discard = { street: Street; playerId: string; count: number; cards?: Card[]; drawn?: Card[] }
 
 // Открытие своих закрытых (#340): street — круг торгов, после которого открыли; cards — номера карт по порядку сдачи.
 // at (#341) — открыл по желанию в свой ход: street — круг, где открыл, at — сколько ходов в журнале hand.log было
@@ -209,6 +212,8 @@ export function dealRound(cards: HandCards, order: string[], picks: Record<strin
       }
     } else if (step.kind === 'discard') {
       discardCards(cards, order, picks, index)
+    } else if (step.kind === 'draw') {
+      // Обмен (#392) к сдаче круга уже прошёл: по очереди, каждый своим ответом (exchangeCards)
     } else {
       // Открытие (#340): после круга торгов перед этим; каждое — в список открытий раздачи
       const street = streetBefore(cards.game, index)
@@ -269,7 +274,35 @@ export function discardCards(cards: HandCards, order: string[], picks: Record<st
   }
 }
 
-// Список сбросов для телефона игрока playerId (#388): карты — только у своих, у чужих — лишь число. null — не вошедший
+type DrawStep = Extract<DealStep, { kind: 'draw' }>
+
+// Шаг обмена (дро, #392) ближайшего несданного круга описания; нет — null. Обмен круга идёт до его сдачи: круг сдан —
+// обмен прошёл
+export function drawStep(cards: HandCards): DrawStep | null {
+  return cards.game.rounds[cards.dealt]?.deal.find((s): s is DrawStep => s.kind === 'draw') ?? null
+}
+
+// Обмен одного игрока (#392): его карты с номерами picked уходят, новые ложатся на те же места; запись — в список
+// сбросов раздачи, и «не менял» (picked пуст). Сначала — остаток колоды; не хватило — замешиваются ушедшие в обмен
+// раньше: вся колода минус карты на всех руках (и спасовавших, и сброшенное сейчас — оно ещё на руке) и минус взятый
+// остаток. Их порядок — как в fresh, заново перемешанной сервером полной колоде: помнящий свои сброшенные не знает, что
+// придёт. fresh нужна только при обмене хотя бы одной карты
+export function exchangeCards(cards: HandCards, id: string, picked: number[], fresh: Card[] = []): void {
+  const places = [...picked].sort((a, b) => a - b)
+  const hole = cards.hole[id]
+  const drawn = take(cards, places.length)
+  if (drawn.length < places.length) {
+    const busy = new Set<Card | null>([...Object.values(cards.hole).flat(), ...drawn])
+    cards.deck = fresh.filter((c) => !busy.has(c))
+    drawn.push(...take(cards, places.length - drawn.length))
+  }
+  const gone = places.map((i) => hole[i] as Card)
+  places.forEach((i, k) => (hole[i] = drawn[k]))
+  ;(cards.discards ??= []).push({ street: streetBefore(cards.game, cards.dealt), playerId: id, count: gone.length, cards: gone, drawn })
+}
+
+// Список сбросов и обменов для телефона игрока playerId (#388, #392): карты — только у своих, у чужих — лишь число.
+// null — не вошедший
 export function ownDiscards(discards: Discard[], playerId: string | null): Discard[] {
   return discards.map((d) => (d.playerId === playerId ? d : { street: d.street, playerId: d.playerId, count: d.count }))
 }
