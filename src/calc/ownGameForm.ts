@@ -9,6 +9,7 @@ import {
   OWN_BOARD_MAX,
   OWN_BOARDS_MAX,
   OWN_GAMES_MAX,
+  OWN_KEPT_MIN,
   OWN_PRE_BOARD_MAX,
   OWN_ROUND_MAX,
   OWN_ROUND_MIN,
@@ -70,6 +71,19 @@ export const OWN_PRESETS: OwnPreset[] = [
     form: { ...OMAHA_5, name: 'Куршевель', preBoard: 1, board: [2, 1, 1] },
     about: 'Омаха на пять карт, но одна карта флопа открыта сразу с руками — первые торги уже с ней',
   },
+  // Со сбросом (#389, Р-138): после раздачи рук и круга торгов лишние карты уходят закрытыми
+  {
+    form: { ...OWN_GAME_NEW, name: 'Pineapple', hole: 3, discard: { after: 1, count: 1 } },
+    about: 'Холдем с тремя картами: одну сбрасывают до флопа, дальше — обычный холдем',
+  },
+  {
+    form: { ...OWN_GAME_NEW, name: 'Crazy Pineapple', hole: 3, discard: { after: 2, count: 1 } },
+    about: 'Холдем с тремя картами: лишнюю сбрасывают, когда уже видели флоп',
+  },
+  {
+    form: { ...OWN_GAME_NEW, name: 'Irish', hole: 4, discard: { after: 2, count: 2 } },
+    about: 'Четыре карты, как в омахе, но две сбрасывают после торгов на флопе — дальше холдем',
+  },
 ]
 
 // Готовая игра, с которой описание совпадает по всем полям, кроме id и названия; нет такой — null.
@@ -82,7 +96,12 @@ export function ownPresetOf(game: OwnGameForm): OwnPreset | null {
 
 function rulesKey(form: OwnGameForm): string {
   const { id: _id, name: _name, ...rules } = ownGameOf(form, DRAFT_ID)
-  return JSON.stringify(rules, Object.keys(rules).sort())
+  // Порядок полей не важен — и внутри вложенных (сброс, открытие)
+  return JSON.stringify(rules, (_key, v: unknown) =>
+    typeof v === 'object' && v !== null && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  )
 }
 
 // Выбрали готовую — все поля и название из неё, прежние правки не в счёт (игра ещё не сохранена)
@@ -140,15 +159,18 @@ export function ownGameOf(form: OwnGameForm, id: OwnGameId): OwnGame {
 }
 
 // Под каким полем строка ошибки: остальные поля — кнопками, неверными они не бывают
-export type OwnField = 'name' | 'fromHand' | 'board' | 'boards' | 'reveal'
+export type OwnField = 'name' | 'fromHand' | 'board' | 'boards' | 'reveal' | 'discard'
 
 // Почему «Сохранить» неактивна: строка ownGameError и поле, под которым её показать; всё верно — null.
 // С одним бордом ошибки нет — дело в бордах (#337: карт на всех не хватает); без обязательного открытия нет —
-// дело в нём (#341: кругов или закрытых карт стало меньше)
-export function ownFormError(form: OwnGameForm): { field: OwnField; text: string } | null {
-  const text = ownGameError(ownGameOf(form, DRAFT_ID))
+// дело в нём (#341: кругов или закрытых карт стало меньше). Без сброса строка другая или её нет — она о сбросе (#389:
+// он больше не помещается); нет — дальше разбираем форму без него: свою ошибку он не подмешает
+export function ownFormError(draft: OwnGameForm): { field: OwnField; text: string } | null {
+  const text = ownGameError(ownGameOf(draft, DRAFT_ID))
   if (text === null) return null
-  if (ownGameError(ownGameOf({ ...OWN_GAME_NEW, name: form.name }, DRAFT_ID)) !== null) return { field: 'name', text }
+  if (ownGameError(ownGameOf({ ...OWN_GAME_NEW, name: draft.name }, DRAFT_ID)) !== null) return { field: 'name', text }
+  const form = withDiscardAfter(draft, null)
+  if (ownGameError(ownGameOf(form, DRAFT_ID)) !== text) return { field: 'discard', text }
   if (form.reveal && ownGameError(ownGameOf(withRevealAfter(form, null), DRAFT_ID)) === null) return { field: 'reveal', text }
   if (boardsOfOwn(form) > 1 && ownGameError(ownGameOf(withBoards(form, 1), DRAFT_ID)) === null) {
     return { field: 'boards', text }
@@ -323,8 +345,9 @@ export function revealAfterSub(after: number): string {
   return STAGE_NAMES[after - 1] ?? ''
 }
 
-// Обязательно: null — «Нет» (без поля); круг — с прежним числом карт (нет — 1)
+// Обязательно: null — «Нет» (без поля); круг — с прежним числом карт (нет — 1). Со сбросом (#389) — не включается
 export function withRevealAfter(form: OwnGameForm, after: number | null): OwnGameForm {
+  if (after !== null && form.discard) return form
   const { reveal, ...rest } = form
   return after === null ? rest : { ...rest, reveal: { after, count: reveal?.count ?? 1 } }
 }
@@ -333,8 +356,9 @@ export function withRevealCount(form: OwnGameForm, count: number): OwnGameForm {
   return form.reveal ? { ...form, reveal: { ...form.reveal, count } } : form
 }
 
-// По желанию: галочка снята — без поля
+// По желанию: галочка снята — без поля. Со сбросом (#389) — не включается
 export function withFlipAny(form: OwnGameForm, on: boolean): OwnGameForm {
+  if (on && form.discard) return form
   const { flipAny: _f, ...rest } = form
   return on ? { ...rest, flipAny: true } : rest
 }
@@ -363,6 +387,74 @@ export function revealText(reveal: NonNullable<OwnGameForm['reveal']>): string {
 }
 
 export const FLIP_ANY_TEXT = 'открыть по желанию'
+
+// «Сбросить карты» (#389, Р-138): «Нет» или после круга торгов 1…кругов − 1, затем — сколько карт. Вместе с
+// «Открыть свои карты» нельзя (ownGameError): включено одно — другое недоступно с пояснением
+export const NOT_WITH_DISCARD = 'Вместе со сбросом нельзя'
+export const NOT_WITH_REVEAL = 'Вместе с «Открыть свои карты» нельзя'
+
+// Сколько карт можно сбросить при этих полях: только закрытые, и оставшихся хватает на игру — те же границы, что у
+// ownGameError (сверяет тест). Круги и карты стола — свои ошибки, здесь не в счёт
+function discardCounts(form: Pick<OwnGameForm, 'hole' | 'up' | 'fromHand'>): number[] {
+  const most = Math.min(form.hole - upOf(form), form.hole - discardKept(form))
+  return Array.from({ length: Math.max(0, most) }, (_, i) => i + 1)
+}
+
+// Сколько карт должно остаться на руках после сброса
+function discardKept(form: Pick<OwnGameForm, 'fromHand'>): number {
+  return form.fromHand === 'any' ? OWN_KEPT_MIN : Math.max(OWN_KEPT_MIN, form.fromHand)
+}
+
+// Кнопки круга и числа карт. Выбранное, но больше не допустимое — тоже на кнопках: само не меняется, под группой —
+// строка ошибки
+export function discardAfterChoices(form: Pick<OwnGameForm, 'board' | 'discard'>): number[] {
+  return withChosen(revealAfterChoices(form), form.discard?.after)
+}
+
+export function discardCountChoices(form: OwnGameForm): number[] {
+  return withChosen(discardCounts(form), form.discard?.count)
+}
+
+function withChosen(choices: number[], chosen: number | undefined): number[] {
+  return chosen === undefined || choices.includes(chosen) ? choices : [...choices, chosen].sort((a, b) => a - b)
+}
+
+// Почему включить сброс нельзя — пояснение под группой; можно — null. «Нет» нажимается всегда
+export function discardOff(form: OwnGameForm): string | null {
+  if (form.reveal || form.flipAny) return NOT_WITH_REVEAL
+  if (discardCounts(form).length > 0) return null
+  return `После сброса на руках должно остаться не меньше ${discardKept(form)} карт, а сейчас их ${form.hole}`
+}
+
+// null — «Нет» (без поля); круг — с прежним числом карт (нет — 1)
+export function withDiscardAfter(form: OwnGameForm, after: number | null): OwnGameForm {
+  if (after !== null && (form.reveal || form.flipAny)) return form
+  const { discard, ...rest } = form
+  return after === null ? rest : { ...rest, discard: { after, count: discard?.count ?? 1 } }
+}
+
+export function withDiscardCount(form: OwnGameForm, count: number): OwnGameForm {
+  return form.discard ? { ...form, discard: { ...form.discard, count } } : form
+}
+
+const STAGE_ON = ['префлопе', 'флопе', 'тёрне']
+
+// Подпись кнопки круга: «После флопа»
+export function discardAfterLabel(after: number): string {
+  return capital(afterRoundText(after))
+}
+
+// Подпись сброса — в редакторе и в правилах за столом: «После торгов на флопе каждый сбрасывает 1 карту закрытой —
+// у каждого 10 секунд. Не выбрал — уходит последняя из сданных»
+export function discardHint(discard: NonNullable<OwnGameForm['discard']>): string {
+  const [closed, last] = discard.count === 1 ? ['закрытой', 'уходит последняя'] : ['закрытыми', 'уходят последние']
+  return `После торгов на ${STAGE_ON[discard.after - 1] ?? `круге ${discard.after}`} каждый сбрасывает ${cardsText(discard.count)} ${closed} — у каждого ${PICK_MS / 1000} секунд. Не выбрал — ${last} из сданных`
+}
+
+// В строке игры: «сброс 1 после флопа»
+export function discardText(discard: NonNullable<OwnGameForm['discard']>): string {
+  return `сброс ${discard.count} ${afterRoundText(discard.after)}`
+}
 
 function capital(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
@@ -408,7 +500,8 @@ const LIMIT_WORDS: Record<Limit, string> = { nolimit: 'без лимита', pot
 // с открытыми — «3 карты (1 открытая), любые из руки · …»; колода 36 и старшинство — только если они не обычные;
 // хай/лоу (#227) — «… · пот-лимит · хай/лоу · до 9 игроков»; квалификатор не «8» (#331) — «хай/лоу 9»,
 // «хай/лоу без квалиф.»; карта стола с руками (#331) — «стол 2-1-1 · 1 карта стола с руками»; бордов больше
-// одного (#337) — «стол 3-1-1 · 2 борда»; открыть свои (#341) — в конце: «… · открыть 1 после флопа · открыть по желанию»
+// одного (#337) — «стол 3-1-1 · 2 борда»; открыть свои (#341) — в конце: «… · открыть 1 после флопа · открыть по желанию»;
+// сброс (#389) — там же: «… · сброс 1 после флопа»
 export function ownGameLine(form: OwnGameForm): string {
   const up = upOf(form)
   const open = up > 0 ? ` (${openText(up)})` : ''
@@ -432,6 +525,7 @@ export function ownGameLine(form: OwnGameForm): string {
     `до ${seatsFor(ownGameOf(form, DRAFT_ID))} игроков`,
     ...(form.reveal ? [revealText(form.reveal)] : []),
     ...(form.flipAny ? [FLIP_ANY_TEXT] : []),
+    ...(form.discard ? [discardText(form.discard)] : []),
   ].join(' · ')
 }
 

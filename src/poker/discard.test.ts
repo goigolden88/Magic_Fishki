@@ -117,10 +117,25 @@ describe.each(MODES)('сброс — %s', (_, rt) => {
     expect(end.lastHand?.record?.hidden).toMatchObject({ p2: ['Kh', 'Kd', '3c'] })
   })
 
-  it('вне сети — не ждём: за него последняя', () => {
+  // #389: у открытия (reveal) вне сети не ждут — cardPick.test.ts
+  it('вне сети — ждём те же 10 секунд: вернулся — выбирает сам, нет — за него последняя', () => {
     const s = play(newTable(ids, phones(PINEAPPLE)), [go, ...PREFLOP, { from: 'p1', online: false }, drop('p2', [0]), drop('p0', [0])], rt)
-    expect(s.hand?.stage).toBe('flop')
-    expect(s.hand!.cards!.hole.p1).toEqual(['2c', 'As'])
+    expect(s.hand?.stage).toBe('preflop')
+    expect(nextDeadline(s)).toBe(PICK_MS)
+    expect(onTime(s, PICK_MS - 1)).toBeNull()
+    const gone = onTime(s, PICK_MS)!
+    expect(gone.hand?.stage).toBe('flop')
+    expect(gone.hand!.cards!.hole.p1).toEqual(['2c', 'As'])
+    const back = play(s, [{ from: 'p1', online: true }, drop('p1', [0], PICK_MS - 1)], rt)
+    expect(back.hand?.stage).toBe('flop')
+    expect(back.hand!.cards!.hole.p1).toEqual(['As', 'Ad'])
+  })
+
+  it('вне сети при ва-банке — ждём так же', () => {
+    const s = play(newTable(ids, phones(CRAZY)), [go, ...ALLIN, { from: 'p1', online: false }, ...DROPS.slice(1)], rt)
+    expect(s.lastHand).toBeNull()
+    expect(s.cardPick?.answers).toEqual({ p2: [2], p0: [2] })
+    expect(onTime(s, PICK_MS)!.lastHand!.record!.shown.p1).toEqual(['2c', 'As'])
   })
 
   it('турнир: отошедший — не ждём, за него последняя', () => {

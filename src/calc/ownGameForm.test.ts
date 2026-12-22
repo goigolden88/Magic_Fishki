@@ -7,6 +7,14 @@ import {
   canAddOwnGame,
   canAddRound,
   canRemoveRound,
+  discardAfterChoices,
+  discardAfterLabel,
+  discardCountChoices,
+  discardHint,
+  discardOff,
+  NOT_WITH_DISCARD,
+  withDiscardAfter,
+  withDiscardCount,
   fromHandAllowed,
   fromHandChoices,
   hiLoHint,
@@ -68,6 +76,9 @@ describe('готовые игры (#332)', () => {
       ['Big O', 9],
       ['Шорт-дек', 10],
       ['Куршевель', 9],
+      ['Pineapple', 10],
+      ['Crazy Pineapple', 10],
+      ['Irish', 10],
     ])
   })
 
@@ -80,6 +91,9 @@ describe('готовые игры (#332)', () => {
       'Big O': '5 карт, ровно 2 из руки · стол 3-1-1 · пот-лимит · хай/лоу · до 9 игроков',
       'Шорт-дек': '2 карты, любые из руки · стол 3-1-1 · колода 36 · без лимита · до 10 игроков',
       Куршевель: '5 карт, ровно 2 из руки · стол 2-1-1 · 1 карта стола с руками · пот-лимит · до 9 игроков',
+      Pineapple: '3 карты, любые из руки · стол 3-1-1 · без лимита · до 10 игроков · сброс 1 после префлопа',
+      'Crazy Pineapple': '3 карты, любые из руки · стол 3-1-1 · без лимита · до 10 игроков · сброс 1 после флопа',
+      Irish: '4 карты, любые из руки · стол 3-1-1 · без лимита · до 10 игроков · сброс 2 после флопа',
     })
   })
 
@@ -108,6 +122,16 @@ describe('готовые игры (#332)', () => {
     expect(ownPresetOf(withLowMax(bigO.form, 8))).toBe(bigO)
     expect(ownPresetOf(withLowMax(bigO.form, 9))).toBeNull()
     expect(ownPresetOf(withHiLo(bigO.form, false))).toBe(OWN_PRESETS[0])
+  })
+
+  it('игры со сбросом (#389) различаются кругом и числом карт; порядок полей внутри сброса не важен', () => {
+    const [pine, crazy, irish] = OWN_PRESETS.slice(-3)
+    for (const p of [pine, crazy, irish]) expect(ownPresetOf(ownGameOf({ ...p.form, name: 'Наша' }, 'own-x'))).toBe(p)
+    expect(ownPresetOf(withDiscardAfter(pine.form, 2))).toBe(crazy)
+    expect(ownPresetOf(withDiscardAfter(pine.form, 3))).toBeNull()
+    expect(ownPresetOf(withDiscardCount(irish.form, 1))).toBeNull()
+    expect(ownPresetOf(withDiscardAfter(irish.form, null))).toBeNull()
+    expect(ownPresetOf({ ...crazy.form, discard: { count: 1, after: 2 } })).toBe(crazy)
   })
 
   it('выбор готовой — все её поля и название, без прежних правок; её круги — копией', () => {
@@ -343,6 +367,93 @@ describe('форма своей игры (#225)', () => {
     // Кругов стало меньше — ошибка под полем открытия
     const short = withoutRound(withoutRound(withRevealAfter(base, 3)))
     expect(ownFormError(short)?.field).toBe('reveal')
+  })
+
+  describe('сбросить карты (#389, Р-138)', () => {
+    const base: OwnGameForm = { ...OWN_GAME_NEW, name: 'Со сбросом', hole: 4 }
+
+    it('круги — все, кроме последнего; число карт — сколько можно; «Нет» — без поля; слова', () => {
+      expect(discardAfterChoices(base)).toEqual([1, 2, 3])
+      expect(discardAfterChoices({ board: [3, 1] })).toEqual([1, 2])
+      expect([1, 2, 3].map(discardAfterLabel)).toEqual(['После префлопа', 'После флопа', 'После тёрна'])
+      expect(discardOff(base)).toBeNull()
+      const on = withDiscardAfter(base, 2)
+      expect(on.discard).toEqual({ after: 2, count: 1 })
+      expect(discardCountChoices(on)).toEqual([1, 2])
+      expect(withDiscardAfter(withDiscardCount(on, 2), 1).discard).toEqual({ after: 1, count: 2 })
+      expect(withDiscardAfter(on, null)).not.toHaveProperty('discard')
+      expect(ownGameOf(withDiscardAfter(on, null), 'own-x')).not.toHaveProperty('discard')
+      expect(withDiscardCount(base, 2)).toEqual(base)
+      const game = ownGameOf(on, 'own-x')
+      expect(ownGameError(game)).toBeNull()
+      expect(ownGameFormOf(game).discard).toEqual({ after: 2, count: 1 })
+      expect(discardHint({ after: 2, count: 1 })).toBe(
+        'После торгов на флопе каждый сбрасывает 1 карту закрытой — у каждого 10 секунд. Не выбрал — уходит последняя из сданных',
+      )
+      expect(discardHint({ after: 1, count: 2 })).toBe(
+        'После торгов на префлопе каждый сбрасывает 2 карты закрытыми — у каждого 10 секунд. Не выбрал — уходят последние из сданных',
+      )
+      expect(ownGameLine(on)).toBe('4 карты, любые из руки · стол 3-1-1 · без лимита · до 10 игроков · сброс 1 после флопа')
+      expect(ownGameLine(base)).not.toContain('сброс')
+    })
+
+    it('кнопки числа карт — ровно те, что пропускает проверка описания', () => {
+      for (let hole = 2; hole <= 7; hole++) {
+        for (let up = 0; up < hole; up++) {
+          for (const fromHand of ['any', ...fromHandChoices({ hole })] as const) {
+            for (const board of [[3, 1, 1], [3, 1], [3]]) {
+              const form: OwnGameForm = { ...base, hole, up, fromHand, board }
+              if (ownFormError(form)) continue
+              const allowed = [1, 2, 3, 4, 5, 6, 7].filter((count) => ownFormError({ ...form, discard: { after: 1, count } }) === null)
+              expect([hole, up, fromHand, discardCountChoices(form)]).toEqual([hole, up, fromHand, allowed])
+              expect(discardOff(form) === null).toBe(allowed.length > 0)
+            }
+          }
+        }
+      }
+    })
+
+    it('вместе с «Открыть свои карты» — нельзя, в обе стороны; сбрасывать нечего — с пояснением', () => {
+      const on = withDiscardAfter(base, 1)
+      expect(withRevealAfter(on, 1)).toBe(on)
+      expect(withFlipAny(on, true)).toBe(on)
+      for (const open of [withRevealAfter(base, 1), withFlipAny(base, true)]) {
+        expect(discardOff(open)).toBe('Вместе с «Открыть свои карты» нельзя')
+        expect(withDiscardAfter(open, 1)).toBe(open)
+      }
+      // Сброс выключили — открыть снова можно
+      expect(withRevealAfter(withDiscardAfter(on, null), 1).reveal).toEqual({ after: 1, count: 1 })
+      expect(NOT_WITH_DISCARD).toBe('Вместе со сбросом нельзя')
+      expect(discardOff({ ...base, hole: 2 })).toBe('После сброса на руках должно остаться не меньше 2 карт, а сейчас их 2')
+      expect(discardOff({ ...base, fromHand: 4 })).toBe('После сброса на руках должно остаться не меньше 4 карт, а сейчас их 4')
+    })
+
+    it('больше не помещается — поле цело, ошибка у своей группы, выбранное — на кнопках', () => {
+      const two = withDiscardCount(withDiscardAfter(base, 3), 2)
+      const less = withHole(two, 3)
+      expect(less.discard).toEqual({ after: 3, count: 2 })
+      expect(ownFormError(less)).toEqual({ field: 'discard', text: '„Со сбросом“: после сброса на руках — не меньше 2 карт, а останется 1' })
+      expect(discardCountChoices(less)).toEqual([1, 2])
+      expect(ownFormError({ ...two, up: 3 })?.field).toBe('discard')
+      expect(ownFormError({ ...two, fromHand: 3 })?.field).toBe('discard')
+      const short = withoutRound(two)
+      expect(short.discard).toEqual({ after: 3, count: 2 })
+      expect(ownFormError(short)).toEqual({ field: 'discard', text: '„Со сбросом“: сброс — после круга торгов от 1 до 2' })
+      expect(discardAfterChoices(short)).toEqual([1, 2, 3])
+      expect(ownFormError(withDiscardAfter(short, null))).toBeNull()
+      expect(ownFormError(withDiscardAfter(short, 2))).toBeNull()
+    })
+
+    it('несколько ошибок сразу — каждая у своей группы', () => {
+      const bad = { after: 3, count: 3 }
+      // Карт стола мало вообще или для «ровно 1» — о сбросе говорить рано
+      expect(ownFormError({ ...base, board: [1, 1], discard: bad })?.field).toBe('board')
+      expect(ownFormError({ ...base, fromHand: 1, board: [3], discard: bad })?.field).toBe('fromHand')
+      // И бордов много, и сброс не помещается: сначала строка о сбросе, поправили — о бордах
+      const boards: OwnGameForm = { ...base, hole: 6, deck: 36, boards: 5, discard: { after: 1, count: 5 } }
+      expect(ownFormError(boards)?.field).toBe('discard')
+      expect(ownFormError(withDiscardCount(boards, 1))?.field).toBe('boards')
+    })
   })
 
   it('строка игры (#331): «хай/лоу 9», «хай/лоу без квалиф.», «1 карта стола с руками»; 8 и без карты — как раньше', () => {

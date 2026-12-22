@@ -95,7 +95,7 @@ describe('сброс на экране стола', () => {
 
   it('«Ход раздачи»: свой сброс — с картой, чужой — числом; шансов ва-банка нет', () => {
     const s = deal(HOLES, BOARD, [...PREFLOP, ...FLOP, ...DROPS])
-    const line = 'После флопа сбросили: P1 1 карту (2♣), P2 1 карту, P0 1 карту'
+    const line = 'После флопа сбросили: вы — 2♣, P2 1 карту, P0 1 карту'
     expect(liveHandView(viewFor(s, 'p1'))!.streets[1].moves.at(-1)).toBe(line)
     const end = deal(HOLES, BOARD, [...ALLIN, ...DROPS])
     const last = lastHandRecord(viewFor(end, 'p1'))!
@@ -122,11 +122,61 @@ describe('свои карты раздачи — оставшиеся, а не �
     const h = historyHandView(saved)
     expect(h.mine?.cards).toEqual(['As', 'Ad'])
     expect(h.odds).toBeNull()
-    expect(h.text).toContain('Dealt to P1 [As Ad]')
-    expect(h.streets[1].moves).toEqual(['После флопа сбросили: P1 1 карту (2♣), P2 1 карту, P0 1 карту'])
+    // Выгрузка: сдали три — со сброшенной, сброс — строкой под «Флопом», вскрытие — оставшиеся
+    expect(h.text).toContain('Dealt to P1 [As Ad 2c]')
+    expect(h.streets[1]).toMatchObject({ label: 'Флоп', moves: ['После флопа сбросили: вы — 2♣, P2 1 карту, P0 1 карту'] })
+    expect(h.text).toContain(
+      '*** FLOP *** [8s 9h Jc]\nP1: discards 1 card [2c]\nP2: discards 1 card\nP0: discards 1 card\n*** TURN *** [8s 9h Jc] [5d]\n',
+    )
+    expect(h.text).toContain('P1: shows [As Ad]')
   })
 
   it('запомнены уже две — остаются как есть', () => {
     expect(savedHands(evening, [hand], new Map([[1, ['As', 'Ad']]]))[0].mine).toEqual(['As', 'Ad'])
+  })
+})
+
+describe('история и выгрузка со сбросом (#389)', () => {
+  // Раздача, какой её помнит телефон me: последний ответ — тот, что её кончил
+  const saved = (me: string, steps: Step[], game: OwnGame = CRAZY, extra: Partial<Settings> = {}, holes = HOLES, board = BOARD) => {
+    const before = deal(holes, board, steps.slice(0, -1), game, extra)
+    const after = play(before, steps.slice(-1), false)
+    const hand = handFor(finishedHand(before, after) as HistoryHand, me)
+    const mine = holes[['p1', 'p2', 'p0'].indexOf(me)]
+    return historyHandView(savedHands(roomEvening('ABCDEF', viewFor(after, me), me), [hand], new Map([[1, mine]]))[0])
+  }
+
+  it('с торгами: сброс — после ходов своей улицы, перед следующей; чужих сброшенных карт в тексте нет', () => {
+    const h = saved('p2', [...PREFLOP, ...FLOP, ...DROPS, ...FLOP, ...FLOP])
+    expect(h.text).toContain('P0: checks\nP1: discards 1 card\nP2: discards 1 card [3c]\nP0: discards 1 card\n*** TURN *** [8s 9h Jc] [5d]\nP1: checks')
+    expect(h.text).toContain('Dealt to P2 [Kh Kd 3c]')
+    for (const card of ['2c', '4c']) expect(h.text).not.toContain(card)
+    expect(JSON.stringify(h.streets)).not.toMatch(/2♣|4♣/)
+    expect(h.streets[1].moves.at(-1)).toBe('После флопа сбросили: P1 1 карту, вы — 3♣, P0 1 карту')
+    expect(h.mine?.cards).toEqual(['Kh', 'Kd'])
+  })
+
+  it('две карты — «2 cards», свои — обе', () => {
+    const irish: OwnGame = { ...CRAZY, name: 'Irish', hole: 4, discard: { after: 2, count: 2 } }
+    const holes: Card[][] = [['2c', 'As', 'Ad', '2d'], ['Kh', 'Kd', '3c', '3d'], ['Qh', 'Qd', '4c', '4d']]
+    const drops = [drop('p1', [0, 3]), drop('p2', [2, 3]), drop('p0', [2, 3])]
+    const h = saved('p1', [...ALLIN, ...drops], irish, {}, holes)
+    expect(h.text).toContain('P1: discards 2 cards [2c 2d]\nP2: discards 2 cards\nP0: discards 2 cards\n*** TURN ***')
+    expect(h.text).toContain('Dealt to P1 [As Ad 2c 2d]')
+    expect(h.streets[1].moves).toEqual(['После флопа сбросили: вы — 2♣ 2♦, P2 2 карты, P0 2 карты'])
+  })
+
+  it('два прогона: сброс — под общим флопом, до строк бордов', () => {
+    const choose = ids.map((from): Step => ({ from, msg: { type: 'runChoice', times: 2 } }))
+    const h = saved('p1', [...ALLIN, ...DROPS, ...choose], CRAZY, { maxRuns: 2 })
+    expect(h.text).toContain('P0: discards 1 card\n*** FIRST TURN ***')
+    expect(h.text.match(/discards/g)).toHaveLength(3)
+  })
+
+  it('бомб-пот со сбросом после первого круга: строка — сразу после взносов, в выгрузке — до флопа', () => {
+    const pineapple: OwnGame = { ...CRAZY, name: 'Pineapple', discard: { after: 1, count: 1 } }
+    const h = saved('p1', [...DROPS, ...FLOP, ...FLOP, ...FLOP], pineapple, { bombPot: { bb: 2, every: 1, boards: 1 } })
+    expect(h.streets[0].moves).toEqual(['Бомб-пот: все по 20', 'После префлопа сбросили: вы — 2♣, P2 1 карту, P0 1 карту'])
+    expect(h.text).toContain('Dealt to P1 [As Ad 2c]\nP1: discards 1 card [2c]\nP2: discards 1 card\nP0: discards 1 card\n*** FLOP ***')
   })
 })

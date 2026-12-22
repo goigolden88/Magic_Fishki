@@ -36,6 +36,11 @@ import {
   canAddRound,
   canHiLo,
   canRemoveRound,
+  discardAfterChoices,
+  discardAfterLabel,
+  discardCountChoices,
+  discardHint,
+  discardOff,
   fromHandAllowed,
   fromHandChoices,
   hiLoHint,
@@ -72,7 +77,10 @@ import {
   withPreset,
   withRound,
   withRoundCards,
+  NOT_WITH_DISCARD,
   OWN_FLIP_ANY_HINT,
+  withDiscardAfter,
+  withDiscardCount,
   revealAfterChoices,
   revealAfterSub,
   revealCountChoices,
@@ -1098,6 +1106,7 @@ function OwnGameEditor(props: {
   }
 
   const preset = props.presets ? ownPresetOf(form) : null
+  const noDiscard = discardOff(form)
 
   return (
     <form className="own-editor" onSubmit={submit}>
@@ -1300,13 +1309,20 @@ function OwnGameEditor(props: {
       {/* #341, Р-127: обязательно — после круга по N карт; по желанию — в свой ход. Поля независимы */}
       <fieldset className="players-pick">
         <legend className="muted">Открыть свои карты</legend>
+        {form.discard && <p className="muted">{NOT_WITH_DISCARD}</p>}
         <p className="muted">Обязательно — после круга</p>
         <div className="row">
           <Pick on={!form.reveal} onClick={() => setForm(withRevealAfter(form, null))}>
             Нет
           </Pick>
           {revealAfterChoices(form).map((n) => (
-            <Pick key={n} on={form.reveal?.after === n} sub={revealAfterSub(n)} onClick={() => setForm(withRevealAfter(form, n))}>
+            <Pick
+              key={n}
+              on={form.reveal?.after === n}
+              disabled={form.discard !== undefined}
+              sub={revealAfterSub(n)}
+              onClick={() => setForm(withRevealAfter(form, n))}
+            >
               {String(n)}
             </Pick>
           ))}
@@ -1326,10 +1342,51 @@ function OwnGameEditor(props: {
         )}
         {warn('reveal')}
         <label className="check">
-          <input type="checkbox" checked={form.flipAny === true} onChange={(e) => setForm(withFlipAny(form, e.target.checked))} />
+          <input
+            type="checkbox"
+            checked={form.flipAny === true}
+            disabled={form.discard !== undefined}
+            onChange={(e) => setForm(withFlipAny(form, e.target.checked))}
+          />
           По желанию — в свой ход
         </label>
         <p className="muted">{OWN_FLIP_ANY_HINT}</p>
+      </fieldset>
+
+      {/* #389, Р-138: как в Pineapple. Выбранное остаётся на кнопках, и когда больше не помещается, — ошибка под группой */}
+      <fieldset className="players-pick">
+        <legend className="muted">Сбросить карты</legend>
+        <div className="row own-discard">
+          <Pick on={!form.discard} onClick={() => setForm(withDiscardAfter(form, null))}>
+            Нет
+          </Pick>
+          {discardAfterChoices(form).map((n) => (
+            <Pick
+              key={n}
+              on={form.discard?.after === n}
+              disabled={noDiscard !== null && form.discard?.after !== n}
+              onClick={() => setForm(withDiscardAfter(form, n))}
+            >
+              {discardAfterLabel(n)}
+            </Pick>
+          ))}
+        </div>
+        {form.discard ? (
+          <>
+            <p className="muted">Сколько карт</p>
+            <div className="row">
+              {discardCountChoices(form).map((n) => (
+                <Pick key={n} on={form.discard?.count === n} onClick={() => setForm(withDiscardCount(form, n))}>
+                  {String(n)}
+                </Pick>
+              ))}
+            </div>
+            <p className="muted">{discardHint(form.discard)}</p>
+          </>
+        ) : (
+          <p className="muted">{noDiscard ?? 'Как в Pineapple: карт сдают больше, а лишние каждый сбрасывает по ходу раздачи.'}</p>
+        )}
+        {warn('discard')}
       </fieldset>
 
       <p>{ownSeatsLine(form)}</p>
