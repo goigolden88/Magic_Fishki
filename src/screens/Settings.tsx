@@ -1405,7 +1405,7 @@ function OwnGameEditor(props: {
         <legend className="muted">Открыть свои карты</legend>
         {form.discard && <p className="muted">{NOT_WITH_DISCARD}</p>}
         <p className="muted">Обязательно — после круга</p>
-        <div className="row">
+        <div className={noBoard ? 'row own-reveal' : 'row'}>
           <Pick on={!form.reveal} onClick={() => setForm(withRevealAfter(form, null))}>
             Нет
           </Pick>

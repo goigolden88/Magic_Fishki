@@ -54,7 +54,8 @@
 // Бомб-пот (#339): форма «Новая комната» с полями (03p) и строкой «карт не хватит» (03q), комната — «Следующая
 // раздача — бомб-пот» с кнопкой ведущего (09p) и раздача бомб-пота с плашкой (09o), с замером; npm run shots -- bomb.
 // Без общих карт и пятый круг торгов (#391): комната своей игры — стол, «Ход раздачи», вскрытие (09w), с замером центра
-// стола; npm run shots -- bezstola.
+// стола; npm run shots -- bezstola. «Какая игра» в редакторе (#399): без общих карт и с ними, готовая «Пять карт» (05y) и её
+// правила за столом (09v-pyat-kart-pravila); npm run shots -- vid.
 // «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
 // закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
 // один на двойное касание, тело — с видом и ловушкой; на 390 и 1366; npm run shots -- otzyv — только они.
@@ -1356,6 +1357,7 @@ async function ownGamesStep(d: Device): Promise<void> {
     await d.waitText('Добавить игру')
   })
   await screen('Свои игры: кто берёт банк', d.size, () => ownWinEditor(d))
+  await screen('Свои игры: какая игра', d.size, () => ownKindEditor(d))
   await screen('Новая комната: своя игра', d.size, async () => {
     await d.goto('#/poker')
     await d.waitText('Войти по ссылке')
@@ -1408,6 +1410,108 @@ async function ownWinEditor(d: Device): Promise<void> {
   await d.eval(`(document.querySelector('.own-games').scrollIntoView({ block: 'center' }), true)`)
   await sleep(300)
   await d.shot('05x-svoi-igry-louboll', false)
+}
+
+// «Какая игра» (#399, Р-142), «Настройки» открыты: готовая «Пять карт» — ряд готовых игр (05y-gotovye) и редактор без
+// общих карт — окном (05y-vid-…) и целиком (05y-bez-obshchih): групп стола нет, карт на руках — от пяти; пять торгов со сбросом, который не
+// помещается, — строка у группы сброса (05y-sbros); вернули общие карты — стол 3-1-1 и четвёртый круг (05y-s-obshchimi);
+// «Пять карт» сохранена — строка в списке (05y-spisok), открывается со своим видом. Кнопки — choicesFit, подписи — noSideScroll
+async function ownKindEditor(d: Device): Promise<void> {
+  const legends = () =>
+    d.eval<string[]>(`[...document.querySelectorAll('.own-editor legend')].map((l) => l.innerText.trim())`)
+  const buttons = (legend: string) =>
+    d.eval<string>(`[...[...document.querySelectorAll('.own-editor fieldset')].find((f) => f.querySelector('legend')?.innerText.trim() === ${JSON.stringify(legend)}).querySelectorAll('button')].map((b) => (b.getAttribute('aria-pressed') === 'true' ? '+' : '') + b.innerText.trim().replace(/\\s+/g, ' ')).join(', ')`)
+  const same = (what: string, got: string, want: string) => {
+    if (got !== want) throw new Error(`${what} — «${got}», а не «${want}»`)
+  }
+  const tableOnly = ['Играть из руки', 'Карта стола с руками', 'Карты стола по кругам', 'Бордов']
+
+  await d.click('Добавить игру')
+  await d.waitFor('.own-editor input')
+  same('вид новой игры', await buttons('Какая игра'), '+С общими картами, Без общих карт')
+  await ownFieldClick(d, 'Готовые игры', 'Пять карт')
+  await d.waitText('Общих карт нет: пять карт каждому, две из них видят все. Два круга ставок — и вскрытие')
+  await d.waitText('За столом — до 10 игроков')
+  same('вид «Пяти карт»', await buttons('Какая игра'), 'С общими картами, +Без общих карт')
+  same('карт на руках', await buttons('Карт на руках'), '+5, 6, 7')
+  same('кругов торгов', await buttons('Кругов торгов'), '+2, 3, 4, 5')
+  const extra = (await legends()).filter((l) => tableOnly.includes(l))
+  if (extra.length > 0) throw new Error(`без общих карт видны группы: ${extra.join(', ')}`)
+  await choicesFit(d, 'Свои игры: без общих карт')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Готовые игры', '05y-gotovye')
+  await ownFieldShot(d, 'Карт на руках', '05y-vid-bez-obshchih')
+  await d.shot('05y-bez-obshchih')
+
+  await ownFieldClick(d, 'Карт на руках', '7')
+  await ownFieldClick(d, 'Кругов торгов', '5')
+  await ownFieldClick(d, 'Сбросить карты', 'После четвёртого круга')
+  await ownFieldClick(d, 'Сбросить карты', '2')
+  await ownFieldClick(d, 'Карт на руках', '6')
+  await d.waitText('после сброса на руках останется 4 — на 5 карт не хватит')
+  same('круги открытия', await buttons('Открыть свои карты'), '+Нет, 1 первый круг, 2 второй круг, 3 третий круг, 4 четвёртый круг')
+  await choicesFit(d, 'Свои игры: пять торгов без общих карт')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Сбросить карты', '05y-sbros')
+  await ownFieldClick(d, 'Сбросить карты', 'Нет')
+
+  await ownFieldClick(d, 'Какая игра', 'С общими картами')
+  const rounds = () =>
+    d.eval<string>(`[...document.querySelectorAll('.own-editor .own-round')].map((r) => r.querySelector('button[aria-pressed="true"]')?.innerText.split('\\n')[0].trim() ?? '?').join('-')`)
+  same('стол после возврата', await rounds(), '3-1-1')
+  await ownFieldClick(d, 'Карты стола по кругам', '+ круг')
+  same('стол с пятыми торгами', await rounds(), '3-1-1-0')
+  same('круги сброса', await buttons('Сбросить карты'), '+Нет, После префлопа, После флопа, После тёрна, После ривера')
+  const shown = await legends()
+  const missing = tableOnly.filter((l) => !shown.includes(l))
+  if (missing.length > 0) throw new Error(`с общими картами нет групп: ${missing.join(', ')}`)
+  await choicesFit(d, 'Свои игры: с общими картами, пять торгов')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Карт на руках', '05y-vid-s-obshchimi')
+  await ownFieldShot(d, 'Карты стола по кругам', '05y-pyatyj-krug')
+  await d.shot('05y-s-obshchimi')
+
+  await ownFieldClick(d, 'Готовые игры', 'Пять карт')
+  await d.eval(`(document.querySelector('.own-editor').requestSubmit(), true)`)
+  await d.waitText('5 карт (2 открытые) · без общих карт · 2 круга торгов · без лимита · до 10 игроков')
+  await noSideScroll(d, '.own-games')
+  await d.eval(`(document.querySelector('.own-games').scrollIntoView({ block: 'center' }), true)`)
+  await sleep(300)
+  await d.shot('05y-spisok', false)
+  await d.eval(`([...document.querySelectorAll('.own-games button')].find((b) => b.innerText.startsWith('Пять карт')).click(), true)`)
+  await d.waitFor('.own-editor input')
+  same('вид сохранённой игры', await buttons('Какая игра'), 'С общими картами, +Без общих карт')
+  await ownEditorClick(d, 'Отмена')
+  await d.waitText('Добавить игру')
+}
+
+// npm run shots -- vid (#399): «Какая игра» в редакторе и карточка «Правила: Пять карт» (09v-pyat-kart-pravila)
+async function ownKindOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Какая игра, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Свои игры: какая игра', size, async () => {
+      await openSettings(d, 'Покер онлайн и стол')
+      await ownKindEditor(d)
+    })
+    await screen('Стол: правила «Пяти карт»', size, async () => {
+      const text = await rulesTable({ name: 'Пять карт', hole: 5, up: 2, fromHand: 'any', limit: 'nolimit', board: [0] })
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.local', ${JSON.stringify(text)}), true)`)
+      await d.goto('#/poker/local')
+      await d.reload()
+      await d.waitFor('.dock.actions')
+      await d.waitFor('button.rules-line')
+      await sleep(1500) // раздача долетела
+      await d.eval(`(document.querySelector('button.rules-line').click(), true)`)
+      await d.waitText('Правила: Пять карт')
+      await d.waitText('Рука — лучшие пять из своих карт')
+      await noSideScroll(d, '.rules-pop')
+      await d.shot('09v-pyat-kart-pravila', false)
+    })
+  }
 }
 
 // Снимок окна: группа редактора своей игры — по середине
@@ -3121,7 +3225,7 @@ async function feedbackOnly(cdp: Cdp): Promise<void> {
 // npm run shots -- bezstola (#391): игра без общих карт — пятый круг, мой ход: в центре подпись круга и банк, места борда
 // нет (09w-bez-stola), «Ход раздачи» — круги по номерам (09w-bez-stola-hod), вскрытие (09w-bez-stola-vskrytie) и прошлая
 // раздача без строки борда (09w-bez-stola-proshlaya); игра со столом на пятом круге (09w-pyatyj-krug) и её ход
-// (09w-pyatyj-krug-hod). Редактор таких игр пока не открывает — комнату собирают правила стола, как у сброса
+// (09w-pyatyj-krug-hod). Комнату собирают правила стола, как у сброса
 const NO_BOARD_TABLES = [
   { file: '09w-bez-stola', game: { name: 'Без стола', hole: 5, board: [0, 0, 0, 0] }, cards: 0, first: 'Первый круг' },
   { file: '09w-pyatyj-krug', game: { name: 'Пять кругов', hole: 2, board: [3, 1, 0, 1] }, cards: 5, first: 'Префлоп' },
@@ -5333,7 +5437,9 @@ async function main(): Promise<void> {
     const onlyLastLine = process.argv.includes('proshlaya') // npm run shots -- proshlaya: «Прошлая …» над столом (#384)
     const onlyLowball = process.argv.includes('louboll') // npm run shots -- louboll: лоуболл — вскрытие (#390), редактор и правила (#398)
     const onlyNoBoard = process.argv.includes('bezstola') // npm run shots -- bezstola: без общих карт и пятый круг (#391)
+    const onlyKind = process.argv.includes('vid') // npm run shots -- vid: «Какая игра» в редакторе и правила «Пяти карт» (#399)
     const part =
+      onlyKind ||
       onlyNoBoard ||
       onlyLowball ||
       onlyLastLine ||
@@ -5375,6 +5481,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyKind) await ownKindOnly(cdp)
     if (onlyNoBoard) await noBoardOnly(cdp)
     if (onlyLowball) await lowballOnly(cdp)
     if (onlyLastLine) await lastLineOnly(cdp)
