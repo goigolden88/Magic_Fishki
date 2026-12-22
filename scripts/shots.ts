@@ -3969,17 +3969,27 @@ async function studOnly(cdp: Cdp): Promise<void> {
 // карты омахи у места на этой ширине, ранг и масть — внутри карты; ставка открытых карт не закрывает; прокрутки вбок нет.
 // На телефоне — ещё на соседних ширинах. Отдаёт список сбоев — их печатает studOnly, после снимков
 async function studFit(d: Device, total: number): Promise<string[]> {
-  const widths = d.size.width === 360 ? [320, 360] : d.size.width < 600 ? [360, 390] : [d.size.width]
+  const widths = d.size.width === 390 ? [320, 360, 390] : [d.size.width]
   const bad: string[] = []
   for (const width of widths) {
-    if (width !== d.size.width) await d.setWidth(width)
+    if (widths.length > 1) await d.setWidth(width) // и своя, последняя: иначе снимок остался бы на соседней ширине
     const r = await d.eval<{ bad: string[]; note: string }>(`(() => {
       const bad = []
       const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
       if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
       const hit = (a, b, by = 0.5) => a.left < b.right - by && b.left < a.right - by && a.top < b.bottom - by && b.top < a.bottom - by
       const box = (el) => el.getBoundingClientRect()
-      const textBoxes = (el) => { const range = document.createRange(); range.selectNodeContents(el); return [...range.getClientRects()].filter((r) => r.width > 0) }
+      // Строки текста, а не блоки: у блока во всю ширину надпись короче
+      const textBoxes = (el) => {
+        const out = []
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        for (let n = el.nodeType === 3 ? el : walk.nextNode(); n; n = walk.nextNode()) {
+          const range = document.createRange()
+          range.selectNodeContents(n)
+          out.push(...[...range.getClientRects()].filter((r) => r.width > 0))
+        }
+        return out
+      }
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
       const seatW = parseFloat(getComputedStyle(document.querySelector('.spots')).left) * 2
       const omaha = Math.min(innerWidth < 1024 ? rem : 1.45 * rem, (seatW - 0.85 * rem) / 4)
@@ -3997,6 +4007,7 @@ async function studFit(d: Device, total: number): Promise<string[]> {
         const cards = [...s.el.querySelectorAll('.playing-card')]
         if (cards.length !== ${total}) bad.push('у места ' + s.name + ' карт ' + cards.length + ', а не ${total}')
         const chip = s.el.querySelector('.bet-chip')
+        if (chip && textBoxes(center).some((t) => hit(t, box(chip), 1))) bad.push('ставка у места ' + s.name + ' закрыла надпись центра')
         cards.forEach((c, k) => {
           const b = box(c)
           if (b.left < s.box.left || b.right > s.box.right || b.bottom > s.box.bottom) bad.push('карта ' + (k + 1) + ' у места ' + s.name + ' вышла из места')
@@ -4004,8 +4015,10 @@ async function studFit(d: Device, total: number): Promise<string[]> {
           if (c.classList.contains('back')) return
           least = Math.min(least, b.width)
           if (b.width < omaha - 0.3) bad.push('открытая карта ' + c.innerText.trim() + ' у места ' + s.name + ' — ' + b.width.toFixed(1) + ' px, у омахи ' + omaha.toFixed(1))
-          const text = textBoxes(c)
-          if (text.some((t) => t.width > b.width + 1.5)) bad.push('«' + c.innerText.trim() + '» у места ' + s.name + ' шире карты: ' + text.map((t) => t.width.toFixed(1)).join(', ') + ' из ' + b.width.toFixed(1))
+          // Подпись «карта видна всем» — для чтения с экрана, глазу не видна
+          const text = [...c.childNodes].filter((n) => n.nodeType === 3 || !n.matches('.visually-hidden')).flatMap(textBoxes)
+          const wide = Math.max(...text.map((t) => t.right)) - Math.min(...text.map((t) => t.left))
+          if (wide > b.width + 1.5) bad.push('«' + c.innerText.trim().split('\\n')[0] + '» у места ' + s.name + ' шире карты: ' + wide.toFixed(1) + ' из ' + b.width.toFixed(1))
           if (chip && hit(b, box(chip), 1)) bad.push('ставка у места ' + s.name + ' закрыла карту')
         })
       })
@@ -4015,7 +4028,6 @@ async function studFit(d: Device, total: number): Promise<string[]> {
     console.log(`  стад, ${width} × ${d.size.height}: ${r.note}`)
     bad.push(...r.bad.map((line) => `окно ${width}: ${line}`))
   }
-  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
   return bad
 }
 

@@ -15,6 +15,7 @@ import {
   SEAT_W,
   SEAT_W_WIDE,
   seatSpots,
+  seatSpotsStud,
   seatSpotsWide,
   SLIDER_TRACK,
   sliderAmount,
@@ -22,6 +23,7 @@ import {
   SNAP_WIDTH,
   spotsBySeat,
   stepAmount,
+  STUD_ROW_H,
   turnSeat,
   turnTitle,
   waitLine,
@@ -129,6 +131,23 @@ describe('рассадка вокруг стола', () => {
       const [me, ...rest] = seatSpots(n)
       for (const p of rest) expect(Math.abs(p.x - me.x) >= 1.25 * SEAT_W || me.y - p.y >= SEAT_H).toBe(true)
     }
+  })
+
+  it('стад на телефоне (#395): соседи — только у боков, по часовой, ряды не ближе STUD_ROW_H; широкое окно — как у всех', () => {
+    for (let n = 1; n <= 7; n++) {
+      const [me, ...rest] = seatSpotsStud(n)
+      expect(me).toEqual({ x: 50, y: 100 })
+      expect(rest).toHaveLength(n - 1)
+      const left = rest.filter((p) => p.x === 0).map((p) => p.y)
+      const right = rest.filter((p) => p.x === 100).map((p) => p.y)
+      // Сначала вверх по левому краю, потом вниз по правому
+      expect(rest.map((p) => p.x)).toEqual([...left.map(() => 0), ...right.map(() => 100)])
+      for (let i = 1; i < left.length; i++) expect(left[i - 1] - left[i]).toBeGreaterThanOrEqual(STUD_ROW_H)
+      for (let i = 1; i < right.length; i++) expect(right[i] - right[i - 1]).toBeGreaterThanOrEqual(STUD_ROW_H)
+      for (const y of [...left, ...right]) expect(y).toBeLessThanOrEqual(80)
+    }
+    expect(spotsBySeat(7, 2, false, true)).toEqual(Array.from({ length: 7 }, (_, k) => seatSpotsStud(7)[(k + 5) % 7]))
+    expect(spotsBySeat(7, 2, true, true)).toEqual(spotsBySeat(7, 2, true))
   })
 
   it('больше десяти — по кругу овала', () => {

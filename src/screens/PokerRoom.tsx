@@ -1815,7 +1815,12 @@ export function PokerTable(props: {
   const bottom = mySeat ?? 0
   // Широкое окно (#210): панель хода — у правого нижнего угла стола, точки мест — свои, справа внизу мест нет
   const wide = useWide(WIDE_TABLE_QUERY)
-  const spots = spotsBySeat(v.maxSeats, mySeat, wide)
+  const spots = spotsBySeat(v.maxSeats, mySeat, wide, v.stud !== null)
+  // Стад (#395) на низком телефоне: в мой ход панель высокая, стол под ней листается — показать моё место целиком
+  const studTurn = v.stud !== null && !wide && v.actions?.myTurn === true
+  useLayoutEffect(() => {
+    if (studTurn) wrap.current?.querySelector('.seat.me')?.scrollIntoView({ block: 'nearest' })
+  }, [studTurn])
   const hudSeat = v.seats.find((s) => s.id === hudOf && s.hud !== null)
   const showNote = (name: string, edit: boolean) => {
     setHudOf(null)
@@ -2320,6 +2325,8 @@ function SeatSpot(props: {
     s.outMark,
     s.folded && 'пас',
   ].filter(Boolean)
+  // Под картами; у стада (#395) — в строке стека, если влезает: места по высоте на семерых впритык
+  const markLine = marks.length > 0 && <span className="seat-mark">{marks.join(' · ')}</span>
   // Дро (#400): «сменил 2» — своей строкой и целиком там, где её не закроет ставка: у верхних мест она под местом —
   // пометка над картами, у остальных ставка сбоку — под картами
   const side = betSide(at)
@@ -2342,7 +2349,8 @@ function SeatSpot(props: {
     many && 'many',
     cooler && 'cooler',
     preflop && 'special',
-    (s.swapped || stud !== null) && side === 'below' && 'tall-top',
+    s.swapped && side === 'below' && 'tall-top',
+    stud !== null && at.y === 0 && 'top-row',
   ]
     .filter(Boolean)
     .join(' ')
@@ -2382,6 +2390,7 @@ function SeatSpot(props: {
       ) : (
         <span className="seat-chips">{stackText(s.chips, unit)}</span>
       )}
+      {stud !== null && markLine}
       {s.hud && <HudLine hud={s.hud} onOpen={onHud} detailed={hudDetailed} />}
       {side === 'below' && swapped}
       {draw ? (
@@ -2415,7 +2424,7 @@ function SeatSpot(props: {
       {!draw && s.handName && <HandMark name={s.handName} />}
       {/* Стад (#395): свои карты и есть вся рука — пятёрка отмечена в них, отдельного ряда нет */}
       {!draw && s.best && stud === null && <CardRow cards={s.best} size="small" best />}
-      {marks.length > 0 && <span className="seat-mark">{marks.join(' · ')}</span>}
+      {stud === null && markLine}
       {side !== 'below' && swapped}
       {s.bet > 0 && <span className={`bet-chip ${side}`}>{stackText(s.bet, unit)}</span>}
     </div>
