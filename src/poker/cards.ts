@@ -25,7 +25,14 @@ export type Variant = {
   // Порог лоу хай/лоу (#331, Р-121): лоу — только из карт не старше него (туз — 1); null — без порога, лишь пять
   // разных рангов. Нет поля — LOW_MAX (8, «восьмёрка или лучше»)
   lowMax?: number | null
+  // Лоуболл (#390): весь банк берёт младшая рука по этой шкале, без порога (evaluateLowball); order тогда не в счёт —
+  // порядок комбинаций обычный, наоборот. Нет поля — банк берёт старшая рука
+  lowball?: Lowball
 }
+
+// Шкалы лоуболла (#390, Р-139): 2-7 — туз только старший, стрит и флеш портят руку, лучшая — 7-5-4-3-2 разных мастей;
+// A-5 — туз только младший, стрит и флеш не считаются, лучшая — 5-4-3-2-A любых мастей
+export type Lowball = '2-7' | 'A-5'
 
 const STANDARD_ORDER: Category[] = ['high', 'pair', 'twoPair', 'trips', 'straight', 'flush', 'fullHouse', 'quads', 'straightFlush']
 // Шорт-дек: флеш старше фулл-хауса; тройка старше стрита — как у Triton (Р-52)
@@ -70,8 +77,10 @@ function parseAll(cards: Card[], ranks: number[]): Parsed[] {
 export type HandResult = {
   cards: Card[] // лучшая пятёрка: сначала карты комбинации, затем кикеры по старшинству
   category: Category
-  value: number[] // для сравнения: место комбинации в порядке варианта, затем ранги по старшинству
-  name: string // по-русски: «Две пары, короли и семёрки»
+  // Для сравнения, больше — лучше: место комбинации в порядке варианта, затем ранги по старшинству. У лоуболла (#390) —
+  // те же числа с минусом (туз в A-5 — 1): ранги руки брать отсюда нельзя, только из cards
+  value: number[]
+  name: string // по-русски: «Две пары, короли и семёрки», у лоуболла без пары — «Лоу 8-6-4-3-2»
 }
 
 // > 0 — a сильнее, < 0 — b сильнее, 0 — ничья
@@ -83,7 +92,7 @@ export function compareHands(a: HandResult, b: HandResult): number {
   return 0
 }
 
-// Лучшая пятёрка из руки и стола (на столе от 3 до 5 карт)
+// Лучшая пятёрка из руки и стола (на столе от 3 до 5 карт); у лоуболла — лучшая для его шкалы
 export function bestHand(variant: Variant, hand: Card[], board: Card[]): HandResult {
   const ranks = deckRanks(variant)
   const all = parseAll([...hand, ...board], ranks)
@@ -96,7 +105,7 @@ export function bestHand(variant: Variant, hand: Card[], board: Card[]): HandRes
       : combinations(own, variant.fromHand).flatMap((h) => combinations(table, 5 - (variant.fromHand as number)).map((b) => [...h, ...b]))
   let best: HandResult | null = null
   for (const five of fives) {
-    const r = evaluateFive(variant, ranks, five)
+    const r = variant.lowball ? evaluateLowball(variant.lowball, five) : evaluateFive(variant, ranks, five)
     if (!best || compareHands(r, best) > 0) best = r
   }
   return best as HandResult
@@ -229,6 +238,34 @@ function evaluateFive(variant: Variant, ranks: number[], five: Parsed[]): HandRe
   const order = straightHigh ? straightOrder(straightHigh, ranks) : groups.map((g) => g[0])
   const cards = order.flatMap((r) => five.filter((c) => c.rank === r).map((c) => c.card))
   return { cards, category, value: [place, ...tie], name: handName(category, tie) }
+}
+
+// Комбинация по размерам групп рангов, без стрита и флеша
+const SHAPES: Record<string, Category> = { '41': 'quads', '32': 'fullHouse', '311': 'trips', '221': 'twoPair', '2111': 'pair', '11111': 'high' }
+
+// Пятёрка для лоуболла (#390): сначала вид комбинации (обычный порядок наоборот), затем карты от старшей к младшей,
+// меньше — лучше; масти не сравниваются. value — с минусом, поэтому больше — по-прежнему лучше: compareHands, winners
+// и всё, что на них стоит, работают как есть. 2-7: A-5-4-3-2 — не стрит, а рука с тузом (одной масти — флеш).
+// A-5: туз — 1, стритов и флешей нет
+function evaluateLowball(scale: Lowball, five: Parsed[]): HandResult {
+  const aceLow = scale === 'A-5'
+  const rankOf = (c: Parsed) => (aceLow ? lowRank(c.rank) : c.rank)
+  const counts = new Map<number, number>()
+  for (const c of five) counts.set(rankOf(c), (counts.get(rankOf(c)) ?? 0) + 1)
+  const groups = [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])
+  const ranks = groups.map((g) => g[0])
+  const flush = !aceLow && five.every((c) => c.suit === five[0].suit)
+  const straight = !aceLow && ranks.length === 5 && ranks[0] - ranks[4] === 4
+  const category: Category =
+    straight && flush ? 'straightFlush' : flush ? 'flush' : straight ? 'straight' : SHAPES[groups.map((g) => g[1]).join('')]
+  const cards = ranks.flatMap((r) => five.filter((c) => rankOf(c) === r).map((c) => c.card))
+  return {
+    cards,
+    category,
+    value: [STANDARD_ORDER.indexOf(category), ...ranks].map((x) => 0 - x),
+    // Имя — по рангам карт, туз — 14: по рангу сравнения 1 имени нет
+    name: category === 'high' ? `Лоу ${cards.map((c) => c[0]).join('-')}` : handName(category, ranks.map((r) => (r === 1 ? 14 : r))),
+  }
 }
 
 // Старшая карта стрита или 0. Младший стрит — туз и четыре младших ранга колоды (A-2-3-4-5, A-6-7-8-9)

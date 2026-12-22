@@ -1192,6 +1192,7 @@ async function pokerSteps(d: Device): Promise<void> {
   await ownGamesStep(d)
   await openCardsStep(d)
   await hiLoStep(d)
+  await lowballStep(d)
   await boardsStep(d)
 }
 
@@ -1416,6 +1417,7 @@ async function ownGamesOnly(cdp: Cdp): Promise<void> {
     await ownGamesStep(d)
     await openCardsStep(d)
     await hiLoStep(d)
+    await lowballStep(d)
     await boardsStep(d)
   }
 }
@@ -1550,15 +1552,92 @@ async function hiLoStep(d: Device): Promise<void> {
   })
 }
 
-// Стол против ботов (BotTable строкой) между раздачами: прошлая — омаха хай/лоу, карты разложены заранее
-async function hiLoTable(): Promise<string> {
+// Итог раздачи с лоуболлом (#390) — так же: холдем 2-7 на троих, доигран чеками, банк — у Бота Север с 8-6-4-3-2. Стол со
+// вскрытием (09q) с замером подписей у мест (lowballFit) и «Прошлая раздача» (09r).
+// npm run shots -- louboll — только он
+async function lowballStep(d: Device): Promise<void> {
+  await screen('Стол: лоуболл', d.size, async () => {
+    const text = await hiLoTable({
+      game: { name: 'Холдем 2-7', hole: 2, fromHand: 'any', limit: 'nolimit', lowball: '2-7' },
+      hands: { bot1: ['3c', '6d'], bot2: ['Ah', '5c'], me: ['Kh', 'Ks'] },
+      board: ['2d', '8h', '4s', 'Jc', 'Qd'],
+    })
+    await d.goto('#/poker')
+    await d.waitText('Войти по ссылке')
+    await d.eval(`(localStorage.setItem('fishki.poker.bots', ${JSON.stringify(text)}), true)`)
+    await d.goto('#/poker/bots')
+    await d.reload()
+    await d.waitText('Лоу 8-6-4-3-2')
+    await d.waitText('Лоу Q-J-8-4-2')
+    await sleep(1500) // раздача долетела
+    await d.tableShot('09q-louboll-vskrytie')
+    await lowballFit(d)
+    await d.eval(`(document.querySelector('.last-hand')?.scrollIntoView({ block: 'start' }), true)`)
+    await d.shot('09r-louboll-itog', false)
+    await noSideScroll(d, '.last-hand')
+  })
+}
+
+// Названия рук лоуболла у мест: видны у всех троих, целиком в своём месте и в окне. На телефоне — ещё на 320 и 360 px
+async function lowballFit(d: Device): Promise<void> {
+  const widths = d.size.width < 600 ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
+      const marks = [...document.querySelectorAll('.seat .seat-mark')].filter((x) => x.offsetParent !== null && x.innerText.includes('Лоу '))
+      if (marks.length !== 3) bad.push('названий рук у мест ' + marks.length + ', а не 3')
+      for (const x of marks) {
+        const a = x.getBoundingClientRect()
+        const s = x.closest('.seat').getBoundingClientRect()
+        if (x.scrollWidth > x.clientWidth + 0.5 || a.left < s.left - 0.5 || a.right > s.right + 0.5 || a.bottom > s.bottom + 0.5) bad.push('«' + x.innerText + '» не помещается в место')
+        if (a.left < 0 || a.right > innerWidth) bad.push('«' + x.innerText + '» за краем окна')
+      }
+      // Место с названием в две строки выше — на соседа не наезжает
+      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+      const seats = [...document.querySelectorAll('.seat')].filter((x) => x.offsetParent !== null)
+      seats.forEach((x, i) => {
+        for (const y of seats.slice(i + 1)) if (hit(x.getBoundingClientRect(), y.getBoundingClientRect())) bad.push('место «' + x.innerText.split('\\n')[0] + '» наезжает на соседа')
+      })
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  console.log(`  лоуболл: замер подписей у мест на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`лоуболл не помещается:\n${bad.join('\n')}`)
+}
+
+async function lowballOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Лоуболл, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await lowballStep(d)
+  }
+}
+
+// Карты итога хай/лоу: у Севера — короли (тройка с королём стола), у Юга — туз и тройка (лоу), у меня — дамы и 5-6
+// (лоу хуже)
+const HI_LO_DEAL: LowDeal = {
+  game: { name: 'Омаха хай/лоу', hole: 4, fromHand: 2, limit: 'pot', hiLo: true },
+  hands: { bot1: ['Kh', 'Ks', '9c', 'Th'], bot2: ['Ac', '3d', 'Jc', 'Js'], me: ['5h', '6s', 'Qc', 'Qs'] },
+  board: ['Kd', '7h', '2s', '4c', 'Qd'],
+}
+type LowDeal = { game: Record<string, unknown> & { hole: number }; hands: Record<string, string[]>; board: string[] }
+
+// Стол против ботов (BotTable строкой) между раздачами: прошлая — омаха хай/лоу или лоуболл, карты разложены заранее
+async function hiLoTable({ game, hands, board }: LowDeal = HI_LO_DEAL): Promise<string> {
   const load = async (file: string) =>
     (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
   const table = await load('table.ts')
   const rules = await load('game.ts')
   const own = await load('ownGame.ts')
   const { PROTOCOL_VERSION } = await load('protocol.ts')
-  const mine = { id: 'own-shots', name: 'Омаха хай/лоу', hole: 4, fromHand: 2, deck: 52, order: 'standard', board: [3, 1, 1], limit: 'pot', hiLo: true }
+  const mine = { id: 'own-shots', deck: 52, order: 'standard', board: [3, 1, 1], ...game }
   const now = Date.now()
   const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 4, cards: 'phones', autoStart: 'off', games: [mine], game: mine.id }
   const created = table.createTable('me', 'Вы', settings, now)
@@ -1570,23 +1649,20 @@ async function hiLoTable(): Promise<string> {
     state = r.state
   }
   ;['Бот Север', 'Бот Юг'].forEach((name, i) => send(`bot${i + 1}`, { type: 'sit', name }))
-  // Карты: у Севера — короли (тройка с королём стола), у Юга — туз и тройка (лоу), у меня — дамы и 5-6 (лоу хуже)
-  const hands: Record<string, string[]> = { bot1: ['Kh', 'Ks', '9c', 'Th'], bot2: ['Ac', '3d', 'Jc', 'Js'], me: ['5h', '6s', 'Qc', 'Qs'] }
-  const board = ['Kd', '7h', '2s', '4c', 'Qd']
   // Порядок сдачи — по кругу от первого после кнопки: кнопку даёт пробный старт
   const def = own.ownGameDef(mine)
   const probe = table.handle(state, 'me', { v: PROTOCOL_VERSION, type: 'start' }, now, rules.deckFor(def))
   if (!probe.ok) throw new Error(probe.error)
   const seats: { id: string }[] = probe.state.hand.seats
   const order = seats.map((_, k) => seats[(probe.state.hand.button + 1 + k) % seats.length].id)
-  const top = [...[0, 1, 2, 3].flatMap((k) => order.map((id) => hands[id][k])), ...board]
+  const top = [...Array.from({ length: game.hole }, (_, k) => order.map((id) => hands[id][k])).flat(), ...board]
   send('me', { type: 'start' }, [...top, ...rules.deckFor(def).filter((c: string) => !top.includes(c))])
   // Доиграть чеками и коллами
   for (let i = 0; i < 40 && state.hand; i++) {
     const seat = state.hand.seats[state.hand.toAct]
     send(seat.id, { type: 'act', action: { type: seat.bet < state.hand.currentBet ? 'call' : 'check' } })
   }
-  if (state.hand || !state.lastHand?.record?.split) throw new Error('раздача хай/лоу не доиграна')
+  if (state.hand || !state.lastHand?.record?.hands?.me) throw new Error('раздача хай/лоу или лоуболла не доиграна')
   state.settings.game = 'holdem'
   delete state.settings.games
   return JSON.stringify({ id: 'shots-hilo', table: state, meId: 'me', level: 'amateur', open: false, showStyles: true, autoFinish: false, hudAll: false, history: [] })
@@ -5059,7 +5135,9 @@ async function main(): Promise<void> {
     const onlyDeal = process.argv.includes('sdelka') // npm run shots -- sdelka: сделка турнира (#360)
     const onlyFeedback = process.argv.includes('otzyv') // npm run shots -- otzyv: «Сообщить об ошибке или идее» (#363)
     const onlyLastLine = process.argv.includes('proshlaya') // npm run shots -- proshlaya: «Прошлая …» над столом (#384)
+    const onlyLowball = process.argv.includes('louboll') // npm run shots -- louboll: вскрытие с лоуболлом (#390)
     const part =
+      onlyLowball ||
       onlyLastLine ||
       onlyFeedback ||
       onlyDeal ||
@@ -5099,6 +5177,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyLowball) await lowballOnly(cdp)
     if (onlyLastLine) await lastLineOnly(cdp)
     if (onlyFeedback) await feedbackOnly(cdp)
     if (onlyDeal) await dealOnly(cdp)

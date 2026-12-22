@@ -411,7 +411,7 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
   const onBoard = (board: Card[]) => {
     if (!cards || !myCards) return ''
     const { hand: best, low } = bestKept(cards.game, kept, board)
-    return `${shortHand(best)}${low ? `, ${shortLow(low)}` : ''}`
+    return `${shortHand(best, cards.game.variant.lowball !== undefined)}${low ? `, ${shortLow(low)}` : ''}`
   }
   const myHand =
     cards && myCards && mySeat && !mySeat.folded && cards.board.length >= boardNeed
@@ -510,17 +510,19 @@ function bestKept(game: GameDef, kept: Card[][], board: Card[]): { hand: Strengt
 }
 
 // Рука коротко (#337) — у своих карт по каждому борду игры, где места на полные названия нет: «пара 8», «две пары», «тройка Q»,
-// «стрит», «флеш», «фулл-хаус», «каре 9», «стрит-флеш», «роял-флеш», «старшая A»
+// «стрит», «флеш», «фулл-хаус», «каре 9», «стрит-флеш», «роял-флеш», «старшая A»; лоуболл (#390) без пары — «лоу 8-6».
+// Ранг — по карте (первая — главной группы), а не по value: у лоуболла там числа сравнения
 const RANK_SHORT: Record<number, string> = { 14: 'A', 13: 'K', 12: 'Q', 11: 'J', 1: 'A' }
 const rankShort = (r: number) => RANK_SHORT[r] ?? String(r)
+const cardShort = (card: Card) => (card[0] === 'T' ? '10' : card[0])
 
-export function shortHand(hand: Strength): string {
-  const top = hand.value[1]
+export function shortHand(hand: Strength, lowball = false): string {
+  const top = cardShort(hand.cards[0])
   switch (hand.category) {
     case 'straightFlush':
-      return top === 14 ? 'роял-флеш' : 'стрит-флеш'
+      return top === 'A' ? 'роял-флеш' : 'стрит-флеш'
     case 'quads':
-      return `каре ${rankShort(top)}`
+      return `каре ${top}`
     case 'fullHouse':
       return 'фулл-хаус'
     case 'flush':
@@ -528,13 +530,13 @@ export function shortHand(hand: Strength): string {
     case 'straight':
       return 'стрит'
     case 'trips':
-      return `тройка ${rankShort(top)}`
+      return `тройка ${top}`
     case 'twoPair':
       return 'две пары'
     case 'pair':
-      return `пара ${rankShort(top)}`
+      return `пара ${top}`
     case 'high':
-      return `старшая ${rankShort(top)}`
+      return lowball ? `лоу ${top}-${cardShort(hand.cards[1])}` : `старшая ${top}`
   }
 }
 
@@ -977,7 +979,7 @@ function splitOf(record: HandRecord, labels: string[]): string[] | null {
 }
 
 // Шансы каждого дошедшего до вскрытия в момент ва-банка — строкой; улица — та, где закрылись торги.
-// Хай/лоу (#227) — шансов нет: они считают только старшую руку. Игра со сбросом (#388) — тоже: что сбросят и что уже
+// Хай/лоу (#227) — шансов нет: они считают только старшую руку (лоуболл, #390, отсекает сам allInOdds). Игра со сбросом (#388) — тоже: что сбросят и что уже
 // сброшено, честно не посчитать
 function oddsLine(record: HandRecord): string | null {
   if (record.game?.hiLo || hasDiscard(record.game)) return null

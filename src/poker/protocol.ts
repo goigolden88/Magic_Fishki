@@ -89,7 +89,9 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 // 46 — сброс (#388): у своей игры поле discard (settings.games), шаг discard в описании раздачи; пауза выбора карт
 //      (cardPick) — ещё и с kind 'discard', и при закрытых торгах (ва-банк); список сбросов в раздаче (cards.discards)
 //      и записи (record.discards) — чужие без самих карт. Телефон до 46 описание с discard не пропустил бы проверкой
-export const PROTOCOL_VERSION = 46
+// 47 — лоуболл (#390, Р-139): у своей игры поле lowball ('2-7' или 'A-5') в описании (settings.games) и в варианте
+//      раздачи (game.variant.lowball); сообщения те же. Телефон до 47 назвал бы и сравнил руки как старшие
+export const PROTOCOL_VERSION = 47
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 
