@@ -1,12 +1,13 @@
 // Шаг «игрок выбирает свои карты» (#340, Р-127): пауза между кругами торгов — каждый, кто в раздаче, за срок
-// отмечает свои карты и отвечает один раз; не ответил — ответ по умолчанию. Шаг общий: сейчас — открыть свои
-// закрытые (kind 'reveal', шаг flip описания), потом тот же шаг возьмут сброс (Pineapple) и обмен (дро, Р-128) —
-// отличаться будет только то, что делается с выбранными картами. Ход паузы и срок — в table.ts (cardPick,
-// runPick), вскрытие выбранного — dealRound (game.ts); здесь — тип, срок и проверка ответа
+// отмечает свои карты и отвечает один раз; не ответил — ответ по умолчанию. Шаг общий: открыть свои закрытые
+// (kind 'reveal', шаг flip описания) и сбросить лишние (kind 'discard', шаг discard, #388, как в Pineapple); потом тот же
+// шаг возьмёт обмен (дро, Р-128) — отличается только то, что делается с выбранными картами. Ход паузы и срок —
+// в table.ts (cardPick, runPick), вскрытие и сброс выбранного — dealRound и discardCards (game.ts); здесь — тип, срок,
+// ответ по умолчанию и проверка ответа
 import type { HandCards } from './game'
 
-// Что делается с выбранными: открыть всем. Сброс и обмен добавят свои значения
-export type PickKind = 'reveal'
+// Что делается с выбранными: открыть всем или сбросить закрытыми. Обмен добавит своё значение
+export type PickKind = 'reveal' | 'discard'
 
 // Сколько идёт выбор, мс
 export const PICK_MS = 10_000
@@ -32,9 +33,10 @@ export function closedOf(cards: HandCards, id: string): number[] {
   return (cards.hole[id] ?? []).map((_, i) => i).filter((i) => !open.includes(i))
 }
 
-// Ответ по умолчанию: первые count закрытых по порядку
-export function defaultPick(cards: HandCards, id: string, count: number): number[] {
-  return closedOf(cards, id).slice(0, count)
+// Ответ по умолчанию, по порядку сдачи: открыть — первые count закрытых, сбросить — последние
+export function defaultPick(cards: HandCards, id: string, count: number, kind: PickKind): number[] {
+  const closed = closedOf(cards, id)
+  return kind === 'discard' ? closed.slice(Math.max(0, closed.length - count)) : closed.slice(0, count)
 }
 
 // Почему такой выбор не годится; годится — null. Ровно count своих закрытых, без повторов

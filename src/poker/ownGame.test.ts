@@ -278,6 +278,41 @@ describe('своя игра: отказы описания', () => {
     expect(parseOwnGames([{ ...OWN_OMAHA, flipAny: true }])).toEqual([{ ...OWN_OMAHA, flipAny: true }])
   })
 
+  it('сброс (#388): границы и запреты — каждый отказ своей строкой; шаг discard — первым в круге; мест — как без сброса', () => {
+    // Своя омаха: 4 карты, ровно 2 из руки, кругов торгов 4
+    for (const after of [1, 2, 3]) for (const count of [1, 2]) expect(bad({ discard: { after, count } })).toBeNull()
+    for (const after of [0, 4, 1.5, '1', null]) {
+      expect(bad({ discard: { after, count: 1 } })).toBe('„Своя омаха“: сброс — после круга торгов от 1 до 3')
+    }
+    expect(bad({ board: [3, 2], discard: { after: 3, count: 1 } })).toBe('„Своя омаха“: сброс — после круга торгов от 1 до 2')
+    for (const count of [0, -1, 1.5, '1', null]) expect(bad({ discard: { after: 1, count } })).toBe('„Своя омаха“: сброс — хотя бы одна карта')
+    // Открытые по описанию сбросить нельзя: закрытых 4 − 2
+    expect(bad({ up: 2, discard: { after: 1, count: 3 } })).toBe('„Своя омаха“: сбросить можно только закрытые карты — не больше 2')
+    expect(bad({ discard: { after: 1, count: 3 } })).toBe('„Своя омаха“: из руки ровно 2, а после сброса на руках останется 1')
+    const any = { fromHand: 'any' }
+    expect(bad({ ...any, discard: { after: 1, count: 2 } })).toBeNull()
+    expect(bad({ ...any, discard: { after: 1, count: 3 } })).toBe('„Своя омаха“: после сброса на руках — не меньше 2 карт, а останется 1')
+    expect(bad({ ...any, board: [3], discard: { after: 1, count: 3 } })).toBe('„Своя омаха“: после сброса на руках 1 и на столе 3 — на руку из 5 карт не хватит')
+    const discard = { after: 1, count: 1 }
+    expect(bad({ discard, reveal: { after: 2, count: 1 } })).toBe('„Своя омаха“: сброс — не вместе с «открыть свои»')
+    expect(bad({ discard, flipAny: true })).toBe('„Своя омаха“: сброс — не вместе с «открыть по желанию»')
+    for (const x of [null, 1, [], { ...discard, extra: 1 }]) expect(bad({ discard: x })).toBe('„Своя омаха“: сброс — после какого круга и сколько карт')
+    // С остальным конструктором — можно
+    expect(bad({ discard, up: 1, hiLo: true, boards: 2, preBoard: 1, board: [2, 1, 1] })).toBeNull()
+    for (const limit of ['nolimit', 'pot', 'fixed']) expect(bad({ discard, limit })).toBeNull()
+    expect(bad({ discard, deck: 36, order: 'shortdeck' })).toBeNull()
+
+    const game: OwnGame = { ...OWN_OMAHA, discard: { after: 2, count: 2 } }
+    expect(ownGameDef(game).rounds.map((r) => r.deal)).toEqual([
+      [{ kind: 'hole', down: 4, up: 0 }],
+      [{ kind: 'board', count: 3 }],
+      [{ kind: 'discard', count: 2 }, { kind: 'board', count: 1 }],
+      [{ kind: 'board', count: 1 }],
+    ])
+    expect(seatsFor({ ...game, hole: 7 })).toBe(seatsFor({ ...OWN_OMAHA, hole: 7 }))
+    expect(parseOwnGames([game])).toEqual([game])
+  })
+
   it('старое описание без новых полей — годится и даёт прежний GameDef', () => {
     expect(ownGameError(OWN_OMAHA)).toBeNull()
     expect(parseOwnGames([OWN_OMAHA])).toEqual([OWN_OMAHA])

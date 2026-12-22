@@ -102,10 +102,23 @@ export function isBotsEvening(e: { id: string }): boolean {
   return e.id.startsWith(BOTS_PREFIX)
 }
 
+// Свои карты раздачи (#388): телефон мог видеть их только до сброса (ва-банк — раздача кончилась тем же ответом, или
+// связи не было) — сброшенные по записи не в счёт. me — игрок этого телефона
+function keptMine(cards: Card[], hand: HistoryHand, me: string | null | undefined): Card[] {
+  const gone = (hand.record?.discards ?? []).flatMap((d) => (d.playerId === me ? (d.cards ?? []) : []))
+  return gone.length > 0 ? cards.filter((c) => !gone.includes(c)) : cards
+}
+
+// Карты раздачи на телефоне сменились против запомненных — после сброса (#388): запоминаются последние
+export function cardsChanged(known: Card[] | undefined, now: Card[]): boolean {
+  return !known || known.length !== now.length || known.some((c, i) => c !== now[i])
+}
+
 // mine — свои карты по номеру раздачи, если телефон их видел
 export function savedHands(evening: Evening, hands: HistoryHand[], mine?: ReadonlyMap<number, Card[]>): SavedHand[] {
   return hands.map((hand) => {
-    const cards = mine?.get(hand.number)
+    const seen = mine?.get(hand.number)
+    const cards = seen && keptMine(seen, hand, evening.table?.me)
     return {
       evening: evening.id,
       code: evening.code,

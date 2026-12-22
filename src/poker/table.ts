@@ -13,12 +13,17 @@ import {
   boardsOf,
   cardsNeeded,
   deckFor,
+  dealRound,
+  discardCards,
+  discardStep,
   GAMES,
   isDeckOf,
+  ownDiscards,
   publicCards,
   runOutTimes,
   runsPossible,
   type CardsMode,
+  type Discard,
   type GameDef,
   type GameId,
   type HandCards,
@@ -26,7 +31,7 @@ import {
   type Reveal,
 } from './game'
 import { closedOf, PICK_MS, PICK_WAIT, pickError, type CardPick } from './cardPick'
-import { act, awardPots, awardRuns, dealOrder, dealStreet, pickAhead, picking, startHand, utgOf, type Hand, type HandLogEntry, type StraddleStart } from './hand'
+import { act, awardPots, awardRuns, dealOrder, dealStreet, discardWaits, pickAhead, picking, startHand, utgOf, type Hand, type HandLogEntry, type StraddleStart } from './hand'
 import { addHand, type Hud } from './hud'
 import { isOwnGameId, ownGameDef, ownGamesError, type OwnGame, type TableGameId } from './ownGame'
 import { isMixShare, MIX_VOTE_MS, mixPasses, type MixResult, type MixShare, type MixVote } from './mix'
@@ -331,6 +336,10 @@ export type HandRecord = {
   // Открытия своих закрытых (#340, Р-127): кто какие карты открыл и после какого круга торгов, по порядку (как
   // cards.reveals раздачи); открытые видны всем — и в shown. Открытий не было (и у записей до #340) — поля нет
   reveals?: Reveal[]
+  // Сбросы (#388): кто, после какого круга торгов и сколько карт сбросил, по порядку (как cards.discards раздачи). Сами
+  // карты телефону — только свои (recordFor), и после вскрытия, и после «Показать»; в shown и hidden их нет. Сброса не
+  // было (и у записей до #388) — поля нет
+  discards?: Discard[]
 }
 
 export type PotSplit = { hi: string[]; lo: string[] }
@@ -544,11 +553,15 @@ export function onTime(state: TableState, now: number, deck?: Card[]): TableStat
     clock(next, now)
     return next
   }
-  // Пауза выбора карт (#340) — и в «Перерыв»: не ответившим — по умолчанию, сдаётся следующий круг
+  // Пауза выбора карт (#340) — и в «Перерыв»: не ответившим — по умолчанию, раздача идёт дальше
   const pick = state.cardPick
   if (pick && now >= pick.deadline) {
     const next = structuredClone(state)
     if (advance(next, now)) return null
+    // Сброс при ва-банке (#388) — раздача этим же будильником может кончиться: как после хода
+    closeMuck(next, now)
+    endWait(next, now)
+    rearm(next, now)
     clock(next, now)
     return next
   }
@@ -723,7 +736,10 @@ export function showdownPause(hand: Hand, mode: Exclude<AutoStart, 'off'>): numb
   const rounds = cards.game.rounds
   // Последний ход — не анте и не взнос бомб-пота; ходов не было — бомб-пот начался с флопа (#338), иначе — до флопа
   const last = hand.log.filter((e) => e.type !== 'ante').at(-1)
-  const at = last ? rounds.findIndex((r) => r.street === last.street) : hand.bomb ? 1 : 0
+  const moved = last ? rounds.findIndex((r) => r.street === last.street) : hand.bomb ? 1 : 0
+  // Сброс при ва-банке (#388) — улицы до него открылись ещё перед паузой выбора: докрутка — только после него
+  const dropped = cards.discards?.at(-1)?.street
+  const at = Math.max(moved, dropped ? rounds.findIndex((r) => r.street === dropped) : 0)
   const streets = rounds.slice(Math.max(0, at) + 1).filter((r) => r.deal.some((d) => d.kind === 'board' && d.count > 0)).length
   const boards = Math.max(boardsOf(cards), cards.boards?.length ?? 1)
   const runout = streets > 0 ? (streets + boards - 1) * STREET_TOTAL_MS : 0
@@ -753,7 +769,8 @@ function rearm(state: TableState, now: number): void {
 export function viewFor(table: TableState, playerId: string | null): TableState {
   const hud = table.hud ?? {}
   const hideHud = !table.settings.publicHud && Object.keys(hud).some((id) => id !== playerId)
-  const closed = Object.keys(hiddenOf(table.lastHand?.record)).length > 0
+  // В записи прошлой есть чужое: закрытые карты или сброшенные (#388) — они закрыты и там, где на вскрытии показали все
+  const closed = Object.keys(hiddenOf(table.lastHand?.record)).length > 0 || table.lastHand?.record?.discards !== undefined
   if (!table.hand?.cards && !closed && !hideHud) return table
   const view = structuredClone(table)
   const mine = playerId !== null ? view.hud?.[playerId] : undefined
@@ -762,6 +779,7 @@ export function viewFor(table: TableState, playerId: string | null): TableState 
   if (cards) {
     cards.deck = []
     for (const id of Object.keys(cards.hole)) if (id !== playerId) cards.hole[id] = publicCards(cards, id)
+    if (cards.discards) cards.discards = ownDiscards(cards.discards, playerId)
   }
   // Пауза выбора карт (#340): чужой выбор до её конца не виден — только свой ответ
   const pick = view.cardPick
@@ -781,10 +799,15 @@ export function ownHidden(record: HandRecord, playerId: string | null): HiddenCa
 }
 
 // Запись раздачи для телефона игрока playerId: закрытые карты — только свои (ownHidden); у чьих карт ещё закрыты
-// (сбросил без показа на вскрытии, #279) — ни руки, ни пятёрки, ни лоу, и у бордов тоже. Показал все — видно всё
+// (сбросил без показа на вскрытии, #279) — ни руки, ни пятёрки, ни лоу, и у бордов тоже. Показал все — видно всё,
+// кроме сброшенных шагом сброса (#388): их карты — только свои, всегда
 export function recordFor(record: HandRecord, playerId: string | null): HandRecord {
   const others = new Set(Object.keys(hiddenOf(record)).filter((id) => id !== playerId))
-  const out: HandRecord = { ...record, hidden: ownHidden(record, playerId) }
+  const out: HandRecord = {
+    ...record,
+    hidden: ownHidden(record, playerId),
+    ...(record.discards ? { discards: ownDiscards(record.discards, playerId) } : {}),
+  }
   if (others.size === 0) return out
   const drop = <T>(m: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(m).filter(([id]) => !others.has(id)))
   const lowsOf = <T extends { lows?: Record<string, string>; lowBest?: Record<string, Card[]> }>(r: T) => ({
@@ -1410,7 +1433,7 @@ function sameShares(vote: DealVote, shares: ReturnType<typeof dealShares>): bool
 
 function skip(state: TableState): string | null {
   const hand = state.hand
-  if (hand && picking(hand)) return PICK_WAIT
+  if (hand && (picking(hand) || discardWaits(hand))) return PICK_WAIT
   if (!hand || hand.toAct === -1) return 'Нет хода, который можно пропустить'
   const seat = hand.seats[hand.toAct]
   return act(hand, seat.id, { type: seat.bet < hand.currentBet ? 'fold' : 'check' })
@@ -1464,11 +1487,12 @@ function runsFor(state: TableState, hand: Hand, cards: NonNullable<Hand['cards']
 // банк лучшей руке среди его претендентов; остался один — он берёт всё без вскрытия.
 // Олл-ин до ривера, а стол разрешает прогнать несколько раз (#167), — сначала выбор дошедших (runsFor),
 // затем столько бордов: каждый банк делится по бордам (awardRuns). Бордов у раздачи несколько (#336, Р-125) — каждый
-// борд как прогон, без выбора; в записи — пометка boards
+// борд как прогон, без выбора; в записи — пометка boards.
+// Сброс впереди (#388) — ни вскрытия, ни «сколько раз прогнать»: ждём паузу выбора (runPick)
 function settle(state: TableState, now: number): string | null {
   const hand = state.hand
   const cards = hand?.cards
-  if (!hand || !cards || hand.stage !== 'showdown') return null
+  if (!hand || !cards || hand.stage !== 'showdown' || discardWaits(hand)) return null
   const { variant } = cards.game
   const hiLo = cards.game.hiLo === true
   const live = hand.seats.filter((s) => !s.folded).map((s) => s.id)
@@ -1558,6 +1582,7 @@ function settle(state: TableState, now: number): string | null {
     ...(first.split ? { lows: first.lows ?? {}, lowBest: first.lowBest ?? {}, split: first.split } : {}),
     ...(mucked.length > 0 ? { mucked } : {}),
     ...(cards.reveals ? { reveals: cards.reveals } : {}),
+    ...(cards.discards ? { discards: cards.discards } : {}),
   }
   // «Мак по выбору» (#286): банк уже отдан, решающие — в hidden и mucked; пауза — до finishHand, чтобы раздача «сама»
   // не взвелась раньше её конца (autoReady)
@@ -1571,23 +1596,34 @@ function settle(state: TableState, now: number): string | null {
 
 // Шаг «игрок выбирает свои карты» (#340, Р-127). Торги круга закрылись, а следующий круг описания начинается шагом
 // выбора (picking) — пауза: выбирают все, кто в раздаче, по кругу от первого после баттона, срок PICK_MS. Конец —
-// ответили все, кого ждут, или вышел срок: не ответившим — по умолчанию (первые закрытые), сдаётся следующий круг
-// с выбором (dealStreet), первый ход нового круга — с полным сроком (clock). Не ждут вне сети и отошедших в турнире.
-// «Перерыв» срок не останавливает; запас времени (#223) не тратится: хода нет
+// ответили все, кого ждут, или вышел срок: не ответившим — по умолчанию (defaultPick: открыть — первые закрытые,
+// сбросить — последние), сдаётся следующий круг с выбором (dealStreet), первый ход нового круга — с полным сроком
+// (clock). Не ждут вне сети и отошедших в турнире. «Перерыв» срок не останавливает; запас времени (#223) не тратится:
+// хода нет.
+// Ва-банк, а сброс впереди (#388, discardWaits): сначала досдаются круги до шага сброса — карты стола лежат и видны, —
+// затем та же пауза; после неё — только сброс, без карт стола его круга: их «сколько раз прогнать» считает
+// оставшимися (settle)
 function runPick(state: TableState, now: number): string | null {
   const hand = state.hand
-  if (!hand || !picking(hand)) {
+  const allIn = hand?.cards && discardWaits(hand) ? hand.cards : null
+  if (!hand || (!allIn && !picking(hand))) {
     if (state.cardPick) state.cardPick = null
     return null
   }
   let pick = state.cardPick
   if (!pick || pick.hand !== hand.number) {
+    if (allIn) while (!discardStep(allIn)) dealRound(allIn, dealOrder(hand))
     const step = pickAhead(hand) as NonNullable<ReturnType<typeof pickAhead>>
-    pick = { hand: hand.number, kind: 'reveal', count: step.count, deadline: now + PICK_MS, players: dealOrder(hand), answers: {} }
+    const kind = step.kind === 'discard' ? 'discard' : 'reveal'
+    pick = { hand: hand.number, kind, count: step.count, deadline: now + PICK_MS, players: dealOrder(hand), answers: {} }
     state.cardPick = pick
   }
   if (pickWaiting(state, pick).length > 0 && now < pick.deadline) return null
   state.cardPick = null
+  if (allIn) {
+    discardCards(allIn, dealOrder(hand), pick.answers)
+    return null
+  }
   dealStreet(hand, pick.answers)
   // Новый круг: первым по кругу может оказаться отошедший в турнире; торги снова закрылись — следующая пауза
   return autoAway(state) ?? runPick(state, now)

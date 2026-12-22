@@ -1,6 +1,7 @@
 // Карты на телефонах (этап 2, Р-23): вариант игры — данными (Ш-169), колода, сдача по описанию.
 // Описание хранится у раздачи — под будущий «микс». Тасует сервер комнаты (shuffle) и подаёт
 // колоду в handle; сами функции чистые. Карты сдаются по описанию, без сжигания
+import { defaultPick } from './cardPick'
 import { buildDeck, HOLDEM, OMAHA, SHORT_DECK, type Card, type Variant } from './cards'
 import type { Street } from './hand'
 import type { RandomBytes } from './tokens'
@@ -12,6 +13,7 @@ export type CardsMode = 'live' | 'phones'
 export type DealStep =
   | { kind: 'hole'; down: number; up: number } // каждому в раздаче: закрытых и открытых
   | { kind: 'flip'; count: number } // каждому открыть столько своих закрытых
+  | { kind: 'discard'; count: number } // каждому сбросить закрытыми столько своих закрытых (#388)
   | { kind: 'board'; count: number } // на стол
 
 // Круг торгов и сдача перед ним. Свой режим со своими кругами — новое имя круга в Street
@@ -93,7 +95,14 @@ export type HandCards = {
   // Открытия шага flip (#340, Р-127): кто какие свои карты открыл и после какого круга торгов, по порядку. Не журнал
   // ходов hand.log: его длина — счётчик хода для таймера. Открытий не было — поля нет
   reveals?: Reveal[]
+  // Сбросы шага discard (#388): кто, после какого круга торгов и сколько карт сбросил, по порядку; самих карт в hole уже
+  // нет. Не журнал ходов hand.log — как reveals. Сброса не было — поля нет
+  discards?: Discard[]
 }
+
+// Сброс своих закрытых (#388): street — круг торгов, после которого сбросил; cards — сами карты, на сервере есть у всех,
+// в виде телефона (viewFor, recordFor) — только у своего сброса: чужие не видны никогда, видно лишь число
+export type Discard = { street: Street; playerId: string; count: number; cards?: Card[] }
 
 // Открытие своих закрытых (#340): street — круг торгов, после которого открыли; cards — номера карт по порядку сдачи.
 // at (#341) — открыл по желанию в свой ход: street — круг, где открыл, at — сколько ходов в журнале hand.log было
@@ -166,7 +175,7 @@ export function newCards(game: GameDef, deck: Card[], ids: string[], boards = bo
 
 // Сдать следующий круг описания. order — игроки в раздаче по кругу от первого после кнопки,
 // сбросившие уже пропущены. picks (#340) — выбор шага flip: игрок открывает ровно эти свои закрытые; кого в нём
-// нет — первые закрытые по порядку (выбора не было: торгов дальше нет, олл-ин)
+// нет — первые закрытые по порядку (выбора не было: торгов дальше нет, олл-ин). Шаг discard (#388) — discardCards
 export function dealRound(cards: HandCards, order: string[], picks: Record<string, number[]> = {}): void {
   const index = cards.dealt
   const round = cards.game.rounds[index]
@@ -190,18 +199,71 @@ export function dealRound(cards: HandCards, order: string[], picks: Record<strin
           cards.hole[id].push(card)
         }
       }
+    } else if (step.kind === 'discard') {
+      discardCards(cards, order, picks, index)
     } else {
       // Открытие (#340): после круга торгов перед этим; каждое — в список открытий раздачи
-      const street = cards.game.rounds[index - 1]?.street ?? round.street
+      const street = streetBefore(cards.game, index)
       for (const id of order) {
-        const closed = cards.hole[id].map((_, i) => i).filter((i) => !cards.open[id].includes(i))
-        const opened = Object.hasOwn(picks, id) ? picks[id] : closed.slice(0, step.count)
+        const opened = Object.hasOwn(picks, id) ? picks[id] : defaultPick(cards, id, step.count, 'reveal')
         if (opened.length === 0) continue
         cards.open[id].push(...opened)
         ;(cards.reveals ??= []).push({ street, playerId: id, cards: [...opened] })
       }
     }
   }
+}
+
+// Круг торгов перед кругом описания index — после него открывают и сбрасывают
+function streetBefore(game: GameDef, index: number): Street {
+  return (game.rounds[index - 1] ?? game.rounds[index]).street
+}
+
+type DiscardStep = Extract<DealStep, { kind: 'discard' }>
+
+// Шаг сброса (#388) круга описания index, который ещё не прошёл; нет такого — null. При ва-банке сброс проходит раньше
+// карт стола своего круга (table.ts, runPick) — прошёл он или нет, говорит список сбросов раздачи
+export function discardStep(cards: HandCards, index = cards.dealt): DiscardStep | null {
+  const step = cards.game.rounds[index]?.deal.find((s): s is DiscardStep => s.kind === 'discard')
+  if (!step) return null
+  const street = streetBefore(cards.game, index)
+  return cards.discards?.some((d) => d.street === street) ? null : step
+}
+
+// Сброс впереди — в любом из ещё не сданных кругов описания; нет — null
+export function discardAhead(cards: HandCards): DiscardStep | null {
+  for (let i = cards.dealt; i < cards.game.rounds.length; i++) {
+    const step = discardStep(cards, i)
+    if (step) return step
+  }
+  return null
+}
+
+// Есть ли в описании сброс (#388); у записей раздач до него — нет
+export function hasDiscard(game: GameDef | undefined): boolean {
+  return game?.rounds?.some((r) => r.deal.some((s) => s.kind === 'discard')) === true
+}
+
+// Сбросить (#388): каждый из order — свои выбранные закрытые (picks), кого в нём нет — последние закрытые по порядку
+// сдачи. Карты уходят из руки в список сбросов раздачи, номера открытых по описанию — пересчитываются. index — круг
+// описания с шагом сброса; сброс уже прошёл — ничего
+export function discardCards(cards: HandCards, order: string[], picks: Record<string, number[]> = {}, index = cards.dealt): void {
+  const step = discardStep(cards, index)
+  if (!step) return
+  const street = streetBefore(cards.game, index)
+  for (const id of order) {
+    const gone = [...(Object.hasOwn(picks, id) ? picks[id] : defaultPick(cards, id, step.count, 'discard'))].sort((a, b) => a - b)
+    if (gone.length === 0) continue
+    const hole = cards.hole[id]
+    ;(cards.discards ??= []).push({ street, playerId: id, count: gone.length, cards: gone.map((i) => hole[i] as Card) })
+    cards.hole[id] = hole.filter((_, i) => !gone.includes(i))
+    cards.open[id] = cards.open[id].filter((i) => !gone.includes(i)).map((i) => i - gone.filter((g) => g < i).length)
+  }
+}
+
+// Список сбросов для телефона игрока playerId (#388): карты — только у своих, у чужих — лишь число. null — не вошедший
+export function ownDiscards(discards: Discard[], playerId: string | null): Discard[] {
+  return discards.map((d) => (d.playerId === playerId ? d : { street: d.street, playerId: d.playerId, count: d.count }))
 }
 
 function take(cards: HandCards, n: number): Card[] {
@@ -257,8 +319,9 @@ export function runOutTimes(cards: HandCards, order: string[], runs: number): Ca
 export function boardRunout(cards: HandCards, order: string[]): Card[] {
   if (boardLeft(cards) === 0 || boardsOf(cards) > 1) return []
   const copy: HandCards = { ...cards, deck: [...cards.deck], hole: {}, open: {}, board: [...cards.board] }
-  // Открытия копии (#340) — своим списком: досдача на копии не пишет в раздачу
+  // Открытия (#340) и сбросы (#388) копии — своими списками: досдача на копии не пишет в раздачу
   if (cards.reveals) copy.reveals = [...cards.reveals]
+  if (cards.discards) copy.discards = [...cards.discards]
   for (const id of order) {
     copy.hole[id] = [...(cards.hole[id] ?? [])]
     copy.open[id] = [...(cards.open[id] ?? [])]

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { savedHands, unsavedHands, type Evening } from '../calc/evenings'
+import { cardsChanged, savedHands, unsavedHands, type Evening } from '../calc/evenings'
 import type { Card } from '../poker/cards'
 import type { HistoryHand } from '../poker/history'
 import type { TableState } from '../poker/table'
@@ -48,7 +48,8 @@ export function useMyCards(evening: string, table: TableState, myCards: Card[] |
   if (mine.current?.evening !== evening) mine.current = { evening, cards: keep ? loadPendingMine(evening) : new Map() }
   const cards = mine.current.cards
   const number = table.hand?.number
-  if (number !== undefined && myCards && !cards.has(number)) {
+  // Сбросил часть по ходу раздачи (#388) — запоминаются оставшиеся
+  if (number !== undefined && myCards && cardsChanged(cards.get(number), myCards)) {
     cards.set(number, myCards)
     if (keep) savePendingMine(evening, number, myCards)
   }

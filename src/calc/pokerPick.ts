@@ -1,13 +1,14 @@
 // Шаг выбора карт на экране стола (#340, Р-127): пауза между кругами торгов — выбирающему полоса «Откройте 1 карту»
-// с его картами и «Готово», остальным — «Игроки открывают карты» с отсчётом. Правила паузы — в src/poker/table.ts
-// (cardPick, runPick), проверка ответа — src/poker/cardPick.ts
+// с его картами и «Готово», остальным — «Игроки открывают карты» с отсчётом. Сброс (#388) — та же полоса: «Сбросьте
+// 1 карту», «Сбросить», «Игроки сбрасывают карты». Правила паузы — в src/poker/table.ts (cardPick, runPick), проверка
+// ответа — src/poker/cardPick.ts
 import type { Card } from '../poker/cards'
-import { cardsText, closedOf } from '../poker/cardPick'
+import { cardsText, closedOf, type PickKind } from '../poker/cardPick'
 import type { TableState } from '../poker/table'
 
-// Идёт пауза. canChoose — выбираю я и ещё не ответил: касание карты отмечает её, «Готово» — ответ; cards — мои карты
-// по порядку сдачи, closed — номера закрытых (их и выбирать); answer — мой ответ (после него — только строка);
-// left — секунд до конца
+// Идёт пауза. canChoose — выбираю я и ещё не ответил: касание карты отмечает её, кнопка (button) — ответ; cards — мои
+// карты по порядку сдачи, closed — номера закрытых (их и выбирать); answer — мой ответ (после него — только строка);
+// left — секунд до конца; note — строка под кнопкой: кто увидит карты и что будет без ответа
 export type PickView = {
   line: string
   left: number
@@ -16,6 +17,27 @@ export type PickView = {
   cards: Card[] | null
   closed: number[]
   answer: number[] | null
+  button: string
+  note: string
+}
+
+const WORDS: Record<PickKind, { ask: string; one: string; many: string; others: string; button: string; note: string }> = {
+  reveal: {
+    ask: 'Откройте',
+    one: 'своей',
+    many: 'своих',
+    others: 'Игроки открывают карты',
+    button: 'Готово',
+    note: 'Карты увидят все · не выберете — откроются первые по порядку',
+  },
+  discard: {
+    ask: 'Сбросьте',
+    one: 'лишней',
+    many: 'лишних',
+    others: 'Игроки сбрасывают карты',
+    button: 'Сбросить',
+    note: 'Сброшенное не увидит никто · не выберете — уйдут последние по порядку',
+  },
 }
 
 // null — паузы нет
@@ -29,12 +51,14 @@ export function pickView(table: TableState, me: string, now: number): PickView |
   const hole = cards.hole[me]
   const own = mine && hole && hole.every((c) => c !== null) ? (hole as Card[]) : null
   const canChoose = mine && answer === null && own !== null
+  const words = WORDS[pick.kind]
   const line = canChoose
-    ? `Откройте ${cardsText(pick.count)} — коснитесь ${pick.count === 1 ? 'своей' : 'своих'}`
+    ? `${words.ask} ${cardsText(pick.count)} — коснитесь ${pick.count === 1 ? words.one : words.many}`
     : answer !== null
       ? 'Выбор отправлен'
-      : 'Игроки открывают карты'
-  return { line, left, count: pick.count, canChoose, cards: own, closed: own ? closedOf(cards, me) : [], answer }
+      : words.others
+  const { button, note } = words
+  return { line, left, count: pick.count, canChoose, cards: own, closed: own ? closedOf(cards, me) : [], answer, button, note }
 }
 
 // Отметка карты касанием: отмечена — снять; нет — отметить, а отмечено уже сколько нужно — первая отметка уступает
