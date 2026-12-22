@@ -2212,6 +2212,57 @@ async function pickOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+// npm run shots -- sbros (#388): сброс своей игры — Crazy Pineapple, пауза после флопа. Полоса «Сбросьте 1 карту», одна
+// отмечена, «Сбросить» (09z-sbros); то же при ва-банке — в центре стола «Сброс» (09z-sbros-va-bank); я ответил
+// (09z-sbros-otpravlen); ответили все — у мест по две карты, идёт тёрн (09z-sbros-posle). Замер полосы — pickFit
+async function discardOnly(cdp: Cdp): Promise<void> {
+  const game = { name: 'Crazy Pineapple', discard: { after: 2, count: 1 } }
+  const phases = [
+    { file: '09z-sbros', allIn: false, answered: [] },
+    { file: '09z-sbros-va-bank', allIn: true, answered: [] },
+    { file: '09z-sbros-otpravlen', allIn: false, answered: ['me'] },
+    { file: '09z-sbros-posle', allIn: false, answered: ['host', 'me', 'gosha'] },
+  ]
+  for (const size of SIZES) {
+    console.log(`Сброс карт, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    for (const p of phases) {
+      await screen(`Комната: ${p.file}`, size, async () => {
+        const table = (await pausedTable(game, 388, p.allIn, p.answered)) as { cardPick: Record<string, unknown> | null }
+        const pick = JSON.stringify(table.cardPick)
+        await d.goto('#/poker')
+        await d.waitText('Войти по ссылке')
+        await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), true)`)
+        const live = table.cardPick ? `{ ...${pick}, deadline: Date.now() + 9000 }` : 'null'
+        await d.eval(`(${fakeRoomSocket.toString()})({ ...${JSON.stringify(table)}, cardPick: ${live} }), true`)
+        await d.goto(`#/poker/${SHOW_CODE}`)
+        if (!table.cardPick) {
+          await d.waitText('Тёрн')
+          await sleep(1500)
+          const counts = await d.eval<number[]>(`[...document.querySelectorAll('.seat')].map((s) => s.querySelectorAll('.playing-card').length)`)
+          if (counts.some((n) => n !== 2)) throw new Error(`после сброса у мест карт: ${counts.join(', ')}, а должно быть по 2`)
+        } else if (p.answered.length > 0) {
+          await d.waitText('Выбор отправлен ·')
+          await sleep(1500)
+          await pickFit(d, '.table-dock .wait-strip')
+        } else {
+          await d.waitText('Сбросьте 1 карту — коснитесь лишней')
+          await sleep(1500) // раздача долетела
+          if (p.allIn) {
+            await d.waitText('Сброс ·')
+            if (await d.eval<boolean>(`document.body.innerText.includes('Торги закрыты')`)) throw new Error('при сбросе — «Торги закрыты»')
+          }
+          await d.eval(`(document.querySelector('.pick-card:not([disabled])').click(), true)`)
+          await d.waitFor('.pick-card.on')
+          await pickFit(d, '.pick-dock')
+        }
+        await d.tableShot(p.file)
+      })
+    }
+  }
+}
+
 // Комната своей игры с «открыть по желанию» (#341), вид моего телефона: префлоп, мой ход, первую карту я уже открыл
 async function flipTable(): Promise<unknown> {
   const load = async (file: string) =>
@@ -2289,6 +2340,13 @@ async function pickFit(d: Device, what: string): Promise<void> {
 // Комната своей игры «Холдем с открытием» (открыть 1 после префлопа), карты на телефонах, вид моего телефона: префлоп
 // уравняли все — идёт пауза выбора. mine — я ещё выбираю; sent — я ответил (вторую карту), ждём остальных
 async function pickTable(phase: 'mine' | 'sent'): Promise<unknown> {
+  const game = { name: 'Холдем с открытием', limit: 'pot', reveal: { after: 1, count: 1 } }
+  return pausedTable(game, 340, false, phase === 'sent' ? ['me'] : [])
+}
+
+// Комната своей игры на три карты в паузе выбора, вид моего телефона: до паузы все уравнивают (allIn — все ва-банк на
+// префлопе); answered — кто уже ответил, второй картой: ответили все — раздача пошла дальше
+async function pausedTable(rules3: Record<string, unknown>, from: number, allIn: boolean, answered: string[]): Promise<unknown> {
   const load = async (file: string) =>
     (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
   const table = await load('table.ts')
@@ -2296,17 +2354,7 @@ async function pickTable(phase: 'mine' | 'sent'): Promise<unknown> {
   const own = await load('ownGame.ts')
   const { PROTOCOL_VERSION } = await load('protocol.ts')
   const now = Date.now()
-  const game = {
-    id: 'own-reveal',
-    name: 'Холдем с открытием',
-    hole: 3,
-    fromHand: 'any',
-    deck: 52,
-    order: 'standard',
-    board: [3, 1, 1],
-    limit: 'pot',
-    reveal: { after: 1, count: 1 },
-  }
+  const game = { id: 'own-pick', hole: 3, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit', ...rules3 }
   const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off', games: [game], game: game.id }
   const created = table.createTable('host', 'Аня', settings, now)
   if (!created.ok) throw new Error(created.error)
@@ -2318,18 +2366,19 @@ async function pickTable(phase: 'mine' | 'sent'): Promise<unknown> {
   }
   send('me', { type: 'sit', name: 'Борис' })
   send('gosha', { type: 'sit', name: 'Гоша' })
-  let seed = 340
+  let seed = from
   const bytes = (b: Uint8Array) => {
     for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
     return b
   }
   send('host', { type: 'start' }, rules.shuffle(rules.deckFor(own.ownGameDef(game)), bytes))
-  for (let i = 0; i < 6 && state.hand && state.hand.toAct !== -1; i++) {
+  for (let i = 0; i < 9 && state.hand && state.hand.toAct !== -1; i++) {
     const seat = state.hand.seats[state.hand.toAct]
-    send(seat.id, { type: 'act', action: { type: state.hand.currentBet > seat.bet ? 'call' : 'check' } })
+    const call = state.hand.currentBet > seat.bet ? 'call' : 'check'
+    send(seat.id, { type: 'act', action: { type: allIn && i === 0 ? 'allin' : call } })
   }
   if (!state.cardPick?.players.includes('me')) throw new Error('паузы выбора карт нет')
-  if (phase === 'sent') send('me', { type: 'pickCards', cards: [1] })
+  for (const id of answered) send(id, { type: 'pickCards', cards: [1] })
   return table.viewFor(state, 'me')
 }
 
@@ -4932,6 +4981,7 @@ async function main(): Promise<void> {
     const onlyFixed = process.argv.includes('fiks') // npm run shots -- fiks: фикс-лимит своей игры (#333)
     const onlyBomb = process.argv.includes('bomb') // npm run shots -- bomb: бомб-пот (#339)
     const onlyPick = process.argv.includes('otkryt') // npm run shots -- otkryt: выбор карт для открытия (#340)
+    const onlyDiscard = process.argv.includes('sbros') // npm run shots -- sbros: сброс карт своей игры (#388)
     const onlyBreak = process.argv.includes('pereryv') // npm run shots -- pereryv: перерыв по расписанию турнира (#357)
     const onlyAddon = process.argv.includes('addon') // npm run shots -- addon: аддон турнира (#358)
     const onlyDeal = process.argv.includes('sdelka') // npm run shots -- sdelka: сделка турнира (#360)
@@ -4944,6 +4994,7 @@ async function main(): Promise<void> {
       onlyAddon ||
       onlyBreak ||
       onlyPick ||
+      onlyDiscard ||
       onlyBomb ||
       onlyFixed ||
       onlyYears ||
@@ -4982,6 +5033,7 @@ async function main(): Promise<void> {
     if (onlyAddon) await addonOnly(cdp)
     if (onlyBreak) await breakOnly(cdp)
     if (onlyPick) await pickOnly(cdp)
+    if (onlyDiscard) await discardOnly(cdp)
     if (onlyBomb) await bombOnly(cdp)
     if (onlyFixed) await fixedOnly(cdp)
     if (onlyYears) await playersYearsOnly(cdp)
@@ -5044,6 +5096,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await fixedOnly(cdp)
     if (!onlyTable && !uchet && !part) await bombOnly(cdp)
     if (!onlyTable && !uchet && !part) await pickOnly(cdp)
+    if (!onlyTable && !uchet && !part) await discardOnly(cdp)
     if (!onlyTable && !uchet && !part) await breakOnly(cdp)
     if (!onlyTable && !uchet && !part) await addonOnly(cdp)
     if (!onlyTable && !uchet && !part) await dealOnly(cdp)
