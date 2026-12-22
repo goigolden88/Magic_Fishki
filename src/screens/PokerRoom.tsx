@@ -2235,6 +2235,19 @@ function seenOf(cards: (Card | null)[] | null): number[] {
   return (cards ?? []).flatMap((c, i) => (c !== null ? [i] : []))
 }
 
+// Рука у места после вскрытия. Лоуболл (#390) и бадуги (#394) — целиком: перенос — только перед картами, «Три карты» /
+// «7-4-2»; остальные — в строку, лишнее обрезано
+function HandMark({ name }: { name: string }) {
+  if (!wholeHandName(name)) return <span className="seat-mark">{name}</span>
+  const at = name.lastIndexOf(' ') + 1
+  return (
+    <span className="seat-mark whole">
+      {name.slice(0, at)}
+      <span className="hand-ranks">{name.slice(at)}</span>
+    </span>
+  )
+}
+
 // Место у стола. bottom — нижнее по центру: растёт вверх от низа рамки, остальные — от своей точки
 // в обе стороны. big — моё место крупно (я внизу): шире прочих, карты крупнее; «как сидим» (#315) — моё место
 // обычного размера, мои карты — как открытые карты соседей.
@@ -2295,6 +2308,7 @@ function SeatSpot(props: {
     s.isMe && 'me',
     big && 'big',
     s.best && 'winner',
+    s.best && s.best.length < 5 && 'short',
     many && 'many',
     cooler && 'cooler',
     preflop && 'special',
@@ -2359,8 +2373,7 @@ function SeatSpot(props: {
         s.cards && <CardRow cards={s.cards} size={cardSize} fly={seatGroup(s.seat)} />
       )}
       {draw && s.button && drawOpen && <span className="seat-mark draw-button">Баттон</span>}
-      {/* Лоуболл (#390) и бадуги (#394): «Лоу J-8-5-4-2», «Три карты 7-4-2» — целиком; остальные — в строку, как были */}
-      {!draw && s.handName && <span className={wholeHandName(s.handName) ? 'seat-mark whole' : 'seat-mark'}>{s.handName}</span>}
+      {!draw && s.handName && <HandMark name={s.handName} />}
       {!draw && s.best && <CardRow cards={s.best} size="small" best />}
       {marks.length > 0 && <span className="seat-mark">{marks.join(' · ')}</span>}
       {side !== 'below' && swapped}
