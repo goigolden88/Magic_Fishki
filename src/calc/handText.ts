@@ -7,6 +7,7 @@ import { ALL_STREETS, HOLDEM_STREETS, type HandLogEntry, type Street } from '../
 import { handFor, hiddenOwner, hiddenWinner } from '../poker/history'
 import { hiddenOf } from '../poker/table'
 import { isOwnGameId } from '../poker/ownGame'
+import { drawsOf, firstDrawCards, lastDrawCards } from './drawView'
 import { eveningName, type SavedHand } from './evenings'
 import { withLow } from './hiLoView'
 import { gameBoards } from './pokerRuns'
@@ -27,6 +28,9 @@ const FOLDED: Record<Street, string> = {
 // Номер круга словом — у пятого круга и у всех кругов игры без общих карт (#391): «*** SECOND ROUND ***»
 const ROUND_ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth']
 const roundText = (s: Street) => `${ROUND_ORDINALS[ALL_STREETS.indexOf(s)]} Round`
+// Дро (#400): круг после k-го обмена — «*** FIRST DRAW ***»; спасовал на нём — «folded after the First Draw»
+const drawText = (s: Street) => `${ROUND_ORDINALS[ALL_STREETS.indexOf(s) - 1]} Draw`
+const drawFold = (s: Street) => (s === 'preflop' ? 'folded before the Draw' : `folded after the ${drawText(s)}`)
 
 // Раздачи по порядку: вечера — по началу, в вечере — по номеру; между раздачами — пустые строки, как у покер-румов
 export function handsText(hands: SavedHand[]): string {
@@ -132,7 +136,9 @@ export function handText(saved: SavedHand): string {
   const boardAt = rounds ? boardAtOf(rounds) : BOARD_AT
   // Игра без общих карт (#391): флопа нет — круги по номерам, и у первого тоже своя строка: «*** FIRST ROUND ***»
   const noBoard = noBoardGame(record?.game)
-  const headOf = (s: Street) => (noBoard || s === 'fifth' ? roundText(s) : s).toUpperCase()
+  // Дро (#400) — круги по обменам, как у покер-румов: «*** DEALING HANDS ***», «*** FIRST DRAW ***»
+  const draw = drawsOf(record?.game) > 0
+  const headOf = (s: Street) => (draw ? drawText(s) : noBoard || s === 'fifth' ? roundText(s) : s).toUpperCase()
   // Блайнды: из записи раздачи; у живых карт — стола, если не турнир (там они растут)
   const blinds = record
     ? { sb: record.sb, bb: record.bb }
@@ -203,12 +209,16 @@ export function handText(saved: SavedHand): string {
     lines.push(`${name(e.playerId)}: posts ${what}${allIn(e.allIn)}`)
   }
 
-  lines.push('*** HOLE CARDS ***')
+  lines.push(draw ? '*** DEALING HANDS ***' : '*** HOLE CARDS ***')
   const mine = hero ? heroCards(saved, hero) : null
-  // Сбросы (#389): свои карты раздачи (mine) — оставшиеся, а сдали и сброшенные. Сами карты в записи — только свои
+  // Сбросы (#389): свои карты раздачи (mine) — оставшиеся, а сдали и сброшенные. Сами карты в записи — только свои.
+  // Обмены (#400): mine — последние карты, а сдали — те, что были до первого обмена
   const discards = record?.discards ?? []
-  const gone = discards.flatMap((d) => (d.playerId === hero ? (d.cards ?? []) : [])).filter((c) => !mine?.includes(c))
-  if (hero && mine) lines.push(`Dealt to ${name(hero)} ${cardsText([...mine, ...gone])}`)
+  const own = discards.filter((d) => d.playerId === hero)
+  if (hero && mine) {
+    const gone = own.flatMap((d) => d.cards ?? []).filter((c) => !mine.includes(c))
+    lines.push(`Dealt to ${name(hero)} ${cardsText(draw ? firstDrawCards(mine, own) : [...mine, ...gone])}`)
+  }
   // Карта стола с руками (#331, «Куршевель») — открыта до первых торгов: строкой до ходов первого круга
   const preBoard = boardAt[streets[0]] ?? 0
   if (preBoard > 0 && board.length >= preBoard) {
@@ -216,7 +226,7 @@ export function handText(saved: SavedHand): string {
     else lines.push(`Board dealt with hole cards ${cardsText(board.slice(0, preBoard))}`)
   }
   // Первый круг без общих карт (#391) — своей строкой; в бомб-поте торгов на нём нет — сразу второй
-  if (noBoard && !record?.bomb) lines.push(`*** ${headOf(streets[0])} ***`)
+  if (noBoard && !draw && !record?.bomb) lines.push(`*** ${headOf(streets[0])} ***`)
 
   let street = 0 // индекс в streets
   const folded = new Map<string, Street>()
@@ -229,21 +239,24 @@ export function handText(saved: SavedHand): string {
     if (before === 0 || before === at) return `*** ${head} *** ${cardsText(cards.slice(0, at))}`
     return `*** ${head} *** ${cardsText(cards.slice(0, before))} ${cardsText(cards.slice(before, at))}`
   }
-  // Сброс (#389) — после ходов улицы, за которой сбрасывали: «Имя: discards 1 card», свой — с картами: «… [7c]»
-  const discardLines = () => {
+  // Сброс (#389) — после ходов улицы, за которой сбрасывали: «Имя: discards 1 card», свой — с картами: «… [7c]».
+  // Обмен (#400) — под строкой своего круга, до ходов; не менял — «Имя: stands pat»
+  const discardLines = (after: Street) => {
     for (const d of discards) {
-      if (d.street !== streets[street]) continue
-      lines.push(`${name(d.playerId)}: discards ${d.count} ${d.count === 1 ? 'card' : 'cards'}${d.cards ? ` ${cardsText(d.cards)}` : ''}`)
+      if (d.street !== after) continue
+      if (d.count === 0) lines.push(`${name(d.playerId)}: stands pat`)
+      else lines.push(`${name(d.playerId)}: discards ${d.count} ${d.count === 1 ? 'card' : 'cards'}${d.cards ? ` ${cardsText(d.cards)}` : ''}`)
     }
   }
   const nextStreet = () => {
-    discardLines()
+    if (!draw) discardLines(streets[street])
     street++
     streetBet.clear()
     max = 0
     const s = streets[street]
     if (multi) multi.forEach((run, b) => lines.push(streetLine(`${RUN_ORDINALS[b]} ${headOf(s)}`, s, run.board)))
     else lines.push(streetLine(headOf(s), s, board))
+    if (draw) discardLines(streets[street - 1])
   }
 
   for (const e of log) {
@@ -273,7 +286,7 @@ export function handText(saved: SavedHand): string {
     nextStreet()
   }
   // После последней открытой улицы сброса обычно нет; прогнали несколько раз — он до строк бордов
-  discardLines()
+  if (!draw) discardLines(streets[street])
   // Прогнали несколько раз — оставшиеся улицы каждого борда, как у покер-румов: «*** FIRST FLOP ***», «*** SECOND TURN ***»;
   // круг без новых карт — общий для бордов, отдельной строкой у каждого не пишется. Борды игры (#337) уже открыты
   // каждый своей строкой (nextStreet)
@@ -337,9 +350,11 @@ export function handText(saved: SavedHand): string {
     const won = h.payouts[s.id] ?? 0
     const fold = folded.get(s.id)
     const result = fold
-      ? noBoard
-        ? `folded on the ${roundText(fold)}`
-        : FOLDED[fold]
+      ? draw
+        ? drawFold(fold)
+        : noBoard
+          ? `folded on the ${roundText(fold)}`
+          : FOLDED[fold]
       : mucked.has(s.id)
         ? `mucked${s.id === hero && mine ? ` ${cardsText(mine)}` : ''}`
         : hands[s.id] !== undefined
@@ -354,8 +369,11 @@ export function handText(saved: SavedHand): string {
   return lines.join('\n')
 }
 
-// Свои карты: что видел телефон в раздаче, иначе — из записи (взял без вскрытия или вскрылся); после сброса — оставшиеся
-function heroCards(saved: SavedHand, hero: string): Card[] | null {
+// Свои карты: что видел телефон в раздаче, иначе — из записи (взял без вскрытия или вскрылся); после сброса — оставшиеся;
+// дро (#400) — последние, их знает запись
+export function heroCards(saved: SavedHand, hero: string): Card[] | null {
+  const last = lastDrawCards(saved.hand.record, hero)
+  if (last) return last
   if (saved.mine && saved.mine.length > 0) return saved.mine
   const record = saved.hand.record
   const closed = hiddenOf(record)[hero]

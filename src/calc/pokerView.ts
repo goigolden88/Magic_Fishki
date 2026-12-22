@@ -6,7 +6,7 @@ import { closedOf } from '../poker/cardPick'
 import { splitFives, splitLines, splitText, withLow } from './hiLoView'
 import { boardsOf, discardAhead, hasDiscard, noBoardGame, publicCards, type GameDef, type GameRound } from '../poker/game'
 import { formatDate } from '../dates'
-import { ALL_STREETS, discardWaits, FIXED_CAP, fixedCapped, fixedTarget, HOLDEM_STREETS, potLimit, type Hand, type HandLogEntry, type Stage, type Street } from '../poker/hand'
+import { ALL_STREETS, discardWaits, FIXED_CAP, fixedCapped, fixedTarget, HOLDEM_STREETS, pickWaits, potLimit, type Hand, type HandLogEntry, type Stage, type Street } from '../poker/hand'
 import { HUD_FEW_HANDS, type HudCounts } from '../poker/hud'
 import { buildPots } from '../poker/pots'
 import { handFor, hiddenOwner, hiddenWinner, type HistoryHand } from '../poker/history'
@@ -34,7 +34,8 @@ import { handBlinds as tableBlinds, type SavedHand } from './evenings'
 import { handMoney, handNet, handPositions, positionLabels, type HandMoney } from './handResult'
 import { isOwnGameId } from '../poker/ownGame'
 import { limitText } from './ownGameForm'
-import { BOARD_AT, boardAtOf, handText, noNewCards, streetOpen } from './handText'
+import { drawMark, drawRoundLabel, drawsOf, drawStageLabel } from './drawView'
+import { BOARD_AT, boardAtOf, handText, heroCards, noNewCards, streetOpen } from './handText'
 import { boardTag, gameBoards, runBoards, type RunBoardView } from './pokerRuns'
 import { MUCK_DECIDING_NOTE, muckDeciding } from './pokerMuck'
 import { handReveals, recordReveals, streetMoves, type RevealSource } from './pokerFlip'
@@ -119,6 +120,9 @@ export type SeatView = {
   tag?: string // подпись под именем: стиль бота за столом против ботов (#139); у остальных столов поля нет
   // «Перемешать места» (#316): между раздачами после розыгрыша — карта розыгрыша у места; нет — null
   draw: Card | null
+  // Дро (#400): ответ на обмене — «сменил 2», «не менял», до конца следующего круга торгов (drawMark); нет — null.
+  // Чей черёд менять — toAct и turnLeft, как у хода
+  swapped: string | null
 }
 
 // HUD вечера (#79): проценты — целые; null — не было случая (ATS, CB). AF — «1,5», «∞» (коллов нет,
@@ -311,8 +315,11 @@ export const STAGE_LABELS: Record<Stage, string> = {
 // Круги игры без общих карт (#391): флопа и тёрна нет — по номеру, и без приписки «без карт»
 const ROUND_LABELS = ['Первый круг', 'Второй круг', 'Третий круг', 'Четвёртый круг', 'Пятый круг']
 
-function streetLabel(street: Street, noBoard: boolean): string {
-  return noBoard ? ROUND_LABELS[ALL_STREETS.indexOf(street)] : STAGE_LABELS[street]
+// Подпись круга — одна на центр стола, «Ход раздачи», историю и прошлую раздачу; дро (#400) — «До обмена», «После обмена»
+function streetLabel(street: Street, game: { rounds?: GameRound[] } | null | undefined): string {
+  const draws = drawsOf(game)
+  if (draws > 0) return drawRoundLabel(ALL_STREETS.indexOf(street), draws)
+  return noBoardGame(game) ? ROUND_LABELS[ALL_STREETS.indexOf(street)] : STAGE_LABELS[street]
 }
 
 // Подписи круга своей игры без новых карт стола (#335, Р-124): за столом — «Тёрн — торги без карт», в ходе раздачи
@@ -327,10 +334,12 @@ export const DISCARD_STAGE = 'Сброс'
 // по номеру
 function stageLabelOf(hand: Hand): string {
   if (discardWaits(hand)) return DISCARD_STAGE
+  const draw = drawStageLabel(hand)
+  if (draw) return draw
   const rounds = hand.cards?.game.rounds
   const label = STAGE_LABELS[hand.stage]
   if (!rounds || hand.stage === 'showdown') return label
-  if (noBoardGame(hand.cards?.game)) return streetLabel(hand.stage, true)
+  if (noBoardGame(hand.cards?.game)) return streetLabel(hand.stage, hand.cards?.game)
   const streets = rounds.map((r) => r.street)
   const i = streets.indexOf(hand.stage)
   return i >= 0 && noNewCards(streets, boardAtOf(rounds), i) ? `${label} — ${NO_CARDS_STAGE}` : label
@@ -355,6 +364,9 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
   // Место у места за столом: у выбывших, а когда турнир окончен — у всех
   const places = new Map((tournament?.results ?? []).filter((r) => r.out || tournament?.ended).map((r) => [r.id, r.place]))
   const draw = hand ? null : (table.seatDraw ?? null)
+  // Обмен (#400): место того, чей черёд, — как при ходе, с его отсчётом
+  const pick = table.cardPick
+  const swap = hand && pick?.kind === 'draw' && pick.hand === hand.number ? pick : null
   // Кого сдадут (#323): в турнире — и отошедших; «Перемешать места» — только играющих
   const dealt = dealtNext(table).length
   const playing = table.players.filter((p) => p.chips > 0 && !p.sittingOut).length
@@ -381,7 +393,7 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
         // Между раздачами после розыгрыша (#316) — у вытянувшего старшую: с неё начнётся следующая
         button: hand ? index === hand.button : draw ? draw.button === p.id : table.buttonSeat === p.seat,
         position: hand && index !== -1 ? positions[(index - hand.button + positions.length) % positions.length] : null,
-        toAct: hand !== null && index !== -1 && index === hand.toAct,
+        toAct: hand !== null && index !== -1 && (index === hand.toAct || swap?.turn === p.id),
         inHand: s !== null,
         folded: s?.folded ?? false,
         allIn: s?.allIn ?? false,
@@ -392,11 +404,12 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
         postBB: p.postBB === true,
         straddleNext: p.straddleNext === true,
         outMark: !p.sittingOut ? null : table.settings.format === 'tournament' ? 'отошёл' : p.waitBB ? 'ждёт BB' : 'пропуск',
-        turnLeft: hand !== null && index !== -1 && index === hand.toAct ? turnLeft : null,
+        turnLeft: swap?.turn === p.id ? secondsLeft(swap.deadline, now) : hand !== null && index !== -1 && index === hand.toAct ? turnLeft : null,
         turnBank: hand !== null && index !== -1 && index === hand.toAct && turnBank,
         place: places.get(p.id) ?? null,
         hud: table.settings.publicHud || p.id === meId ? hudView(table, p.id) : null,
         draw: draw?.cards[p.id] ?? null,
+        swapped: s && hand ? drawMark(hand, p.id) : null,
       }
     })
   const me = seats.find((s) => s.isMe) ?? null
@@ -966,7 +979,7 @@ export function lastHandRecord(table: TableState): LastHandView | null {
         note,
       }
     }),
-    rounds: roundsOf(record.log, record.seats, record.bomb, recordReveals(record), noBoardGame(record.game)),
+    rounds: roundsOf(record.log, record.seats, record.bomb, recordReveals(record), record.game),
     odds: oddsLine(record),
     ...(runs ? { runs } : {}),
     ...(split ? { split } : {}),
@@ -1002,13 +1015,14 @@ function oddsLine(record: HandRecord): string | null {
 }
 
 // Бомб-пот (#339, bomb — взнос): вместо круга «Префлоп» — взнос «До флопа», как в «Истории».
-// Открытия своих карт (#341, reveals) — строками среди ходов круга (streetMoves). noBoard — игра без общих карт (#391)
+// Открытия своих карт (#341, reveals) — строками среди ходов круга (streetMoves). game — описание игры
+// раздачи, по нему подписи кругов (streetLabel); у живых карт его нет
 function roundsOf(
   log: HandLogEntry[],
   seats: { id: string; name: string }[],
   bomb: number | undefined,
   reveals: RevealSource | null,
-  noBoard: boolean,
+  game: GameDef | undefined,
 ): LastHandView['rounds'] {
   const names = new Map(seats.map((s) => [s.id, s.name]))
   const nameOf = (id: string) => names.get(id) ?? 'Ушёл'
@@ -1017,11 +1031,11 @@ function roundsOf(
   for (const street of ALL_STREETS) {
     if (bombed && street === 'preflop') {
       const after = streetMoves([], street, reveals, nameOf, () => '')
-      rounds.push({ label: bombStreet(noBoard), moves: [...bombMoves(log, bomb, nameOf, (chips) => stackText(chips, null)), ...after] })
+      rounds.push({ label: bombStreet(noBoardGame(game)), moves: [...bombMoves(log, bomb, nameOf, (chips) => stackText(chips, null)), ...after] })
       continue
     }
     const moves = streetMoves(log, street, reveals, nameOf, (e) => `${nameOf(e.playerId)}: ${moveText(e, log)}`)
-    if (moves.length > 0) rounds.push({ label: streetLabel(street, noBoard), moves })
+    if (moves.length > 0) rounds.push({ label: streetLabel(street, game), moves })
   }
   return rounds
 }
@@ -1059,6 +1073,7 @@ export type HistoryHandView = LastHandView & {
   positions: string[]
   meIndex: number | null
   mine: MyHandView | null
+  drawn?: true // игра с обменом (#400): mine.cards — последние карты, а не сданные; у других игр поля нет
   streets: HistoryStreet[]
   // split — хай/лоу (#227), прогон один: «Хай — Аня (…), лоу — Боря (…)»; иначе поля нет
   pots: { label: string; amount: number; winners: string[]; split?: string }[]
@@ -1073,16 +1088,7 @@ function heroOf(s: SavedHand): string | null {
   return s.table ? s.table.me : hiddenOwner(s.hand)
 }
 
-// Свои карты — как в выгрузке: что видел телефон в раздаче, иначе из записи (взял без вскрытия или вскрылся)
-function heroCards(s: SavedHand, hero: string): Card[] | null {
-  if (s.mine && s.mine.length > 0) return s.mine
-  const record = s.hand.record
-  const closed = hiddenOf(record)[hero]
-  if (closed) return closed
-  const shown = record?.shown[hero]
-  return shown && shown.length > 0 && shown.every((c) => c !== null) ? (shown as Card[]) : null
-}
-
+// Свои карты — как в выгрузке (heroCards)
 function myHandOf(s: SavedHand): MyHandView | null {
   const hero = heroOf(s)
   const h = s.hand
@@ -1149,7 +1155,7 @@ export function historyHandView(s: SavedHand): HistoryHandView {
       won: h.payouts[x.id] ?? 0,
       note: muckNote(record, x.id),
     })),
-    rounds: roundsOf(log, seats, record?.bomb ?? h.live?.bomb, recordReveals(record), noBoardGame(record?.game)),
+    rounds: roundsOf(log, seats, record?.bomb ?? h.live?.bomb, recordReveals(record), record?.game),
     odds: record ? oddsLine(record) : null,
     ...(runs ? { runs } : {}),
     head: headOf(s),
@@ -1158,6 +1164,7 @@ export function historyHandView(s: SavedHand): HistoryHandView {
     positions: handPositions(h),
     meIndex: meIndex === -1 ? null : meIndex,
     mine: myHandOf(s),
+    ...(drawsOf(record?.game) > 0 ? { drawn: true as const } : {}),
     streets: streetsOf(h, tableBlinds(s)),
     pots,
     text: handText(s),
@@ -1256,7 +1263,7 @@ function streetsFrom(
       ? bombStreet(noBoard)
       : !noBoard && noNewCards(streets, boardAt, i)
         ? `${STAGE_LABELS[street]} — ${NO_CARDS_STREET}`
-        : streetLabel(street, noBoard)
+        : streetLabel(street, rounds ? { rounds } : null)
     const pot = money?.potAt[street] ?? null
     if (multi) out.push({ label, board: [], boards: multi.map((b) => b.slice(0, at)), pot, moves })
     else out.push({ label, board: board.slice(0, at), pot, moves })
@@ -1287,9 +1294,9 @@ export function liveHandView(table: TableState, inBB = false): LiveHandView | nu
     const boards = cards?.boards && cards.boards.length > 1 ? cards.boards : null
     const perBoard = cards !== undefined && boardsOf(cards) > 1
     const money = handMoney(h, { sb: hand.sb, bb: hand.bb })
-    // Ва-банк ждёт сброса (#388): торги закрыты, но сданы круги только до него — дальше раздача ещё не дошла (#391: у
-    // кругов без карт стола это видно лишь по счёту сданных)
-    const reached = cards && discardWaits(hand) ? cards.game.rounds[Math.max(0, cards.dealt - 1)].street : hand.stage
+    // Ва-банк ждёт сброса (#388) или обмена (#400): торги закрыты, но сданы круги только до него — дальше раздача ещё не
+    // дошла (#391: у кругов без карт стола это видно лишь по счёту сданных)
+    const reached = cards && pickWaits(hand) ? cards.game.rounds[Math.max(0, cards.dealt - 1)].street : hand.stage
     const streets = streetsFrom(h, cards?.board ?? [], boards, perBoard, cards?.game.rounds, money, inBB ? hand.bb : null, reached, handReveals(cards))
     return { number: hand.number, ended: false, bb: hand.bb, streets, boards }
   }

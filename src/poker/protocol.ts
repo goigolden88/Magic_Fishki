@@ -98,7 +98,9 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 //      (cardPick) с kind 'draw' — по очереди: draw — который обмен, turn — чей черёд, deadline — его срок; ответ
 //      pickCards несёт draw; обмены — в списках cards.discards и record.discards, у своих ещё пришедшие карты (drawn).
 //      Телефон до 49 описание с draw не пропустил бы проверкой
-export const PROTOCOL_VERSION = 49
+// 50 — экран обмена (#400, Р-144): сообщения те же. Телефон на 49 за стол дро сел бы, а полосы обмена не показал бы —
+//      игрок молча оставался бы «не менял» на каждом обмене
+export const PROTOCOL_VERSION = 50
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 
