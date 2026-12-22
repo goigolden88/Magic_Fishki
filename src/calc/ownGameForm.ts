@@ -2,6 +2,7 @@
 // проверяет ownGameError (#224) — та же проверка, что у сервера комнат. Здесь — разбор формы, подписи и список
 import { pluralForm } from './format'
 import { cardsText, PICK_MS } from '../poker/cardPick'
+import type { Lowball } from '../poker/cards'
 import type { Limit } from '../poker/game'
 import {
   boardsOfOwn,
@@ -84,6 +85,15 @@ export const OWN_PRESETS: OwnPreset[] = [
     form: { ...OWN_GAME_NEW, name: 'Irish', hole: 4, discard: { after: 2, count: 2 } },
     about: 'Четыре карты, как в омахе, но две сбрасывают после торгов на флопе — дальше холдем',
   },
+  // Лоуболл (#398, Р-140): весь банк — младшей руке
+  {
+    form: { ...OWN_GAME_NEW, name: 'Холдем 2-7', lowball: '2-7' },
+    about: 'Холдем наоборот: банк берёт самая слабая рука. Стриты и флеши портят, туз — старший',
+  },
+  {
+    form: { ...OMAHA_5, name: 'Омаха лоу', hole: 4, lowball: 'A-5' },
+    about: 'Омаха, где банк берёт младшая рука: лучшая — 5-4-3-2-A, стриты и флеши не мешают',
+  },
 ]
 
 // Готовая игра, с которой описание совпадает по всем полям, кроме id и названия; нет такой — null.
@@ -143,8 +153,9 @@ export function ownGameFormOf(game: OwnGame): OwnGameForm {
 // Квалификатор лоу «8» и «нет карты стола с руками» (#331) — тоже без полей: так их прочтут телефоны до #331;
 // квалификатор — только вместе с хай/лоу
 // Один борд (#337) — тоже без поля: так его прочтут телефоны до #336
+// Старшая рука (#398) — без поля lowball: так её прочтут телефоны до #390
 export function ownGameOf(form: OwnGameForm, id: OwnGameId): OwnGame {
-  const { up, hiLo, lowMax, preBoard, boards, ...rest } = form
+  const { up, hiLo, lowMax, preBoard, boards, lowball, ...rest } = form
   return {
     id,
     ...rest,
@@ -153,6 +164,7 @@ export function ownGameOf(form: OwnGameForm, id: OwnGameId): OwnGame {
     ...(hiLo && lowMax !== undefined ? { lowMax } : {}),
     ...(preBoard ? { preBoard } : {}),
     ...(boards !== undefined && boards > 1 ? { boards } : {}),
+    ...(lowball ? { lowball } : {}),
     name: form.name.trim(),
     board: [...form.board],
   }
@@ -208,8 +220,10 @@ export function withHole(form: OwnGameForm, hole: number): OwnGameForm {
 }
 
 // Колода 36 — старшинство сначала как в шорт-деке, 52 — обычное; дальше его можно сменить.
-// В 36 картах лоу не собрать (#227) — колода 36 снимает «Хай/лоу» (и квалификатор, #331)
+// В 36 картах лоу не собрать (#227) — колода 36 снимает «Хай/лоу» (и квалификатор, #331). Младшую руку (#398) она не
+// снимает — пока банк берёт младшая, колода 36 недоступна
 export function withDeck(form: OwnGameForm, deck: OwnGameForm['deck']): OwnGameForm {
+  if (deck === 36 && form.lowball) return form
   const next: OwnGameForm = { ...form, deck, order: deck === 36 ? 'shortdeck' : 'standard' }
   if (deck === 36) {
     delete next.hiLo
@@ -218,9 +232,57 @@ export function withDeck(form: OwnGameForm, deck: OwnGameForm['deck']): OwnGameF
   return next
 }
 
-// «Хай/лоу» (#227): галочка — только с колодой 52
-export function canHiLo(form: Pick<OwnGameForm, 'deck'>): boolean {
-  return form.deck === 52
+// Старшинство «Как в шорт-деке» — не вместе с младшей рукой (#398)
+export function withOrder(form: OwnGameForm, order: OwnOrder): OwnGameForm {
+  return order === 'shortdeck' && form.lowball ? form : { ...form, order }
+}
+
+// «Кто берёт банк» (#398, Р-140): старшая рука (null — без поля) или младшая по шкале лоуболла (Р-139)
+export type OwnWinChoice = Lowball | null
+
+export const OWN_WIN_LABELS: [OwnWinChoice, string][] = [
+  [null, 'Старшая рука'],
+  ['2-7', 'Младшая, 2-7'],
+  ['A-5', 'Младшая, A-5'],
+]
+
+// Что лоуболл значит — в редакторе и в правилах за столом одними словами
+export function lowballHint(low: Lowball): string {
+  return low === '2-7'
+    ? 'Лоуболл 2-7: банк берёт самая слабая рука, лучшая — 7-5-4-3-2 разных мастей. Стриты и флеши портят руку, туз — старший'
+    : 'Лоуболл A-5: банк берёт младшая рука, лучшая — 5-4-3-2-A. Стриты и флеши не мешают, туз — младший'
+}
+
+// Почему младшую руку сейчас не выбрать — те же запреты, что у ownGameError; можно — null. Само ничего не выключается
+export function lowballOff(form: Pick<OwnGameForm, 'deck' | 'order' | 'hiLo'>): string | null {
+  const why = [
+    ...(form.hiLo ? ['включено «Хай/лоу»'] : []),
+    ...(form.deck === 36 ? ['колода — 36 карт'] : []),
+    ...(form.order === 'shortdeck' ? ['старшинство — как в шорт-деке'] : []),
+  ]
+  return why.length > 0 ? `Младшую руку не выбрать: ${why.join(', ')}` : null
+}
+
+// Подпись под «Кто берёт банк»
+export function winHint(form: Pick<OwnGameForm, 'lowball' | 'hiLo'>): string {
+  if (form.lowball) return lowballHint(form.lowball)
+  return form.hiLo ? 'Банк пополам: старшей руке и лоу' : 'Банк берёт старшая рука, как в холдеме: лучшая — роял-флеш'
+}
+
+export function withLowball(form: OwnGameForm, choice: OwnWinChoice): OwnGameForm {
+  if (choice !== null && lowballOff(form) !== null) return form
+  const { lowball: _l, ...rest } = form
+  return choice === null ? rest : { ...rest, lowball: choice }
+}
+
+// Обратная сторона запрета: пока банк берёт младшая рука — под «Колодой», «Старшинством» и «Хай/лоу»
+export const DECK_NOT_WITH_LOWBALL = 'Колоду 36 не выбрать: банк берёт младшая рука'
+export const ORDER_NOT_WITH_LOWBALL = '«Как в шорт-деке» не выбрать: банк берёт младшая рука'
+export const HI_LO_NOT_WITH_LOWBALL = '«Хай/лоу» не включить: младшая рука берёт весь банк.'
+
+// «Хай/лоу» (#227): галочка — только с колодой 52 и не вместе с младшей рукой (#398)
+export function canHiLo(form: Pick<OwnGameForm, 'deck' | 'lowball'>): boolean {
+  return form.deck === 52 && !form.lowball
 }
 
 // Галочка снята — квалификатор (#331) тоже: снова включённый хай/лоу начинается с «8»
@@ -245,7 +307,8 @@ export function lowChoiceOf(form: Pick<OwnGameForm, 'lowMax'>): OwnLowChoice {
 }
 
 // Подпись под «Хай/лоу» в редакторе: что берёт лоу при выбранном квалификаторе
-export function hiLoHint(form: Pick<OwnGameForm, 'deck' | 'lowMax'>): string {
+export function hiLoHint(form: Pick<OwnGameForm, 'deck' | 'lowMax' | 'lowball'>): string {
+  if (form.lowball) return HI_LO_NOT_WITH_LOWBALL
   if (!canHiLo(form)) return 'Только с колодой 52: в 36 картах лоу не собрать.'
   const low = lowChoiceOf(form)
   const what = low === null ? 'любым пяти картам разных рангов, без порога' : `пяти разным картам не старше ${LOW_GENITIVE[low]}`
@@ -489,6 +552,11 @@ export function hiLoText(low: OwnLowChoice): string {
   return low === 8 ? 'хай/лоу' : low === null ? 'хай/лоу без квалиф.' : `хай/лоу ${low}`
 }
 
+// Лоуболл в строке игры (#398): «лоуболл 2-7», «лоуболл A-5»
+export function lowballText(low: Lowball): string {
+  return `лоуболл ${low}`
+}
+
 // Лимит словами — везде, где он пишется у игры: строка игры, блайнды за столом, «История», «Быстрая комната»
 export function limitText(limit: Limit): string {
   return LIMIT_WORDS[limit]
@@ -501,7 +569,7 @@ const LIMIT_WORDS: Record<Limit, string> = { nolimit: 'без лимита', pot
 // хай/лоу (#227) — «… · пот-лимит · хай/лоу · до 9 игроков»; квалификатор не «8» (#331) — «хай/лоу 9»,
 // «хай/лоу без квалиф.»; карта стола с руками (#331) — «стол 2-1-1 · 1 карта стола с руками»; бордов больше
 // одного (#337) — «стол 3-1-1 · 2 борда»; открыть свои (#341) — в конце: «… · открыть 1 после флопа · открыть по желанию»;
-// сброс (#389) — там же: «… · сброс 1 после флопа»
+// сброс (#389) — там же: «… · сброс 1 после флопа»; лоуболл (#398) — на месте хай/лоу: «… · без лимита · лоуболл 2-7 · …»
 export function ownGameLine(form: OwnGameForm): string {
   const up = upOf(form)
   const open = up > 0 ? ` (${openText(up)})` : ''
@@ -522,6 +590,7 @@ export function ownGameLine(form: OwnGameForm): string {
     ...(deck ? [deck] : []),
     limitText(form.limit),
     ...(form.hiLo ? [hiLoText(lowChoiceOf(form))] : []),
+    ...(form.lowball ? [lowballText(form.lowball)] : []),
     `до ${seatsFor(ownGameOf(form, DRAFT_ID))} игроков`,
     ...(form.reveal ? [revealText(form.reveal)] : []),
     ...(form.flipAny ? [FLIP_ANY_TEXT] : []),

@@ -8,6 +8,7 @@ import {
   fromHandText,
   holeText,
   limitText,
+  lowballHint,
   lowChoiceOf,
   openText,
   OWN_FLIP_ANY_HINT,
@@ -104,6 +105,8 @@ function ownRules(game: OwnGame, bb: number | null): string[] {
   if (game.limit === 'pot') lines.push(RULE_POT)
   if (game.limit === 'fixed') lines.push(RULE_FIXED(bb))
   if (game.hiLo) lines.push(hiLoRule(lowChoiceOf(game)))
+  // Лоуболл (#398, Р-140): кто берёт банк — теми же словами, что подпись в редакторе
+  if (game.lowball) lines.push(lowballHint(game.lowball))
   // Открыть свои карты (#341, Р-127) — теми же словами, что подписи в редакторе
   if (game.reveal) lines.push(revealHint(game.reveal))
   if (game.flipAny) lines.push(OWN_FLIP_ANY_HINT)

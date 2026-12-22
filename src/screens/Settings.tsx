@@ -44,7 +44,10 @@ import {
   fromHandAllowed,
   fromHandChoices,
   hiLoHint,
+  lowballOff,
   lowChoiceOf,
+  DECK_NOT_WITH_LOWBALL,
+  ORDER_NOT_WITH_LOWBALL,
   OWN_DECK_LABELS,
   OWN_GAME_NEW,
   OWN_FIXED_HINT,
@@ -55,6 +58,7 @@ import {
   OWN_ORDER_LABELS,
   OWN_PRESETS,
   OWN_ROUNDS_HINT,
+  OWN_WIN_LABELS,
   ownFormError,
   ownGameFormOf,
   ownGameLine,
@@ -67,11 +71,14 @@ import {
   removeOwnGame,
   roundCardChoices,
   upChoices,
+  winHint,
   withBoards,
   withDeck,
   withHiLo,
   withHole,
+  withLowball,
   withLowMax,
+  withOrder,
   withoutRound,
   withPreBoard,
   withPreset,
@@ -1107,6 +1114,7 @@ function OwnGameEditor(props: {
 
   const preset = props.presets ? ownPresetOf(form) : null
   const noDiscard = discardOff(form)
+  const noLowball = lowballOff(form)
 
   return (
     <form className="own-editor" onSubmit={submit}>
@@ -1181,22 +1189,34 @@ function OwnGameEditor(props: {
         <legend className="muted">Колода</legend>
         <div className="row">
           {OWN_DECK_LABELS.map(([deck, label]) => (
-            <Pick key={deck} on={form.deck === deck} onClick={() => setForm(withDeck(form, deck))}>
+            <Pick
+              key={deck}
+              on={form.deck === deck}
+              disabled={deck === 36 && form.lowball !== undefined}
+              onClick={() => setForm(withDeck(form, deck))}
+            >
               {label}
             </Pick>
           ))}
         </div>
+        {form.lowball && <p className="muted">{DECK_NOT_WITH_LOWBALL}</p>}
       </fieldset>
 
       <fieldset className="players-pick">
         <legend className="muted">Старшинство</legend>
         <div className="row">
           {OWN_ORDER_LABELS.map(([order, label]) => (
-            <Pick key={order} on={form.order === order} onClick={() => set({ order })}>
+            <Pick
+              key={order}
+              on={form.order === order}
+              disabled={order === 'shortdeck' && form.lowball !== undefined}
+              onClick={() => setForm(withOrder(form, order))}
+            >
               {label}
             </Pick>
           ))}
         </div>
+        {form.lowball && <p className="muted">{ORDER_NOT_WITH_LOWBALL}</p>}
         {form.order === 'shortdeck' && <p className="muted">Флеш старше фулл-хауса, тройка старше стрита.</p>}
       </fieldset>
 
@@ -1278,6 +1298,25 @@ function OwnGameEditor(props: {
           ))}
         </div>
         {form.limit === 'fixed' && <p className="muted">{OWN_FIXED_HINT}</p>}
+      </fieldset>
+
+      {/* #398, Р-140: лоуболл. Не вместе с «Хай/лоу», колодой 36 и «Как в шорт-деке» — пояснения с обеих сторон */}
+      <fieldset className="players-pick">
+        <legend className="muted">Кто берёт банк</legend>
+        <div className="row">
+          {OWN_WIN_LABELS.map(([win, label]) => (
+            <Pick
+              key={label}
+              on={(form.lowball ?? null) === win}
+              disabled={win !== null && noLowball !== null}
+              onClick={() => setForm(withLowball(form, win))}
+            >
+              {label}
+            </Pick>
+          ))}
+        </div>
+        <p className="muted">{winHint(form)}</p>
+        {noLowball && <p className="muted">{noLowball}</p>}
       </fieldset>
 
       <fieldset className="players-pick">

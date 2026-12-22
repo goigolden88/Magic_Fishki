@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { boardsRule, gameRules, hiLoRule, RULE_DECK_36, RULE_FIXED, RULE_HI_LO, RULE_LOW_STRAIGHT_36, RULE_POT, RULE_PRE_BOARD, RULE_SHORT_ORDER } from './gameRules'
 import { HELP_VALUES, helpSections, sectionParagraphs } from '../screens/helpText'
 import { ownGameError, type OwnGame } from '../poker/ownGame'
-import { OWN_PRESETS, ownGameOf as ownGameOfForm, withLowMax } from './ownGameForm'
+import { lowballHint, OWN_PRESETS, ownGameOf as ownGameOfForm, withLowMax } from './ownGameForm'
 import { DEFAULT_SETTINGS, type Settings } from '../poker/table'
 
 const phones: Settings = { ...DEFAULT_SETTINGS, cards: 'phones' }
@@ -186,6 +186,23 @@ describe('правила игры за столом (#277)', () => {
       'За столом — до 10 игроков',
     ])
     expect(gameRules(own({ hole: 3 }))?.lines.join()).not.toContain('сбрасывает')
+  })
+
+  it('своя с лоуболлом (#398, Р-140): кто берёт банк и лучшая рука — словами редактора; старшая рука — без строки', () => {
+    expect(gameRules(own({ name: 'Холдем 2-7', lowball: '2-7' }))?.lines).toEqual([
+      about('Холдем 2-7'),
+      lowballHint('2-7'),
+      'За столом — до 10 игроков',
+    ])
+    expect(gameRules(own({ hole: 4, fromHand: 2, limit: 'pot', lowball: 'A-5' }))?.lines).toEqual([
+      about('Омаха лоу'),
+      '4 карты на руках',
+      'Рука — ровно 2 из руки и 3 со стола, как в омахе',
+      RULE_POT,
+      lowballHint('A-5'),
+      'За столом — до 10 игроков',
+    ])
+    expect(gameRules(own({ hole: 3 }))?.lines.join()).not.toContain('оуболл')
   })
 
   it('своя с фикс-лимитом (#333): строка о ставках по BB стола; в турнире — словами «BB» и «2 BB»', () => {
