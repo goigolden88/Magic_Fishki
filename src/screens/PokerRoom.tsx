@@ -82,7 +82,7 @@ import { ALL_STREETS, HOLDEM_STREETS, type Street } from '../poker/hand'
 import { mixView, type MixView } from '../calc/pokerMix'
 import { boardTag, runView, type RunView } from '../calc/pokerRuns'
 import { muckView, type MuckView } from '../calc/pokerMuck'
-import { pickView, togglePick, type PickView } from '../calc/pokerPick'
+import { markPick, pickButton, pickReady, pickView, type PickView } from '../calc/pokerPick'
 import { flipConfirm, flipView, type FlipView } from '../calc/pokerFlip'
 import { runsText } from '../calc/quickRoom'
 import { gameFromTable, gameFromTournament } from '../calc/pokerGame'
@@ -554,7 +554,14 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
         )}
         {runs && <RunDock run={runs} online={room.online} onChoose={(times) => room.send({ type: 'runChoice', times })} />}
         {pick && (
-          <PickDock key={v.handNumber} pick={pick} online={room.online} onPick={(cards) => room.send({ type: 'pickCards', cards })} />
+          // Ключ — свой у каждой паузы: у нового обмена (#400) отметок прошлого нет
+          <PickDock
+            key={pick.key}
+            pick={pick}
+            table={table}
+            online={room.online}
+            onPick={(cards) => room.send({ type: 'pickCards', cards, draw: table.cardPick?.draw })}
+          />
         )}
         {!runs &&
           !pick &&
@@ -890,13 +897,24 @@ export function FlipDock(props: {
 
 // Шаг выбора карт (#340, Р-127) — внизу экрана в паузе между кругами торгов: выбирающему — свои карты (касание отмечает
 // закрытую), «Готово» и отсчёт; ответ уходит один раз. Ответил или не выбирает — строка с отсчётом. Не ответил —
-// откроются первые закрытые по порядку. Сброс (#388) — та же полоса: «Сбросить», не ответил — уйдут последние
-export function PickDock(props: { pick: PickView; online: boolean; onPick: (cards: number[]) => void }) {
-  const { pick, online, onPick } = props
+// откроются первые закрытые по порядку. Сброс (#388) — та же полоса: «Сбросить», не ответил — уйдут последние.
+// Обмен (дро, #400) — в свой черёд «Ваш обмен»: отметить можно от нуля до всех, «Не менять» или «Сменить 2 карты»;
+// остальным — «Аня меняет карты». Ответ ушёл — кнопка и карты неактивны до нового вида стола (table)
+export function PickDock(props: { pick: PickView; table: TableState; online: boolean; onPick: (cards: number[]) => boolean }) {
+  const { pick, table, online, onPick } = props
   const [picked, setPicked] = useState<number[]>([])
+  // Стол, при котором ушёл ответ обмена. Ref — сразу: касание раньше перерисовки второй раз не шлёт
+  const sent = useRef<TableState | null>(null)
+  const [, setSent] = useState<TableState | null>(null)
+  const waiting = sent.current === table
+  const answer = () => {
+    if (sent.current === table || !onPick([...picked].sort((a, b) => a - b)) || pick.kind !== 'draw') return
+    sent.current = table
+    setSent(table) // перерисовать: кнопка неактивна
+  }
   if (!pick.canChoose || !pick.cards) {
     return (
-      <p className="dock wait-strip">
+      <p className={pick.kind === 'draw' ? 'dock wait-strip draw-strip' : 'dock wait-strip'}>
         {pick.line} · {pick.left} с
       </p>
     )
@@ -916,8 +934,8 @@ export function PickDock(props: { pick: PickView; online: boolean; onPick: (card
               type="button"
               className={on ? 'pick-card on' : 'pick-card'}
               aria-pressed={on}
-              disabled={!closed}
-              onClick={() => setPicked((p) => togglePick(p, i, pick.closed, pick.count))}
+              disabled={!closed || waiting}
+              onClick={() => setPicked((p) => markPick(pick, p, i))}
             >
               <PlayingCard card={c} size="mid" seen={!closed} />
             </button>
@@ -925,13 +943,8 @@ export function PickDock(props: { pick: PickView; online: boolean; onPick: (card
         })}
       </div>
       <div className="dock-row">
-        <button
-          type="button"
-          className="big primary grow"
-          disabled={!online || picked.length !== pick.count}
-          onClick={() => onPick([...picked].sort((a, b) => a - b))}
-        >
-          {pick.button}
+        <button type="button" className="big primary grow" disabled={!online || waiting || !pickReady(pick, picked.length)} onClick={answer}>
+          {pickButton(pick, picked.length)}
         </button>
       </div>
       <p className="muted dock-note">{pick.note}</p>
@@ -1249,7 +1262,8 @@ function HistoryBody({ view: v, trainer }: { view: HistoryHandView; trainer: str
       </ul>
       {v.mine?.cards && (
         <div className="run-row history-dealt">
-          <strong>Вам сдано</strong>
+          {/* Дро (#400): карты — последние, после обменов, а не те, что сдали */}
+          <strong>{v.drawn ? 'Моя рука' : 'Вам сдано'}</strong>
           <CardRow cards={v.mine.cards} size="small" />
         </div>
       )}
@@ -2265,6 +2279,10 @@ function SeatSpot(props: {
     s.outMark,
     s.folded && 'пас',
   ].filter(Boolean)
+  // Дро (#400): «сменил 2» — своей строкой и целиком там, где её не закроет ставка: у верхних мест она под местом —
+  // пометка над картами, у остальных ставка сбоку — под картами
+  const side = betSide(at)
+  const swapped = s.swapped && <span className="seat-mark whole">{s.swapped}</span>
   // Омаха (#80): четыре карты у места — карты плотнее, моё место шире
   const many = (myCards ?? s.cards ?? []).length > 2
   const cls = [
@@ -2279,6 +2297,7 @@ function SeatSpot(props: {
     many && 'many',
     cooler && 'cooler',
     preflop && 'special',
+    s.swapped && side === 'below' && 'tall-top',
   ]
     .filter(Boolean)
     .join(' ')
@@ -2319,6 +2338,7 @@ function SeatSpot(props: {
         <span className="seat-chips">{stackText(s.chips, unit)}</span>
       )}
       {s.hud && <HudLine hud={s.hud} onOpen={onHud} detailed={hudDetailed} />}
+      {side === 'below' && swapped}
       {draw ? (
         <span className="card-row seat-draw" aria-label={drawOpen ? 'карта розыгрыша кнопки' : 'карта розыгрыша летит'}>
           <PlayingCard card={drawOpen ? draw : null} size={cardSize} fly={flyKey(drawGroup(s.seat), 0)} />
@@ -2342,7 +2362,8 @@ function SeatSpot(props: {
       {!draw && s.handName && <span className={s.handName.startsWith('Лоу ') ? 'seat-mark whole' : 'seat-mark'}>{s.handName}</span>}
       {!draw && s.best && <CardRow cards={s.best} size="small" best />}
       {marks.length > 0 && <span className="seat-mark">{marks.join(' · ')}</span>}
-      {s.bet > 0 && <span className={`bet-chip ${betSide(at)}`}>{stackText(s.bet, unit)}</span>}
+      {side !== 'below' && swapped}
+      {s.bet > 0 && <span className={`bet-chip ${side}`}>{stackText(s.bet, unit)}</span>}
     </div>
   )
 }

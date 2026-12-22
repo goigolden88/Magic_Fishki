@@ -56,6 +56,7 @@
 // Без общих карт и пятый круг торгов (#391): комната своей игры — стол, «Ход раздачи», вскрытие (09w), с замером центра
 // стола; npm run shots -- bezstola. «Какая игра» в редакторе (#399): без общих карт и с ними, готовая «Пять карт» (05y) и её
 // правила за столом (09v-pyat-kart-pravila); npm run shots -- vid.
+// Обмен карт (#400): шесть мест, мой и чужой черёд, ва-банк, «Ход раздачи» и история (09x); npm run shots -- dro.
 // «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
 // закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
 // один на двойное касание, тело — с видом и ловушкой; на 390 и 1366; npm run shots -- otzyv — только они.
@@ -2531,6 +2532,203 @@ async function discardOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+// npm run shots -- dro (#400): обмен своей игры — шесть мест, меняют по очереди. Мой черёд: «Не менять», две отмечены —
+// «Сменить 2 карты» (09x-obmen-moy), второе касание ничего не шлёт; чужой черёд — «Александра меняет карты», у ответивших
+// «сменил 2» и «не менял» (09x-obmen-chuzhoy); ва-банк — «Обмен 2 из 3» (09x-obmen-va-bank); торги после обмена
+// (09x-obmen-posle) и «Ход раздачи» (09x-obmen-hod); раздача из истории (09x-obmen-istoriya). Замер — pickFit, noBoardFit
+// и места (drawSeatsFit)
+async function drawOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Обмен карт, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    const open = async (phase: DrawPhase) => {
+      const { table, hands } = await drawTable(phase)
+      const live = table.cardPick ? `{ ...${JSON.stringify(table.cardPick)}, deadline: Date.now() + 25000 }` : 'null'
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', 'on'), true)`)
+      await d.eval(`(${fakeRoomSocket.toString()})({ ...${JSON.stringify(table)}, cardPick: ${live} }, ${JSON.stringify(hands)}), true`)
+      await d.goto(`#/poker/${SHOW_CODE}`)
+    }
+    const fits = async (dock: string) => {
+      await pickFit(d, dock)
+      await noBoardFit(d, 0)
+      await drawSeatsFit(d)
+    }
+    await screen('Комната: ваш обмен', size, async () => {
+      await open('mine')
+      await d.waitText('Ваш обмен · ')
+      await sleep(1500) // раздача долетела
+      await d.waitText('Не менять')
+      await fits('.pick-dock')
+      for (const i of [3, 4]) await d.eval(`(document.querySelectorAll('.pick-card')[${i}].click(), true)`)
+      await d.waitText('Сменить 2 карты')
+      await fits('.pick-dock')
+      await d.tableShot('09x-obmen-moy')
+      const r = await d.eval<{ sent: { cards: number[]; draw: number }[]; off: boolean }>(`(async () => {
+        const button = document.querySelector('.pick-dock .big.primary')
+        button.click()
+        button.click()
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        document.querySelector('.pick-dock .big.primary').click()
+        return { sent: window.__picks, off: document.querySelector('.pick-dock .big.primary').disabled }
+      })()`)
+      if (r.sent.length !== 1 || r.sent[0].cards.join() !== '3,4' || r.sent[0].draw !== 1 || !r.off) throw new Error(`ответ обмена ушёл не один раз или не тот: ${JSON.stringify(r)}`)
+    })
+    await screen('Комната: чужой обмен', size, async () => {
+      await open('other')
+      await d.waitText('Александра меняет карты · ')
+      await sleep(1500)
+      const seats = await d.eval<{ turn: string[]; marks: string[] }>(`({
+        turn: [...document.querySelectorAll('.seat.to-act .seat-name')].map((x) => x.innerText.trim()),
+        marks: [...document.querySelectorAll('.seat-mark.whole')].map((x) => x.innerText.trim()).sort(),
+      })`)
+      if (seats.turn.join() !== 'Александра' || seats.marks.join() !== 'не менял,сменил 1,сменил 2') throw new Error(`места при обмене: ${JSON.stringify(seats)}`)
+      await fits('.table-dock .wait-strip')
+      await d.tableShot('09x-obmen-chuzhoy')
+    })
+    await screen('Комната: обмен при ва-банке', size, async () => {
+      await open('allIn')
+      await d.waitText('Обмен 2 из 3')
+      await d.waitText('Ваш обмен · ')
+      await sleep(1500)
+      if (await d.eval<boolean>(`document.body.innerText.includes('Торги закрыты')`)) throw new Error('при обмене — «Торги закрыты»')
+      await fits('.pick-dock')
+      await d.tableShot('09x-obmen-va-bank')
+    })
+    await screen('Комната: после обмена', size, async () => {
+      await open('after')
+      await d.waitText('После 1-го обмена')
+      await sleep(1500)
+      await noBoardFit(d, 0)
+      await drawSeatsFit(d)
+      await d.tableShot('09x-obmen-posle')
+      await d.eval(`(document.querySelector('button.pot-total').click(), true)`)
+      await d.waitFor('.log-pop')
+      const line = await d.eval<string>(`document.querySelector('.log-pop').innerText.split('\\n').find((x) => x.startsWith('Обмен: ')) ?? ''`)
+      if (!line.includes('Вера 2') || !/вы 1 \(.+ → .+\)/.test(line) || !line.includes('Гоша не менял')) throw new Error(`строка обмена — «${line}»`)
+      await noSideScroll(d, '.log-pop')
+      await d.shot('09x-obmen-hod', false)
+    })
+    await screen('История: раздача с обменом', size, async () => {
+      await open('ended')
+      await d.waitText('Прошлая раздача')
+      await d.click('История раздач')
+      await d.waitFor('.history-hand')
+      await d.eval(`(document.querySelector('.history-hand').click(), true)`)
+      await d.waitText('После 1-го обмена')
+      await d.waitText('Моя рука')
+      await noSideScroll(d, '.history-street')
+      await d.click('Текстом')
+      await d.waitText('*** FIRST DRAW ***')
+      await d.eval(`(document.querySelector('.history-hand-head').scrollIntoView({ block: 'start' }), true)`)
+      await sleep(300)
+      await d.shot('09x-obmen-istoriya', false)
+    })
+  }
+}
+
+type DrawPhase = 'mine' | 'other' | 'allIn' | 'after' | 'ended'
+
+// Комната своей игры «Тройной обмен» (три обмена), шестеро, вид моего телефона; кнопка — Аня, меняют по кругу с Веры, я —
+// второй. mine — мой черёд первого обмена; other — черёд Александры; allIn — все ва-банк, мой черёд второго обмена;
+// after — торги после первого обмена, мой ход; ended — доиграна до вскрытия (hands — история раздач моего телефона)
+async function drawTable(phase: DrawPhase): Promise<{ table: Record<string, unknown>; hands: unknown[] }> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const own = await load('ownGame.ts')
+  const history = await load('history.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const game = { id: 'own-draw', name: 'Тройной обмен', hole: 5, fromHand: 'any', deck: 52, order: 'standard', board: [0, 0, 0], limit: 'nolimit', draw: 3 }
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off', games: [game], game: game.id }
+  const created = table.createTable('host', 'Аня', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  let hand: unknown = null
+  let seed = 400
+  const bytes = (b: Uint8Array) => {
+    for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+    return b
+  }
+  const deck = () => rules.shuffle(rules.deckFor(own.ownGameDef(game)), bytes)
+  const send = (from: string, body: Record<string, unknown>) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck())
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    hand = history.finishedHand(state, r.state) ?? hand
+    state = r.state
+  }
+  const people = [['vera', 'Вера'], ['me', 'Борис'], ['gosha', 'Гоша'], ['sasha', 'Александра'], ['egor', 'Егор']]
+  for (const [id, name] of people) send(id, { type: 'sit', name })
+  send('host', { type: 'start' })
+  const swaps: Record<string, number[]> = { vera: [3, 4], me: [4], gosha: [], sasha: [0, 1, 2], egor: [2], host: [] }
+  const done = (): boolean => {
+    const turn = state.cardPick?.turn
+    if (phase === 'mine') return turn === 'me'
+    if (phase === 'other') return turn === 'sasha'
+    if (phase === 'allIn') return turn === 'me' && state.cardPick.draw === 2
+    if (phase === 'after') return state.hand?.stage === 'flop' && state.hand.seats[state.hand.toAct]?.id === 'me'
+    return state.hand === null
+  }
+  for (let i = 0; i < 80 && !done(); i++) {
+    const pick = state.cardPick
+    if (pick) {
+      send(pick.turn, { type: 'pickCards', cards: swaps[pick.turn], draw: pick.draw })
+      continue
+    }
+    const seat = state.hand.seats[state.hand.toAct]
+    const first = phase === 'allIn' && state.hand.log.length === 0
+    send(seat.id, { type: 'act', action: { type: first ? 'allin' : state.hand.currentBet > seat.bet ? 'call' : 'check' } })
+  }
+  if (!done()) throw new Error(`раздача с обменом не дошла до «${phase}»`)
+  return { table: table.viewFor(state, 'me'), hands: hand ? [history.handFor(hand, 'me')] : [] }
+}
+
+// Места за столом при обмене (#400): каждое целиком в окне, не наезжает на соседа и строку над столом, «сменил 2» —
+// целиком внутри своего места и не под ставкой, прокрутки вбок нет. На телефоне — ещё на 320 и 360 px. Иначе сбой
+async function drawSeatsFit(d: Device): Promise<void> {
+  const widths = d.size.width < 600 ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
+      const seats = [...document.querySelectorAll('.seat')].map((el) => ({ el, box: el.getBoundingClientRect(), name: el.querySelector('.seat-name').innerText.trim() }))
+      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+      seats.forEach((s, i) => {
+        if (s.box.left < -0.5 || s.box.right > innerWidth + 0.5 || s.box.top < 0) bad.push('место ' + s.name + ' за краем окна')
+        for (const x of seats.slice(i + 1)) if (hit(s.box, x.box)) bad.push('место ' + s.name + ' наезжает на ' + x.name)
+        for (const m of s.el.querySelectorAll('.seat-mark')) {
+          const b = m.getBoundingClientRect()
+          if (m.scrollWidth > m.clientWidth + 0.5 || b.bottom > s.box.bottom + 0.5) bad.push('«' + m.innerText.trim() + '» у места ' + s.name + ' не помещается')
+        }
+        const mark = s.el.querySelector('.seat-mark.whole')
+        const chip = s.el.querySelector('.bet-chip')
+        if (mark && chip) {
+          const range = document.createRange()
+          range.selectNodeContents(mark)
+          if (hit(range.getBoundingClientRect(), chip.getBoundingClientRect())) bad.push('ставка закрыла «' + mark.innerText.trim() + '» у места ' + s.name)
+        }
+        const info = document.createRange()
+        info.selectNodeContents(document.querySelector('.table-info'))
+        for (const el of [s.el, s.el.querySelector('.seat-pos')]) {
+          if (el && [...info.getClientRects()].some((line) => hit(line, el.getBoundingClientRect()))) bad.push('место ' + s.name + ' закрыло строку над столом')
+        }
+      })
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  console.log(`  места при обмене: замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`места при обмене не помещаются:\n${bad.join('\n')}`)
+}
+
 // «Сбросить карты» в редакторе (#389): ряд готовых игр с Crazy Pineapple (05p), группа со сбросом (05q), он же не
 // помещается — строка ошибки, «Сохранить» неактивна (05r), «Открыть свои карты» при сбросе недоступно (05s)
 async function discardEditor(d: Device): Promise<void> {
@@ -2819,9 +3017,12 @@ async function muckTable(mode: 'auto' | 'manual' = 'auto'): Promise<unknown> {
   return table.viewFor(state, 'me')
 }
 
-// Соединение комнаты на странице вместо WebSocket: открывается сразу, на «join» — «welcome» и стол, на «history» — пусто
-function fakeRoomSocket(table: unknown): void {
+// Соединение комнаты на странице вместо WebSocket: открывается сразу, на «join» — «welcome» и стол, на «history» —
+// hands (по умолчанию пусто). Ответы на паузе выбора карт (pickCards) копятся в window.__picks: на них стол молчит
+function fakeRoomSocket(table: unknown, hands: unknown[] = []): void {
   const w = window as unknown as Record<string, unknown>
+  const picks: unknown[] = []
+  w.__picks = picks
   class FakeSocket {
     static CONNECTING = 0
     static OPEN = 1
@@ -2845,7 +3046,8 @@ function fakeRoomSocket(table: unknown): void {
         reply({ type: 'welcome', playerId: 'me', token: 'shots' })
         reply({ type: 'state', table, now: Date.now() })
       }
-      if (msg.type === 'history') reply({ type: 'history', hands: [] })
+      if (msg.type === 'history') reply({ type: 'history', hands })
+      if (msg.type === 'pickCards') picks.push(msg)
     }
     close() {
       this.readyState = 3
@@ -5430,6 +5632,7 @@ async function main(): Promise<void> {
     const onlyBomb = process.argv.includes('bomb') // npm run shots -- bomb: бомб-пот (#339)
     const onlyPick = process.argv.includes('otkryt') // npm run shots -- otkryt: выбор карт для открытия (#340)
     const onlyDiscard = process.argv.includes('sbros') // npm run shots -- sbros: сброс карт своей игры (#388)
+    const onlyDraw = process.argv.includes('dro') // npm run shots -- dro: обмен карт своей игры (#400)
     const onlyBreak = process.argv.includes('pereryv') // npm run shots -- pereryv: перерыв по расписанию турнира (#357)
     const onlyAddon = process.argv.includes('addon') // npm run shots -- addon: аддон турнира (#358)
     const onlyDeal = process.argv.includes('sdelka') // npm run shots -- sdelka: сделка турнира (#360)
@@ -5449,6 +5652,7 @@ async function main(): Promise<void> {
       onlyBreak ||
       onlyPick ||
       onlyDiscard ||
+      onlyDraw ||
       onlyBomb ||
       onlyFixed ||
       onlyYears ||
@@ -5491,6 +5695,7 @@ async function main(): Promise<void> {
     if (onlyBreak) await breakOnly(cdp)
     if (onlyPick) await pickOnly(cdp)
     if (onlyDiscard) await discardOnly(cdp)
+    if (onlyDraw) await drawOnly(cdp)
     if (onlyBomb) await bombOnly(cdp)
     if (onlyFixed) await fixedOnly(cdp)
     if (onlyYears) await playersYearsOnly(cdp)
@@ -5554,6 +5759,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await bombOnly(cdp)
     if (!onlyTable && !uchet && !part) await pickOnly(cdp)
     if (!onlyTable && !uchet && !part) await discardOnly(cdp)
+    if (!onlyTable && !uchet && !part) await drawOnly(cdp)
     if (!onlyTable && !uchet && !part) await noBoardOnly(cdp)
     if (!onlyTable && !uchet && !part) await breakOnly(cdp)
     if (!onlyTable && !uchet && !part) await addonOnly(cdp)

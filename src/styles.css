@@ -1879,6 +1879,12 @@ button.share-closed small {
   transform: translate(calc(var(--seat-w) / 2 - 100%), -50%);
 }
 
+/* Верхнее место с «сменил 2» (#400) на строку выше прочих: вверх — не дальше отступа слоя мест (.spots), лишнее растёт
+   вниз, а не на строку над столом */
+.seat.tall-top {
+  transform: translate(-50%, max(-50%, -2.05rem));
+}
+
 /* Нижнее место растёт вверх от низа рамки */
 .seat.bottom {
   transform: translate(-50%, -100%);
@@ -4169,6 +4175,12 @@ button.pick-card.on {
   white-space: nowrap;
 }
 
+/* «Аня меняет карты · 24 с» (#400): длинное имя переносится, а не прячет отсчёт */
+.dock.wait-strip.draw-strip {
+  overflow: visible;
+  white-space: normal;
+}
+
 /* «Микс» (#166): над кнопками ведущего — одна панель из двух частей; отступ под «домой» — только у нижней */
 .dock:has(+ .dock) {
   padding-bottom: 0.4rem;
@@ -4518,6 +4530,10 @@ input.bet-amount {
 
   .spots {
     inset: 3.4rem calc(var(--seat-w) / 2) 0.3rem;
+  }
+
+  .seat.tall-top {
+    transform: translate(-50%, max(-50%, -2.85rem));
   }
 
   /* Не моё место у самого низа (9–10 мест) — растёт вверх от точки, как моё: не уходит за край стола и окна */
