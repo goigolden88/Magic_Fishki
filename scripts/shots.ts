@@ -2839,6 +2839,119 @@ async function drawTable(phase: DrawPhase): Promise<{ table: Record<string, unkn
   return { table: table.viewFor(state, 'me'), hands: hand ? [history.handFor(hand, 'me')] : [] }
 }
 
+// npm run shots -- badugi (#394): бадуги на восемь мест в комнате — сразу после раздачи, у моих карт подпись руки
+// (09y-badugi-stol); вскрытие, банк — у трёх карт (09y-badugi-vskrytie): в ряду взявшего ровно три карты; «Прошлая
+// раздача» (09y-badugi-itog). Замер — drawSeatsFit, noBoardFit и badugiRowFit
+async function badugiOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Бадуги, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    const open = async (ended: boolean) => {
+      const table = await badugiTable(ended)
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', 'on'), true)`)
+      await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(table)}), true`)
+      await d.goto(`#/poker/${SHOW_CODE}`)
+    }
+    await screen('Комната: бадуги, восемь мест', size, async () => {
+      await open(false)
+      await d.waitFor('.dock.actions')
+      await d.waitText('До обмена')
+      await d.waitText('Две карты 5-A')
+      await sleep(1500) // раздача долетела
+      await noBoardFit(d, 0)
+      await drawSeatsFit(d)
+      await d.tableShot('09y-badugi-stol')
+    })
+    await screen('Комната: бадуги, вскрытие', size, async () => {
+      await open(true)
+      await d.waitText('Прошлая раздача')
+      await sleep(1500)
+      await noBoardFit(d, 0)
+      await drawSeatsFit(d)
+      await badugiRowFit(d)
+      await d.tableShot('09y-badugi-vskrytie')
+      await d.eval(`(document.querySelector('.last-hand')?.scrollIntoView({ block: 'start' }), true)`)
+      await sleep(300)
+      await noSideScroll(d, '.last-hand')
+      await d.shot('09y-badugi-itog', false)
+    })
+  }
+}
+
+// Ряд карт взявшего у места (#394): ровно три карты набора, обычной ширины, вплотную и по центру места. На телефоне — ещё
+// на 320 и 360 px. Иначе сбой
+async function badugiRowFit(d: Device): Promise<void> {
+  const widths = d.size.width < 600 ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const rows = [...document.querySelectorAll('.seat .best-row')]
+      if (rows.length !== 1) return ['рядов победителя ' + rows.length + ', а не 1']
+      const cards = [...rows[0].querySelectorAll('.playing-card')].map((x) => x.getBoundingClientRect())
+      if (cards.length !== 3) bad.push('карт в ряду ' + cards.length + ', а не 3')
+      if (cards.some((c) => c.width > c.height)) bad.push('карты растянуты')
+      if (cards.slice(1).some((c, i) => c.left - cards[i].right > 3)) bad.push('между картами пустые места')
+      const seat = rows[0].closest('.seat').getBoundingClientRect()
+      const off = (cards[0].left + cards[cards.length - 1].right - seat.left - seat.right) / 2
+      if (Math.abs(off) > 2) bad.push('ряд не по центру места: ' + off + ' px')
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  console.log(`  ряд карт набора: замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`ряд карт набора:\n${bad.join('\n')}`)
+}
+
+// Комната бадуги (три обмена) на восьмерых, вид моего телефона, карты разложены заранее: до первого обмена, мой ход;
+// ended — доиграна без обменов: банк у Александры с тремя картами 7-4-2, у остальных наборы слабее
+async function badugiTable(ended: boolean): Promise<unknown> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const own = await load('ownGame.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const game = { id: 'own-badugi', name: 'Badugi', hole: 4, fromHand: 'any', deck: 52, order: 'standard', board: [0, 0, 0], limit: 'nolimit', lowball: 'badugi', draw: 3 }
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 8, cards: 'phones', autoStart: 'off', games: [game], game: game.id }
+  const created = table.createTable('host', 'Аня', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  const people = [['vera', 'Вера'], ['me', 'Борис'], ['gosha', 'Гоша'], ['sasha', 'Александра'], ['egor', 'Егор'], ['lena', 'Лена'], ['misha', 'Миша']]
+  for (const [id, name] of people) send(id, { type: 'sit', name })
+  // Сдают по кругу с Веры: кнопка — Аня
+  const hands = ['Ks Js 9s 6s', '5h 9h Kh Ac', 'Qd Qc Jd Td', '2s 4h 7d 7h', '8c 8d 9c 9d', 'Kc Kd Qh Th', '3s 4s 5s Jc', 'As Ts 8s Qs'].map((x) => x.split(' '))
+  const top = [0, 1, 2, 3].flatMap((k) => hands.map((h) => h[k]))
+  const deck = rules.deckFor(own.ownGameDef(game))
+  send('host', { type: 'start' }, [...top, ...deck.filter((c: string) => !top.includes(c))])
+  const done = () => (ended ? state.hand === null : state.hand.seats[state.hand.toAct]?.id === 'me')
+  for (let i = 0; i < 120 && !done(); i++) {
+    const pick = state.cardPick
+    if (pick) {
+      send(pick.turn, { type: 'pickCards', cards: [], draw: pick.draw })
+      continue
+    }
+    const seat = state.hand.seats[state.hand.toAct]
+    send(seat.id, { type: 'act', action: { type: state.hand.currentBet > seat.bet ? 'call' : 'check' } })
+  }
+  if (!done()) throw new Error('раздача бадуги не дошла до нужного места')
+  if (ended && (state.lastHand.payouts.sasha !== 80 || state.lastHand.record.hands.sasha !== 'Три карты 7-4-2')) {
+    throw new Error(`банк бадуги не у Александры: ${JSON.stringify([state.lastHand.payouts, state.lastHand.record.hands])}`)
+  }
+  return table.viewFor(state, 'me')
+}
+
 // Места за столом при обмене (#400): каждое целиком в окне, не наезжает на соседа и строку над столом, «сменил 2» —
 // целиком внутри своего места и не под ставкой, прокрутки вбок нет. На телефоне — ещё на 320 и 360 px. Иначе сбой
 async function drawSeatsFit(d: Device): Promise<void> {
@@ -5785,6 +5898,7 @@ async function main(): Promise<void> {
     const onlyPick = process.argv.includes('otkryt') // npm run shots -- otkryt: выбор карт для открытия (#340)
     const onlyDiscard = process.argv.includes('sbros') // npm run shots -- sbros: сброс карт своей игры (#388)
     const onlyDraw = process.argv.includes('dro') // npm run shots -- dro: обмен карт своей игры (#400)
+    const onlyBadugi = process.argv.includes('badugi') // npm run shots -- badugi: бадуги на восемь мест и вскрытие (#394)
     const onlyBreak = process.argv.includes('pereryv') // npm run shots -- pereryv: перерыв по расписанию турнира (#357)
     const onlyAddon = process.argv.includes('addon') // npm run shots -- addon: аддон турнира (#358)
     const onlyDeal = process.argv.includes('sdelka') // npm run shots -- sdelka: сделка турнира (#360)
@@ -5807,6 +5921,7 @@ async function main(): Promise<void> {
       onlyPick ||
       onlyDiscard ||
       onlyDraw ||
+      onlyBadugi ||
       onlyBomb ||
       onlyFixed ||
       onlyYears ||
@@ -5851,6 +5966,7 @@ async function main(): Promise<void> {
     if (onlyPick) await pickOnly(cdp)
     if (onlyDiscard) await discardOnly(cdp)
     if (onlyDraw) await drawOnly(cdp)
+    if (onlyBadugi) await badugiOnly(cdp)
     if (onlyBomb) await bombOnly(cdp)
     if (onlyFixed) await fixedOnly(cdp)
     if (onlyYears) await playersYearsOnly(cdp)
@@ -5915,6 +6031,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await pickOnly(cdp)
     if (!onlyTable && !uchet && !part) await discardOnly(cdp)
     if (!onlyTable && !uchet && !part) await drawOnly(cdp)
+    if (!onlyTable && !uchet && !part) await badugiOnly(cdp)
     if (!onlyTable && !uchet && !part) await noBoardOnly(cdp)
     if (!onlyTable && !uchet && !part) await breakOnly(cdp)
     if (!onlyTable && !uchet && !part) await addonOnly(cdp)

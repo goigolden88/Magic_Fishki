@@ -1,7 +1,7 @@
 // Выгрузка раздач файлом (Р-54): текст в формате истории покер-румов — его читают трекеры и ИИ.
 // Раздача: шапка (номер, игра, блайнды, дата), места и стеки, свои карты, ходы по улицам, борд, итог.
 // Свои карты — видны; чужие — только вскрытые и показанные; карты взявшего банк без вскрытия — только свои
-import type { Card } from '../poker/cards'
+import { BADUGI_NAMES, type Card } from '../poker/cards'
 import { noBoardGame, type GameId, type GameRound, type Limit } from '../poker/game'
 import { ALL_STREETS, HOLDEM_STREETS, type HandLogEntry, type Street } from '../poker/hand'
 import { handFor, hiddenOwner, hiddenWinner } from '../poker/history'
@@ -80,7 +80,15 @@ export function noNewCards(streets: Street[], boardAt: Record<Street, number>, i
   return i > 0 && boardAt[streets[i]] === boardAt[streets[i - 1]]
 }
 
-const pad =(n: number, w = 2) => String(n).padStart(w, '0')
+// Рука бадуги (#394) — по-английски, как у покер-румов: «Badugi 7-5-3-A», «3-card 7-4-2»; в записи — «Бадуги 7-5-3-A»,
+// «Три карты 7-4-2». Прочие руки — как в записи
+const BADUGI_ENGLISH = ['1-card', '2-card', '3-card', 'Badugi']
+function badugiText(name: string): string {
+  const i = BADUGI_NAMES.findIndex((start) => name.startsWith(`${start} `))
+  return i === -1 ? name : BADUGI_ENGLISH[i] + name.slice(BADUGI_NAMES[i].length)
+}
+
+const pad = (n: number, w = 2) => String(n).padStart(w, '0')
 
 // Дата по часам телефона: 2026/11/06 21:15:00
 function dateText(ms: number): string {
@@ -307,7 +315,9 @@ export function handText(saved: SavedHand): string {
     lines.push(`Uncalled bet (${returned}) returned to ${top.name}`)
   }
 
-  const hands = record?.hands ?? {}
+  const named = record?.hands ?? {}
+  // Бордов у бадуги (#394) не бывает — названия рук бордов (runs) остаются как есть
+  const hands = record?.game.variant?.lowball === 'badugi' ? Object.fromEntries(Object.entries(named).map(([id, name]) => [id, badugiText(name)])) : named
   const shown = record?.shown ?? {}
   const shownOf = (id: string) => (shown[id] ?? []).filter((c): c is Card => c !== null)
   // Сбросил без показа на вскрытии (#279), пока не показал все: «mucks hand», как у покер-румов; у себя в итоге — свои карты
