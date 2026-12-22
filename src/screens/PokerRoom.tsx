@@ -85,6 +85,7 @@ import { boardTag, runView, type RunView } from '../calc/pokerRuns'
 import { muckView, type MuckView } from '../calc/pokerMuck'
 import { markPick, pickButton, pickReady, pickView, type PickView } from '../calc/pokerPick'
 import { flipConfirm, flipView, type FlipView } from '../calc/pokerFlip'
+import type { StreetDealt } from '../calc/studStreets'
 import { runsText } from '../calc/quickRoom'
 import { gameFromTable, gameFromTournament } from '../calc/pokerGame'
 import { deckOf, faceOf, lookClass, lookOf, suitClass } from '../calc/pokerLook'
@@ -458,7 +459,7 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
           ) : (
             v.bombNext && <p className="bomb-next">Следующая раздача — бомб-пот</p>
           )}
-          <LastHandLine table={table} />
+          <LastHandLine table={table} view={v} />
           <PokerTable
             view={v}
             table={table}
@@ -1074,7 +1075,7 @@ export function PotList({ view: v }: { view: TableView }) {
 // Между раздачами — кто сколько забрал в прошлой; с картами на телефонах — вся запись раздачи
 export function LastHand({ table, view: v }: { table: TableState; view: TableView }) {
   const wins = lastHandWins(table)
-  const record = lastHandRecord(table)
+  const record = lastHandRecord(table, v.me?.id)
   if (v.stage !== null || wins.length === 0) return null
   if (!record) return <WinsLine wins={wins} />
   return (
@@ -1094,7 +1095,7 @@ function WinsLine({ wins }: { wins: ReturnType<typeof lastHandWins> }) {
 // раздачу и между раздачами, место под неё держится — стол ниже не прыгает. Касание — под строкой та же карточка, что
 // между раздачами (HandBody; мои карты — только мне, #278), поверх стола, не ниже его края — листается внутри;
 // ещё касание — свернуть; новая раздача — свёрнута. Раздач ещё не было — строки нет
-export function LastHandLine({ table }: { table: TableState }) {
+export function LastHandLine({ table, view: v }: { table: TableState; view: TableView }) {
   const [open, setOpen] = useState<number | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState<number | null>(null)
@@ -1114,7 +1115,7 @@ export function LastHandLine({ table }: { table: TableState }) {
     return () => window.removeEventListener('resize', fit)
   }, [expanded])
   if (!line) return null
-  const record = expanded ? lastHandRecord(table) : null
+  const record = expanded ? lastHandRecord(table, v.me?.id) : null
   return (
     <div className="last-line" ref={box}>
       <button
@@ -1207,11 +1208,19 @@ function HandBody({ view: v }: { view: LastHandView }) {
       {v.rounds.length > 0 && (
         <details>
           <summary>Ходы</summary>
-          {v.rounds.map((r) => (
-            <p key={r.label}>
-              <strong>{r.label}:</strong> {r.moves.join('; ')}
-            </p>
-          ))}
+          {v.rounds.map((r) =>
+            r.dealt ? (
+              <div key={r.label} className="history-street">
+                <strong>{r.label}</strong>
+                <StreetDealtList dealt={r.dealt} />
+                {r.moves.length > 0 && <p className="history-moves">{r.moves.join('; ')}</p>}
+              </div>
+            ) : (
+              <p key={r.label}>
+                <strong>{r.label}:</strong> {r.moves.join('; ')}
+              </p>
+            ),
+          )}
         </details>
       )}
     </>
@@ -1275,6 +1284,7 @@ function HistoryBody({ view: v, trainer }: { view: HistoryHandView; trainer: str
             <StreetCards street={s} />
             {s.pot !== null && <span className="muted">банк {formatNumber(s.pot)}</span>}
           </div>
+          {s.dealt && <StreetDealtList dealt={s.dealt} />}
           {s.moves.length > 0 && <p className="history-moves">{s.moves.join('; ')}</p>}
         </div>
       ))}
@@ -1632,6 +1642,20 @@ function StreetCards({ street }: { street: HistoryStreet }) {
   return street.board.length > 0 ? <CardRow cards={street.board} size="small" /> : null
 }
 
+// Стад (#402): кому какие карты пришли на улице — перед её ходами; чужая закрытая — рубашкой, как у места; я — жирно
+function StreetDealtList({ dealt }: { dealt: StreetDealt[] }) {
+  return (
+    <ul className="street-dealt">
+      {dealt.map((p) => (
+        <li key={p.id} className={p.mine && 'history-me'}>
+          <span className="street-dealt-name">{p.name}</span>
+          <CardRow cards={p.cards} size="small" />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 // «Подглядеть»: свои карты рубашкой; держишь палец — лицом, отпустил — снова рубашкой.
 // «Всегда открыты» (#86) — лицом без пальца; только на своём экране, сервер не знает.
 // На моём месте у стола (#97) — без подписи (hint) и без переключателя: он под столом.
@@ -1981,7 +2005,7 @@ export function PokerTable(props: {
   return (
     <>
       {feltBox}
-      {logOpen && table && <HandLogPop table={table} onClose={() => setLogOpen(false)} />}
+      {logOpen && table && <HandLogPop table={table} me={v.me?.id ?? null} onClose={() => setLogOpen(false)} />}
     </>
   )
 }
@@ -1989,8 +2013,8 @@ export function PokerTable(props: {
 // «Ход раздачи» (#258) — поверх стола: улицы текущей раздачи вживую (liveHandView), последний ход — внизу, на виду.
 // Раздача кончилась при открытой панели — она целиком, с пометкой «раздача закончена», до закрытия (у живых карт
 // журнала прошлой в столе нет — держится последний стол этой раздачи). Суммы: в фишках / в ББ — та же настройка,
-// что касание своего места (Р-64). Закрыть — «✕», Esc, касание вне панели
-function HandLogPop({ table, onClose }: { table: TableState; onClose: () => void }) {
+// что касание своего места (Р-64). Закрыть — «✕», Esc, касание вне панели. me — я: мои карты стада по улицам (#402)
+function HandLogPop({ table, me, onClose }: { table: TableState; me: string | null; onClose: () => void }) {
   const inBB = useBigBlinds()
   const pinned = useRef<number | null>(null) // раздача, открытая касанием
   const kept = useRef<TableState | null>(null) // последний стол с ней
@@ -1998,7 +2022,7 @@ function HandLogPop({ table, onClose }: { table: TableState; onClose: () => void
   if (pinned.current === null && current) pinned.current = current.number
   if (current && current.number === pinned.current) kept.current = table
   const source = kept.current ?? table
-  const view = liveHandView(source, inBB)
+  const view = liveHandView(source, inBB, me)
   const ended = view !== null && (view.ended || source !== table)
   const unit = inBB && view ? view.bb : null
   const body = useRef<HTMLDivElement>(null)
@@ -2047,6 +2071,7 @@ function HandLogPop({ table, onClose }: { table: TableState; onClose: () => void
                     <StreetCards street={s} />
                     {s.pot !== null && <span className="muted">банк {stackText(s.pot, unit)}</span>}
                   </div>
+                  {s.dealt && <StreetDealtList dealt={s.dealt} />}
                   {s.moves.length > 0 && (
                     <ol className="log-moves">
                       {s.moves.map((m, k) => (

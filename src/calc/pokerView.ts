@@ -50,6 +50,7 @@ import { BOARD_AT, boardAtOf, handText, heroCards, noNewCards, streetOpen } from
 import { boardTag, gameBoards, runBoards, type RunBoardView } from './pokerRuns'
 import { MUCK_DECIDING_NOTE, muckDeciding } from './pokerMuck'
 import { handReveals, recordReveals, streetMoves, type RevealSource } from './pokerFlip'
+import { handDealt, recordDealt, showedOwn, type StreetDealt } from './studStreets'
 import {
   addonTaken,
   breakLeft,
@@ -536,9 +537,8 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
 // раздаче и обратно не возвращаются — в записи они есть, у места — только если он сам показал закрытые
 function seatShown(record: HandRecord | undefined, id: string): (Card | null)[] | null {
   const shown = record?.shown[id] ?? null
-  const stud = studOf(record?.game)
-  if (!record || !shown || !stud || !record.log.some((e) => e.playerId === id && e.type === 'fold')) return shown
-  return shown.some((c, i) => c !== null && !stud.up.includes(i)) ? shown : null
+  if (!record || !shown || !studOf(record.game) || !record.log.some((e) => e.playerId === id && e.type === 'fold')) return shown
+  return showedOwn(record, id) ? shown : null
 }
 
 // Какие руки у меня останутся (#388): сброса впереди нет — одна, мои карты; сброс впереди — все варианты без лишних
@@ -981,7 +981,8 @@ export type LastHandView = {
   // Сданные, по местам; best — у победителя банка на вскрытии лучшая пятёрка, иначе null;
   // note — сбросил без показа на вскрытии (#279, muckNote), иначе null
   players: { name: string; cards: (Card | null)[] | null; hand: string | null; best: Card[] | null; won: number; note: string | null }[]
-  rounds: { label: string; moves: string[] }[] // ходы по кругам торгов
+  // Ходы по кругам торгов; стад (#402) — ещё кому какие карты пришли перед ними (dealt; у других игр поля нет)
+  rounds: { label: string; moves: string[]; dealt?: StreetDealt[] }[]
   // Ва-банк до ривера и вскрытие (#116): «Шансы на ва-банке (флоп): Аня 72 %, Боря 28 %»; иначе null
   odds: string | null
   // Прогнали несколько раз (#167): все борды с победителями (board — первый); прогон один — поля нет
@@ -991,8 +992,9 @@ export type LastHandView = {
 }
 
 // Прошлая раздача с картами на телефонах — вся запись: места, карты, ходы, кто что взял.
-// И во время новой раздачи (#384: строка «Прошлая …» над столом раскрывается в неё); карт не было — null
-export function lastHandRecord(table: TableState): LastHandView | null {
+// И во время новой раздачи (#384: строка «Прошлая …» над столом раскрывается в неё); карт не было — null.
+// me — чей телефон: его карты по улицам стада (#402) — все, не назван — только видные всем
+export function lastHandRecord(table: TableState, me: string | null = null): LastHandView | null {
   const last = table.lastHand
   const record = last?.record
   if (!last || !record) return null
@@ -1017,7 +1019,7 @@ export function lastHandRecord(table: TableState): LastHandView | null {
         note,
       }
     }),
-    rounds: roundsOf(record.log, record.seats, record.bomb, recordReveals(record), record.game),
+    rounds: roundsOf(record.log, record.seats, record.bomb, recordReveals(record), record.game, recordDealt(record, me)),
     odds: oddsLine(record),
     ...(runs ? { runs } : {}),
     ...(split ? { split } : {}),
@@ -1029,7 +1031,7 @@ export function lastHandRecord(table: TableState): LastHandView | null {
 export function muckNote(record: HandRecord | undefined, id: string): string | null {
   if (!record?.mucked?.includes(id)) return null
   const shown = record.shown[id] ?? []
-  const some = shown.some((c) => c !== null)
+  const some = showedOwn(record, id) // карты стада, пришедшие открытыми (#402), — не показ
   if (some && shown.every((c) => c !== null)) return null
   if (hiddenOf(record)[id]) return some ? 'показаны не все' : 'не показаны'
   return some ? null : 'сбросил без показа'
@@ -1054,28 +1056,37 @@ function oddsLine(record: HandRecord): string | null {
 
 // Бомб-пот (#339, bomb — взнос): вместо круга «Префлоп» — взнос «До флопа», как в «Истории».
 // Открытия своих карт (#341, reveals) — строками среди ходов круга (streetMoves). game — описание игры
-// раздачи, по нему подписи кругов (streetLabel); у живых карт его нет
+// раздачи, по нему подписи кругов (streetLabel); у живых карт его нет. dealt — карты стада по улицам (#402): улица с
+// ними есть и без ходов (ва-банк раньше); не стад — null
 function roundsOf(
   log: HandLogEntry[],
   seats: { id: string; name: string }[],
   bomb: number | undefined,
   reveals: RevealSource | null,
   game: GameDef | undefined,
+  dealt: StreetDealt[][] | null,
 ): LastHandView['rounds'] {
   const names = new Map(seats.map((s) => [s.id, s.name]))
   const nameOf = (id: string) => names.get(id) ?? 'Ушёл'
   const rounds: LastHandView['rounds'] = []
   const bombed = typeof bomb === 'number' && bomb > 0
-  for (const street of ALL_STREETS) {
+  for (const [i, street] of ALL_STREETS.entries()) {
+    const came = dealtOn(dealt, i)
     if (bombed && street === 'preflop') {
       const after = streetMoves([], street, reveals, nameOf, () => '')
-      rounds.push({ label: bombStreet(noBoardGame(game)), moves: [...bombMoves(log, bomb, nameOf, (chips) => stackText(chips, null)), ...after] })
+      rounds.push({ label: bombStreet(noBoardGame(game)), ...came, moves: [...bombMoves(log, bomb, nameOf, (chips) => stackText(chips, null)), ...after] })
       continue
     }
     const moves = streetMoves(log, street, reveals, nameOf, (e) => `${nameOf(e.playerId)}: ${moveText(e, log)}`)
-    if (moves.length > 0) rounds.push({ label: streetLabel(street, game), moves })
+    if (moves.length > 0 || came.dealt) rounds.push({ label: streetLabel(street, game), ...came, moves })
   }
   return rounds
+}
+
+// Карты стада, пришедшие на круге i, — полем улицы; не стад или до круга не дошло — без поля
+function dealtOn(dealt: StreetDealt[][] | null, i: number): { dealt?: StreetDealt[] } {
+  const came = dealt?.[i] ?? []
+  return came.length > 0 ? { dealt: came } : {}
 }
 
 // Я в раздаче (#239): мои карты — и после паса (телефон их не видел — null), позиция, итог фишками
@@ -1098,7 +1109,8 @@ export type HistoryItem = {
 // Улица раздачи из истории: её карты (общие к ней, с прошлых улиц), банк на начало (блайнды неизвестны — null), ходы
 // Борды игры (#337) — общих карт нет (board пуст), у улицы карты каждого борда к ней (boards, по порядку бордов);
 // у прогонов и одного борда поля нет
-export type HistoryStreet = { label: string; board: Card[]; boards?: Card[][]; pot: number | null; moves: string[] }
+// Стад (#402) — кому какие карты пришли на этой улице (dealt, по местам); у других игр поля нет
+export type HistoryStreet = { label: string; board: Card[]; boards?: Card[][]; dealt?: StreetDealt[]; pot: number | null; moves: string[] }
 
 // Раздача из истории целиком (#239, как в покер-румах) — как прошлая, и ещё: шапка (игра, лимит, блайнды),
 // время — начало стола (своего времени у раздачи нет), стеки в начале и позиции (по местам, как players),
@@ -1164,7 +1176,8 @@ export function historyList(hands: SavedHand[]): HistoryItem[] {
 // вскрытия видны, как до #239 и как в тексте выгрузки (handText)
 export function historyHandView(s: SavedHand): HistoryHandView {
   const hero = heroOf(s)
-  const h = handFor(s.hand, hero ?? hiddenWinner(s.hand))
+  const eyes = hero ?? hiddenWinner(s.hand) // чьи закрытые карты видны
+  const h = handFor(s.hand, eyes)
   const names = namesOf(h)
   const record = h.record
   // Хай/лоу (#227), прогон один — у банка ещё делёж: кто взял хай, кто лоу
@@ -1178,6 +1191,9 @@ export function historyHandView(s: SavedHand): HistoryHandView {
   }))
   const seats = record?.seats ?? h.live?.seats ?? []
   const hidden = hiddenOf(record)
+  // Стад (#402): открытые карты того, кто ничего не показал, — у улиц, во «Вскрытии» и «Показали» их нет
+  const shownOf = (id: string) => (studOf(record?.game) && !showedOwn(record, id) ? null : (record?.shown[id] ?? null))
+  const dealt = recordDealt(record, eyes)
   const fives = fivesOf(h)
   const runs = runBoards(record, potLabels(h.pots.length))
   const log = record?.log ?? h.live?.log ?? []
@@ -1187,13 +1203,13 @@ export function historyHandView(s: SavedHand): HistoryHandView {
     board: record?.board ?? [],
     players: seats.map((x) => ({
       name: x.name,
-      cards: hidden[x.id] ?? record?.shown[x.id] ?? null,
+      cards: hidden[x.id] ?? shownOf(x.id),
       hand: runs ? null : withLow(record?.hands[x.id] ?? null, record?.lows?.[x.id]),
       best: fives.get(x.id) ?? null,
       won: h.payouts[x.id] ?? 0,
       note: muckNote(record, x.id),
     })),
-    rounds: roundsOf(log, seats, record?.bomb ?? h.live?.bomb, recordReveals(record), record?.game),
+    rounds: roundsOf(log, seats, record?.bomb ?? h.live?.bomb, recordReveals(record), record?.game, dealt),
     odds: record ? oddsLine(record) : null,
     ...(runs ? { runs } : {}),
     head: headOf(s),
@@ -1203,7 +1219,7 @@ export function historyHandView(s: SavedHand): HistoryHandView {
     meIndex: meIndex === -1 ? null : meIndex,
     mine: myHandOf(s),
     ...(drawsOf(record?.game) > 0 ? { drawn: true as const } : {}),
-    streets: streetsOf(h, tableBlinds(s)),
+    streets: streetsOf(h, tableBlinds(s), null, dealt),
     pots,
     text: handText(s),
   }
@@ -1244,13 +1260,13 @@ function timeOf(ms: number): string {
 
 // Улицы по порядку: префлоп — всегда, дальше — с ходами или открытые (ва-банк, карты без ходов).
 // Прогнали несколько раз (#167) — у улиц только общая часть бордов, остальное — в runs; борды игры (#337) — у улиц
-// карты каждого борда
-function streetsOf(h: HistoryHand, blinds: { sb: number; bb: number } | null, bb: number | null = null): HistoryStreet[] {
+// карты каждого борда. dealt — карты стада по улицам (recordDealt), не стад — null
+function streetsOf(h: HistoryHand, blinds: { sb: number; bb: number } | null, bb: number | null, dealt: StreetDealt[][] | null): HistoryStreet[] {
   const record = h.record
   const runs = record?.runs && record.runs.length > 1 ? record.runs.map((r) => r.board) : null
   const showdown = Object.keys(record?.hands ?? {}).length > 0
   const money = handMoney(h, blinds)
-  return streetsFrom(h, record?.board ?? [], runs, gameBoards(record), record?.game.rounds, money, bb, showdown ? 'showdown' : null, recordReveals(record))
+  return streetsFrom(h, record?.board ?? [], runs, gameBoards(record), record?.game.rounds, money, bb, showdown ? 'showdown' : null, recordReveals(record), dealt)
 }
 
 // Улицы раздачи по её ходам, общим картам (boards — все борды, когда прогнали несколько раз или у игры несколько
@@ -1258,6 +1274,7 @@ function streetsOf(h: HistoryHand, blinds: { sb: number; bb: number } | null, bb
 // раздача дошла наверняка: идёт — её круг, вскрытие — 'showdown' (все), неизвестно — null.
 // perBoard (#337) — борды игры: у них общих карт нет, у улицы — карты каждого борда к ней.
 // reveals (#341) — открытия своих карт раздачи: строками среди ходов круга (streetMoves); нет — null
+// dealt (#402) — карты стада по улицам: улица, на которой кому-то сдали, есть и без ходов (ва-банк раньше); не стад — null
 function streetsFrom(
   h: HistoryHand,
   first: Card[],
@@ -1267,7 +1284,8 @@ function streetsFrom(
   money: HandMoney | null,
   bb: number | null,
   reached: Stage | null,
-  reveals: RevealSource | null = null,
+  reveals: RevealSource | null,
+  dealt: StreetDealt[][] | null,
 ): HistoryStreet[] {
   const seats = h.record?.seats ?? h.live?.seats ?? []
   const log = h.record?.log ?? h.live?.log ?? []
@@ -1296,7 +1314,8 @@ function streetsFrom(
       ? [...bombMoves(log, bomb, nameOf, (chips) => stackText(chips, bb)), ...streetMoves([], street, reveals, nameOf, () => '')]
       : streetMoves(log, street, reveals, nameOf, (e) => `${nameOf(e.playerId)}: ${moveText(e, log, bb)}`)
     const at = boardAt[street]
-    if (street !== 'preflop' && moves.length === 0 && (board.length < at || !streetOpen(streets, boardAt, i, opened, at0))) return
+    const came = dealtOn(dealt, i)
+    if (street !== 'preflop' && moves.length === 0 && !came.dealt && (board.length < at || !streetOpen(streets, boardAt, i, opened, at0))) return
     const label = bombed
       ? bombStreet(noBoard)
       : !noBoard && noNewCards(streets, boardAt, i)
@@ -1304,7 +1323,7 @@ function streetsFrom(
         : streetLabel(street, rounds ? { rounds } : null)
     const pot = money?.potAt[street] ?? null
     if (multi) out.push({ label, board: [], boards: multi.map((b) => b.slice(0, at)), pot, moves })
-    else out.push({ label, board: board.slice(0, at), pot, moves })
+    else out.push({ label, board: board.slice(0, at), ...came, pot, moves })
   })
   return out
 }
@@ -1315,10 +1334,12 @@ function streetsFrom(
 // у живых карт журнал прошлой в столе не хранится — null. Настройка стола выкл (liveHand: false) — null.
 // inBB — суммы ходов в ББ раздачи (Р-62); bb — её большой блайнд, для банка улиц в ББ.
 // Прогнали несколько раз (#167) — у улиц общая часть, все борды — в boards; прогон один — null.
-// Борды игры (#337) — у улиц карты каждого борда (HistoryStreet.boards), все борды — тоже в boards
+// Борды игры (#337) — у улиц карты каждого борда (HistoryStreet.boards), все борды — тоже в boards.
+// Стад (#402) — у улиц ещё кому какие карты пришли (HistoryStreet.dealt); me — чей телефон: его карты — все, чужие
+// закрытые — null и в полном столе; не назван — только открытые
 export type LiveHandView = { number: number; ended: boolean; bb: number; streets: HistoryStreet[]; boards: Card[][] | null }
 
-export function liveHandView(table: TableState, inBB = false): LiveHandView | null {
+export function liveHandView(table: TableState, inBB = false, me: string | null = null): LiveHandView | null {
   if (table.settings.liveHand === false) return null
   const hand = table.hand
   if (hand) {
@@ -1335,14 +1356,14 @@ export function liveHandView(table: TableState, inBB = false): LiveHandView | nu
     // Ва-банк ждёт сброса (#388) или обмена (#400): торги закрыты, но сданы круги только до него — дальше раздача ещё не
     // дошла (#391: у кругов без карт стола это видно лишь по счёту сданных)
     const reached = cards && pickWaits(hand) ? cards.game.rounds[Math.max(0, cards.dealt - 1)].street : hand.stage
-    const streets = streetsFrom(h, cards?.board ?? [], boards, perBoard, cards?.game.rounds, money, inBB ? hand.bb : null, reached, handReveals(cards))
+    const streets = streetsFrom(h, cards?.board ?? [], boards, perBoard, cards?.game.rounds, money, inBB ? hand.bb : null, reached, handReveals(cards), handDealt(cards, seats, me))
     return { number: hand.number, ended: false, bb: hand.bb, streets, boards }
   }
   const last = table.lastHand
   const record = last?.record
   if (!last || !record) return null
   const runs = record.runs && record.runs.length > 1 ? record.runs.map((r) => r.board) : null
-  return { number: last.number, ended: true, bb: record.bb, streets: streetsOf(last, null, inBB ? record.bb : null), boards: runs }
+  return { number: last.number, ended: true, bb: record.bb, streets: streetsOf(last, null, inBB ? record.bb : null, recordDealt(record, me)), boards: runs }
 }
 
 // Сколько первых карт у всех бордов общие

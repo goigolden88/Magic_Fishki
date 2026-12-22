@@ -6,7 +6,7 @@ import { limitFor, type TableState } from '../poker/table'
 import type { Limit } from '../poker/game'
 import type { TableGameId } from '../poker/ownGame'
 import type { HistoryHand } from '../poker/history'
-import { drawsOf, lastDrawCards } from './drawView'
+import { drawsOf, lastOwnCards } from './drawView'
 import { formatNumber } from './format'
 import { handNet, type Blinds } from './handResult'
 
@@ -105,9 +105,10 @@ export function isBotsEvening(e: { id: string }): boolean {
 
 // Свои карты раздачи (#388): телефон мог видеть их только до сброса (ва-банк — раздача кончилась тем же ответом, или
 // связи не было) — сброшенные по записи не в счёт. Дро (#400) — последние карты, из записи: сброшенная карта могла и
-// вернуться. me — игрок этого телефона
+// вернуться. Стад (#402) — все карты, тоже из записи: последние могли прийти при ва-банке. me — игрок этого телефона
 function keptMine(cards: Card[], hand: HistoryHand, me: string | null | undefined): Card[] {
-  if (drawsOf(hand.record?.game) > 0) return (me ? lastDrawCards(hand.record, me) : null) ?? cards
+  const last = me ? lastOwnCards(hand.record, me) : null
+  if (last || drawsOf(hand.record?.game) > 0) return last ?? cards
   const gone = (hand.record?.discards ?? []).flatMap((d) => (d.playerId === me ? (d.cards ?? []) : []))
   return gone.length > 0 ? cards.filter((c) => !gone.includes(c)) : cards
 }

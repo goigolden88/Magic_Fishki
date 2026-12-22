@@ -3445,6 +3445,33 @@ input.own-back-file {
   gap: 0.25rem;
 }
 
+/* Карты стада, пришедшие на улице (#402): имя и карты, игроки — колонками, сколько войдёт */
+.street-dealt {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 0.25rem 0.75rem;
+  margin: 0.25rem 0;
+  padding: 0;
+  font-size: 0.9rem;
+  list-style: none;
+}
+
+.street-dealt li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.street-dealt .card-row {
+  flex: none;
+}
+
+.street-dealt-name {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
 /* Борды в прошлой раздаче и в истории — карты, под ними победитель */
 .run-row {
   display: flex;
