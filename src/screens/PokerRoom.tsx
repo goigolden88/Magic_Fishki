@@ -2337,7 +2337,8 @@ function SeatSpot(props: {
         s.cards && <CardRow cards={s.cards} size={cardSize} fly={seatGroup(s.seat)} />
       )}
       {draw && s.button && drawOpen && <span className="seat-mark draw-button">Баттон</span>}
-      {!draw && s.handName && <span className="seat-mark">{s.handName}</span>}
+      {/* Лоуболл (#390): «Лоу J-8-5-4-2» — целиком, без последних карт рука непонятна; остальные — в строку, как были */}
+      {!draw && s.handName && <span className={s.handName.startsWith('Лоу ') ? 'seat-mark whole' : 'seat-mark'}>{s.handName}</span>}
       {!draw && s.best && <CardRow cards={s.best} size="small" best />}
       {marks.length > 0 && <span className="seat-mark">{marks.join(' · ')}</span>}
       {s.bet > 0 && <span className={`bet-chip ${betSide(at)}`}>{stackText(s.bet, unit)}</span>}
