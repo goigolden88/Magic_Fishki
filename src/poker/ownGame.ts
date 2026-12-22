@@ -4,7 +4,7 @@
 // Проверка описания (ownGameError) — общая для телефона и сервера комнат: сервер ей не доверяет вслепую
 import { HOLDEM, SHORT_DECK, type Lowball, type Variant } from './cards'
 import type { GameDef, GameId, GameRound, Limit } from './game'
-import type { Street } from './hand'
+import { ALL_STREETS, type Street } from './hand'
 
 // id своей игры — с приставкой: так он не спутается со встроенной (holdem, omaha, shortdeck)
 export const OWN_PREFIX = 'own-'
@@ -23,8 +23,10 @@ export type OwnGame = {
   fromHand: 'any' | number // «любые» из руки и стола или «ровно N» из руки (N от 1 до меньшего из hole и 5)
   deck: 52 | 36
   order: OwnOrder // старшинство комбинаций
-  // Карт стола по кругам после раздачи рук: 1–3 круга, в каждом 0–3, всего (с картой с руками) 3–5. 0 (#335, Р-124) —
-  // круг торгов без новых карт; приложение до него такое описание не пропускает — отсюда новые протокол и копия
+  // Карт стола по кругам после раздачи рук: 1–4 круга, в каждом 0–3, всего (с картой с руками) 3–5. 0 (#335, Р-124) —
+  // круг торгов без новых карт; приложение до него такое описание не пропускает — отсюда новые протокол и копия.
+  // Четвёртый круг (#391, пятые торги) и игра без общих карт (#391) — все круги 0: рука — лучшие пять из своих, поэтому
+  // карт на руках не меньше пяти (и после сброса), «любые из руки», борд один; тоже новые протокол и копия
   board: number[]
   limit: Limit
   // Хай/лоу (#227): банк пополам старшей руке и лоу «восьмёрка или лучше»; только с колодой 52. Нет поля — без
@@ -69,10 +71,11 @@ export type OwnOrder = 'standard' | 'shortdeck'
 export const OWN_NAME_MAX = 24
 export const OWN_HOLE_MIN = 2
 export const OWN_HOLE_MAX = 7
-export const OWN_ROUNDS_MAX = 3
+export const OWN_ROUNDS_MAX = 4
 // Карт в круге стола: 0 — круг торгов без новых карт (#335, Р-124)
 export const OWN_ROUND_MIN = 0
 export const OWN_ROUND_MAX = 3
+// Общих карт — от 3 до 5 или ни одной (#391)
 export const OWN_BOARD_MIN = 3
 export const OWN_BOARD_MAX = 5
 // Карт стола с руками (#331) — не больше
@@ -92,7 +95,7 @@ const FIVE = 5
 
 export const HI_LO_DECK_ERROR = 'Хай/лоу — только с колодой 52: в 36 картах лоу не собрать'
 // Круги стола по порядку — имена кругов торгов после раздачи рук
-const BOARD_STREETS: Street[] = ['flop', 'turn', 'river']
+const BOARD_STREETS: Street[] = ALL_STREETS.slice(1)
 
 export function isOwnGameId(id: unknown): id is OwnGameId {
   return typeof id === 'string' && id.startsWith(OWN_PREFIX)
@@ -145,7 +148,15 @@ export function ownGameError(x: unknown): string | null {
   }
   // Всего карт стола — с картой, сданной с руками (#331)
   const board = boardTotal(g as Pick<OwnGame, 'board' | 'preBoard'>)
-  if (board < OWN_BOARD_MIN || board > OWN_BOARD_MAX) return `${name}: карт стола — от ${OWN_BOARD_MIN} до ${OWN_BOARD_MAX}, а не ${board}`
+  if (board !== 0 && (board < OWN_BOARD_MIN || board > OWN_BOARD_MAX)) {
+    return `${name}: карт стола — от ${OWN_BOARD_MIN} до ${OWN_BOARD_MAX}, а не ${board}`
+  }
+  // Без общих карт (#391): рука — из своих. Сброс — ниже, общей проверкой: после него своих тоже не меньше пяти
+  if (board === 0) {
+    if (g.hole < FIVE) return `${name}: без карт стола рука — из своих: карт на руках — не меньше ${FIVE}, а не ${g.hole}`
+    if (g.fromHand !== 'any') return `${name}: без карт стола рука — любые из своих, «ровно N из руки» не бывает`
+    if (g.boards !== undefined) return `${name}: без карт стола бордов нет — несколько не выбрать`
+  }
   if (g.fromHand !== 'any') {
     const most = Math.min(g.hole, 5)
     if (!isInt(g.fromHand) || g.fromHand < 1 || g.fromHand > 5) return `${name}: из руки — любые или ровно от 1 до ${most}`
@@ -197,6 +208,7 @@ function discardError(g: OwnGame): string | null {
   const left = g.hole - x.count
   if (g.fromHand !== 'any' && left < g.fromHand) return `из руки ровно ${g.fromHand}, а после сброса на руках останется ${left}`
   const board = boardTotal(g)
+  if (board === 0 && left < FIVE) return `без карт стола рука — из своих, а после сброса на руках останется ${left} — на ${FIVE} карт не хватит`
   if (left + board < FIVE) return `после сброса на руках ${left} и на столе ${board} — на руку из ${FIVE} карт не хватит`
   if (left < OWN_KEPT_MIN) return `после сброса на руках — не меньше ${OWN_KEPT_MIN} карт, а останется ${left}`
   return null

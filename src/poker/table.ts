@@ -18,6 +18,7 @@ import {
   discardStep,
   GAMES,
   isDeckOf,
+  noBoardGame,
   ownDiscards,
   publicCards,
   runOutTimes,
@@ -1158,14 +1159,17 @@ function start(state: TableState, deck: Card[] | undefined, now: number): string
   return null
 }
 
-// Бордов бомб-пота при n в раздаче (#338): заданное, а не хватает карт колоды — сколько хватает (не меньше одного)
+// Бордов бомб-пота при n в раздаче (#338): заданное, а не хватает карт колоды — сколько хватает (не меньше одного).
+// Игра без общих карт (#391) — один: пустых бордов «хватает» всегда, и банк делился бы между одинаковыми пустыми
 function boardsFit(game: GameDef, n: number, deckSize: number, boards: number): number {
+  if (noBoardGame(game)) return 1
   let b = boards
   while (b > 1 && cardsNeeded(game, n, b) > deckSize) b--
   return b
 }
 
-// Сколько бордов бомб-пота влезает в колоду игры при seats за столом; 0 — и одного нет
+// Сколько бордов бомб-пота влезает в колоду игры при seats за столом; 0 — и одного нет. Игра без общих карт (#391)
+// настройку не ограничивает: у неё самой борд один (boardsFit), а число бордов — для других игр «Микса»
 function boardsMax(game: GameDef, seats: number): number {
   const size = deckFor(game).length
   let b = 0

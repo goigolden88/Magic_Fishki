@@ -33,6 +33,7 @@ import {
   OWN_LOW_LABELS,
   OWN_NO_CARDS_LABEL,
   OWN_PRESETS,
+  OWN_ROUNDS_FORM_MAX,
   OWN_ROUNDS_HINT,
   ownFormError,
   ownGameFormOf,
@@ -239,6 +240,20 @@ describe('форма своей игры (#225)', () => {
       field: 'board',
       text: '„Холдем с паузой“: карт стола — от 3 до 5, а не 2',
     })
+  })
+
+  it('редактор не открывает новое правило (#391): кругов — до трёх, игру без карт стола не сохранить', () => {
+    const none: OwnGameForm = { ...OWN_GAME_NEW, name: 'Без стола', hole: 5, board: [0, 0, 0] }
+    expect(ownGameError(ownGameOf(none, 'own-x'))).toBeNull()
+    const error = { field: 'board', text: '„Без стола“: карт стола — от 3 до 5, а не 0' }
+    expect(ownFormError(none)).toEqual(error)
+    // Ошибка о картах стола — первой, что бы ни стояло в других полях
+    expect(ownFormError({ ...none, hole: 2 })).toEqual(error)
+    expect(ownFormError({ ...none, fromHand: 2, boards: 2 })).toEqual(error)
+    expect(ownFormError({ ...none, discard: { after: 1, count: 1 } })).toEqual(error)
+    expect(ownFormError({ ...none, reveal: { after: 1, count: 1 } })).toEqual(error)
+    expect(ownFormError({ ...none, name: '' })).toEqual({ field: 'name', text: 'У своей игры нет названия' })
+    expect(OWN_ROUNDS_FORM_MAX).toBe(3)
   })
 
   it('строки: игра в списке и места за столом', () => {
