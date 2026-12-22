@@ -2166,6 +2166,18 @@ textarea.note-input {
   grid-auto-rows: 1fr;
 }
 
+/* «Кто берёт банк» у дро (#401): четыре кнопки — две на две, на телефоне друг под другом; «2-7» не рвётся по дефису */
+.own-win {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  grid-auto-rows: 1fr;
+}
+
+.own-win > button {
+  padding-inline: 0.5rem;
+  white-space: nowrap;
+}
+
 /* «Сбросить карты» (#389): «Нет» и круги словами — на телефоне по две в ряд, шире — все в строку, одной высоты */
 .own-discard {
   display: grid;

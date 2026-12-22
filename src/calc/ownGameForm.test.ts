@@ -12,6 +12,7 @@ import {
   canRemoveRound,
   lowballOff,
   OWN_WIN_LABELS,
+  winChoices,
   winHint,
   withLowball,
   withOrder,
@@ -109,6 +110,8 @@ describe('готовые игры (#332)', () => {
       ['Пять карт', 10],
       ['5-Card Draw', 6],
       ['2-7 Triple Draw', 6],
+      ['Badugi', 8],
+      ['A-5 Triple Draw', 6],
     ])
   })
 
@@ -118,7 +121,7 @@ describe('готовые игры (#332)', () => {
         'С общими картами',
         ['Омаха-5', 'Омаха-6', 'Омаха хай/лоу', 'Big O', 'Шорт-дек', 'Куршевель', 'Pineapple', 'Crazy Pineapple', 'Irish', 'Холдем 2-7', 'Омаха лоу'],
       ],
-      ['Без общих карт', ['Пять карт', '5-Card Draw', '2-7 Triple Draw']],
+      ['Без общих карт', ['Пять карт', '5-Card Draw', '2-7 Triple Draw', 'Badugi', 'A-5 Triple Draw']],
     ])
     expect(OWN_PRESET_GROUPS.flatMap(([, games]) => games)).toEqual(OWN_PRESETS)
   })
@@ -140,6 +143,8 @@ describe('готовые игры (#332)', () => {
       'Пять карт': '5 карт (2 открытые) · без общих карт · 2 круга торгов · без лимита · до 10 игроков',
       '5-Card Draw': '5 карт · дро, 1 обмен · без лимита · до 6 игроков',
       '2-7 Triple Draw': '5 карт · дро, 3 обмена · фикс-лимит · лоуболл 2-7 · до 6 игроков',
+      Badugi: '4 карты · дро, 3 обмена · фикс-лимит · бадуги · до 8 игроков',
+      'A-5 Triple Draw': '5 карт · дро, 3 обмена · фикс-лимит · лоуболл A-5 · до 6 игроков',
     })
   })
 
@@ -491,6 +496,57 @@ describe('форма своей игры (#225)', () => {
       expect(ownPresetOf({ ...triple.form, limit: 'pot' })).toBeNull()
       expect(ownPresetOf(withLowball(triple.form, null))).toBeNull()
     })
+
+    it('бадуги (#401, Р-147): кнопка — только у дро; касание — четыре карты, уход — снова пять, остальное цело', () => {
+      expect(winChoices('draw').map(([, label]) => label)).toEqual(['Старшая рука', 'Младшая, 2-7', 'Младшая, A-5', 'Бадуги'])
+      for (const kind of ['board', 'noBoard'] as const) {
+        expect(winChoices(kind).map(([, label]) => label)).toEqual(['Старшая рука', 'Младшая, 2-7', 'Младшая, A-5'])
+      }
+      const draw: OwnGameForm = { ...withDraws(withKind(base, 'board', 'draw'), 2), limit: 'pot' }
+      const badugi = withLowball(draw, 'badugi')
+      expect(badugi).toEqual({ ...draw, hole: 4, lowball: 'badugi' })
+      expect(ownFormError(badugi, 'draw')).toBeNull()
+      expect(ownSeatsLine(badugi)).toBe('За столом — до 8 игроков')
+      expect(ownGameLine(badugi)).toBe('4 карты · дро, 2 обмена · пот-лимит · бадуги · до 8 игроков')
+      expect(winHint(badugi)).toBe('Бадуги: четыре карты разных рангов и мастей, чем младше — тем лучше, туз младший')
+      // Число обменов и лимит карт не трогают; повторное касание ничего не меняет
+      expect(withDraws(badugi, 3)).toMatchObject({ hole: 4, draw: 3, board: [0, 0, 0] })
+      expect(withLowball(badugi, 'badugi')).toEqual(badugi)
+      expect(withLowball(badugi, null)).toEqual(draw)
+      expect(withLowball(badugi, 'A-5')).toEqual({ ...draw, lowball: 'A-5' })
+      // Без обмена бадуги не бывает — форма не меняется
+      expect(withLowball(base, 'badugi')).toBe(base)
+    })
+
+    it('сменили вид с бадуги — банк берёт старшая рука, карт пять; обратно в дро — тоже', () => {
+      const badugi = presetOf('Badugi').form
+      for (const kind of ['board', 'noBoard'] as const) {
+        const to = withKind(badugi, 'draw', kind)
+        expect(to).not.toHaveProperty('lowball')
+        expect(to).not.toHaveProperty('draw')
+        expect(to).toMatchObject({ name: 'Badugi', hole: 5, limit: 'fixed' })
+        expect(ownKindOf(to)).toBe(kind)
+        expect(ownFormError(to, kind)).toBeNull()
+        const back = withKind(to, kind, 'draw')
+        expect(back).toMatchObject({ hole: 5, draw: 1 })
+        expect(back).not.toHaveProperty('lowball')
+      }
+      expect(withKind(badugi, 'draw', 'draw')).toBe(badugi)
+    })
+
+    it('Badugi и A-5 Triple Draw узнаются; другой банк — другая игра', () => {
+      const [badugi, a5, low27] = [presetOf('Badugi'), presetOf('A-5 Triple Draw'), presetOf('2-7 Triple Draw')]
+      for (const p of [badugi, a5]) {
+        const saved = ownGameOf({ ...p.form, name: 'Наша' }, 'own-x')
+        expect(ownPresetOf(saved)).toBe(p)
+        expect(ownKindOf(ownGameFormOf(saved))).toBe('draw')
+      }
+      expect(ownPresetOf(withLowball(badugi.form, 'A-5'))).toBe(a5)
+      expect(ownPresetOf(withLowball(a5.form, 'badugi'))).toBe(badugi)
+      expect(ownPresetOf(withLowball(badugi.form, '2-7'))).toBe(low27)
+      expect(ownPresetOf(withLowball(badugi.form, null))).toBeNull()
+      expect(ownPresetOf(withDraws(badugi.form, 2))).toBeNull()
+    })
   })
 
   it('строки: игра в списке и места за столом', () => {
@@ -734,6 +790,7 @@ describe('форма своей игры (#225)', () => {
         [null, 'Старшая рука'],
         ['2-7', 'Младшая, 2-7'],
         ['A-5', 'Младшая, A-5'],
+        ['badugi', 'Бадуги'],
       ])
       for (const low of ['2-7', 'A-5'] as const) {
         const on = withLowball(base, low)

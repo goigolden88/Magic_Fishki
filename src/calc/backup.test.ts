@@ -773,14 +773,14 @@ describe('файл-копия формата 8: свои игры', () => {
     expect(games.map(ownKindOf)).toEqual(['noBoard', 'board'])
   })
 
-  it('готовые дро (#393) — в копии и обратно, со своим видом', () => {
+  it('готовые дро (#393), с бадуги и A-5 (#401), — в копии и обратно, со своим видом', () => {
     expect(BACKUP_FORMAT).toBeGreaterThanOrEqual(22)
     const backup = withGames(OWN_PRESETS.filter((p) => p.form.draw).map((p, i) => ownGameOf(p.form, `own-p${i}`)))
     const parsed = parse(backupText(backup))
     expect(parsed).toEqual({ ok: true, backup })
     const games = parsed.ok ? parsed.backup.ownGames : []
-    expect(games.map((g) => ownPresetOf(g)?.form.name)).toEqual(['5-Card Draw', '2-7 Triple Draw'])
-    expect(games.map(ownKindOf)).toEqual(['draw', 'draw'])
+    expect(games.map((g) => ownPresetOf(g)?.form.name)).toEqual(['5-Card Draw', '2-7 Triple Draw', 'Badugi', 'A-5 Triple Draw'])
+    expect(games.map(ownKindOf)).toEqual(['draw', 'draw', 'draw', 'draw'])
   })
 
   it('шестнадцать своих игр (#393) — в копии и обратно все; слияние 16 + 16 ничего не выбрасывает', () => {

@@ -24,7 +24,7 @@ import {
 import { bombPotRule } from './bombPot'
 import { formatNumber, pluralForm } from './format'
 import { DRAW_MS } from '../poker/cardPick'
-import { boardsOfOwn, DRAW_HOLE, preBoardOf, upOf, type OwnGame } from '../poker/ownGame'
+import { boardsOfOwn, preBoardOf, upOf, type OwnGame } from '../poker/ownGame'
 import { limitFor, ownGameOf, type Settings } from '../poker/table'
 
 export type GameRules = { title: string; lines: string[] }
@@ -61,7 +61,9 @@ export const RULE_OWN_FIVE = 'Рука — лучшие пять из своих
 
 // Обмен (дро, #393, Р-143, Р-145): сколько раз, порядок, время каждому и что с колодой. turnSeconds — время стола на ход,
 // null — без него: тогда DRAW_MS
-export const RULE_DRAW_ORDER = `Меняют по очереди, первым — слева от кнопки: от 0 до ${DRAW_HOLE} своих карт на новые. Сколько сменили — видят все, какие — никто`
+// hole — карт на руках: пять, у бадуги (#401) — четыре
+export const drawOrderRule = (hole: number): string =>
+  `Меняют по очереди, первым — слева от кнопки: от 0 до ${hole} своих карт на новые. Сколько сменили — видят все, какие — никто`
 export const RULE_DRAW_ALLIN = 'Все в олл-ине — обмены всё равно идут до последнего, потом вскрытие'
 export const RULE_DRAW_DECK = 'Колода кончилась — замешиваются сброшенные раньше'
 
@@ -75,9 +77,14 @@ export function drawTimeRule(turnSeconds: number | null): string {
   return `На обмен у каждого — ${s} ${pluralForm(s, 'секунда', 'секунды', 'секунд')}. Не ответил — карты остаются`
 }
 
-function drawRules(draws: number, turnSeconds: number | null): string[] {
-  return [drawCountRule(draws), RULE_DRAW_ORDER, drawTimeRule(turnSeconds), RULE_DRAW_ALLIN, RULE_DRAW_DECK]
+function drawRules(draws: number, hole: number, turnSeconds: number | null): string[] {
+  return [drawCountRule(draws), drawOrderRule(hole), drawTimeRule(turnSeconds), RULE_DRAW_ALLIN, RULE_DRAW_DECK]
 }
+
+// Бадуги (#401, Р-147) — после lowballHint: что, если четырёх разных нет, на примере, и чья рука сильнее. Те же строки —
+// в справке; пример сверяет с оценкой руки тест
+export const RULE_BADUGI_EXTRA = 'Повторился ранг или масть — лишняя карта не в счёт: A♠ 2♠ 3♥ 4♦ — три карты 4-3-A, двойка лишняя'
+export const RULE_BADUGI_COMPARE = 'Больше карт в счёт — рука сильнее: любые четыре бьют любые три. Поровну — сравнивают от старшей карты вниз, чья младше — та и лучше'
 
 // Стол холдема: флоп, тёрн, ривер. Кругов стола больше — пятые торги
 const HOLDEM_BOARD = [3, 1, 1]
@@ -98,7 +105,10 @@ function gameOnly(settings: Settings): GameRules | null {
   if (own) {
     // Готовая игра (#332) — её описание первой строкой, пока все поля как у неё (название — любое)
     const preset = ownPresetOf(own)
-    return { title: own.name, lines: [...(preset ? [preset.about] : []), ...ownRules(own, bb, settings.turnSeconds ?? null)] }
+    const rules = ownRules(own, bb, settings.turnSeconds ?? null)
+    if (!preset) return { title: own.name, lines: rules }
+    // Описание «Badugi» (#401) — та же фраза, что lowballHint: дважды подряд её не пишем
+    return { title: own.name, lines: [preset.about, ...rules.filter((line) => line !== lowballHint('badugi'))] }
   }
   if (settings.game === 'omaha') {
     return { title: 'Омаха', lines: [`${holeText(4)} на руках`, fromHandLine(2, false), ...limitLines(settings, bb)] }
@@ -125,7 +135,9 @@ function ownRules(game: OwnGame, bb: number | null, turnSeconds: number | null):
   }
   // «Любые» из двух карт — как в холдеме; из большего числа — сказать
   const noBoard = ownKindOf(game) !== 'board'
-  if (game.draw !== undefined) lines.push(RULE_NO_BOARD, ...drawRules(game.draw, turnSeconds))
+  // Бадуги (#401) — рука не из пяти карт: как её считать — до обмена, на телефоне это видно без прокрутки
+  if (game.lowball === 'badugi') lines.push(lowballHint('badugi'), RULE_BADUGI_EXTRA, RULE_BADUGI_COMPARE)
+  if (game.draw !== undefined) lines.push(RULE_NO_BOARD, ...drawRules(game.draw, game.hole, turnSeconds))
   else if (noBoard) lines.push(RULE_NO_BOARD, betRoundsText(betRoundsOf(game)), RULE_OWN_FIVE)
   else if (game.fromHand !== 'any') lines.push(fromHandLine(game.fromHand, game.fromHand === 2))
   else if (game.hole !== 2) lines.push(`Рука — ${fromHandText('any')} и стола`)
@@ -139,7 +151,7 @@ function ownRules(game: OwnGame, bb: number | null, turnSeconds: number | null):
   if (game.limit === 'fixed') lines.push(RULE_FIXED(bb))
   if (game.hiLo) lines.push(hiLoRule(lowChoiceOf(game)))
   // Лоуболл (#398, Р-140): кто берёт банк — теми же словами, что подпись в редакторе
-  if (game.lowball) lines.push(lowballHint(game.lowball))
+  if (game.lowball && game.lowball !== 'badugi') lines.push(lowballHint(game.lowball))
   // Открыть свои карты (#341, Р-127) — теми же словами, что подписи в редакторе
   if (game.reveal) lines.push(revealHint(game.reveal, noBoard))
   if (game.flipAny) lines.push(OWN_FLIP_ANY_HINT)
