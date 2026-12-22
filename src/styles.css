@@ -3445,22 +3445,24 @@ input.own-back-file {
   gap: 0.25rem;
 }
 
-/* Карты стада, пришедшие на улице (#402): имя и карты, игроки — колонками, сколько войдёт */
+/* Карты стада, пришедшие на улице (#402): имя и карты вместе, игроки — подряд с переносом, сколько войдёт в строку */
 .street-dealt {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
-  gap: 0.25rem 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
   margin: 0.25rem 0;
   padding: 0;
   font-size: 0.9rem;
   list-style: none;
 }
 
-.street-dealt li {
+/* ul — сильнее строк прошлой раздачи (.last-hand li): там строка выше */
+ul.street-dealt li {
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
 }
 
 .street-dealt .card-row {

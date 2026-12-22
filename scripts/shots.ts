@@ -59,7 +59,7 @@
 // Дро в редакторе и шестнадцать своих игр (#393): готовые игры двумя группами, редактор дро, список (05z), форма комнаты
 // со строкой, кто за стол не войдёт (03i), правила за столом (09v-dro-pravila); npm run shots -- vid-dro.
 // Стад (#395): семь мест по семь и пять карт — первая и последняя улица, вскрытие (09z), с замером мест и карт, ещё и на
-// 360 × 640; npm run shots -- stad.
+// 360 × 640; npm run shots -- stad. Карты стада по улицам (#402): «Ход раздачи», история и «Текстом» (09z); npm run shots -- stad-ulitsy.
 // Обмен карт (#400): шесть мест, мой и чужой черёд, ва-банк, «Ход раздачи» и история (09x); npm run shots -- dro.
 // «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
 // закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
@@ -3945,7 +3945,7 @@ async function studOnly(cdp: Cdp): Promise<void> {
       const d = await Device.open(cdp, size)
       await themeOnly(d)
       await screen(`Комната: ${s.file}`, size, async () => {
-        const table = await studTable(s.cards, s.phase)
+        const { table } = await studTable(s.cards, s.phase)
         await d.goto('#/poker')
         await d.waitText('Войти по ссылке')
         await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), true)`)
@@ -4032,13 +4032,16 @@ async function studFit(d: Device, total: number): Promise<string[]> {
 }
 
 // Комната стада на семерых, вид моего телефона, вторая раздача: первую все сбросили. first — первая улица, мой ход; last —
-// последняя, после ставки, мой ход (Александра — ва-банк с прошлой улицы); ended — вскрытие всех семерых
-async function studTable(cards: 5 | 7, phase: StudPhase): Promise<unknown> {
+// последняя, после ставки, мой ход (Александра — ва-банк с прошлой улицы); ended — вскрытие всех семерых. folds (#402) —
+// Вера ставит на второй улице, Гоша на ней пасует, Владислав — на третьей. hands — история раздач моего телефона
+async function studTable(cards: 5 | 7, phase: StudPhase, folds = false): Promise<{ table: unknown; hands: unknown[] }> {
   const load = async (file: string) =>
     (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
   const table = await load('table.ts')
   const rules = await load('game.ts')
   const own = await load('ownGame.ts')
+  const history = await load('history.ts')
+  let hand: unknown = null
   const { PROTOCOL_VERSION } = await load('protocol.ts')
   const now = Date.now()
   const game = { id: 'own-stud', name: `Стад ${cards}`, hole: cards, up: 4, fromHand: 'any', deck: 52, order: 'standard', board: cards === 7 ? [0, 0, 0, 0] : [0, 0, 0], limit: 'nolimit', stud: cards }
@@ -4049,6 +4052,7 @@ async function studTable(cards: 5 | 7, phase: StudPhase): Promise<unknown> {
   const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
     const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
     if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    hand = history.finishedHand(state, r.state) ?? hand
     state = r.state
   }
   const people = [['vera', 'Вера'], ['kostya', 'Константин'], ['sasha', 'Александра'], ['gosha', 'Гоша'], ['vlad', 'Владислав'], ['lena', 'Лена']]
@@ -4071,12 +4075,104 @@ async function studTable(cards: 5 | 7, phase: StudPhase): Promise<unknown> {
     const { stage, currentBet, seats, toAct } = state.hand
     const seat = seats[toAct]
     const late = rounds.indexOf(stage) === rounds.length - 2
-    if (seat.id === 'sasha' && late) act({ type: 'allin' })
+    if (folds && ((seat.id === 'gosha' && stage === rounds[1]) || (seat.id === 'vlad' && stage === rounds[2]))) act({ type: 'fold' })
+    else if (folds && seat.id === 'vera' && stage === rounds[1] && currentBet === 0) act({ type: 'raise', to: 20 })
+    else if (seat.id === 'sasha' && late) act({ type: 'allin' })
     else if (seat.id === 'kostya' && stage === rounds.at(-1) && currentBet === 0) act({ type: 'raise', to: 120 })
     else act({ type: currentBet > seat.bet ? 'call' : 'check' })
   }
   if (!done()) throw new Error(`раздача стада не дошла до «${phase}»`)
-  return table.viewFor(state, 'me')
+  return { table: table.viewFor(state, 'me'), hands: hand ? [history.handFor(hand, 'me')] : [] }
+}
+
+// npm run shots -- stad-ulitsy (#402): карты стада по улицам, семеро, Гоша и Владислав спасовали по дороге. «Ход раздачи»
+// на последней улице, мой ход: начало (09z-stad-hod) и конец (09z-stad-hod-konec); раздача из истории после вскрытия: с
+// начала (09z-stad-istoriya), с первой улицы (09z-stad-istoriya-ulitsy), «Текстом» (09z-stad-tekst). Замер — studDealtFit
+async function studStreetsOnly(cdp: Cdp): Promise<void> {
+  const counts = [7, 7, 6, 5, 5] // скольким сдали на каждой улице
+  for (const size of SIZES) {
+    console.log(`Стад по улицам, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    const open = async (phase: StudPhase) => {
+      const { table, hands } = await studTable(7, phase, true)
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', 'on'), true)`)
+      await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(table)}, ${JSON.stringify(hands)}), true`)
+      await d.goto(`#/poker/${SHOW_CODE}`)
+    }
+    await screen('Комната: ход раздачи стада', size, async () => {
+      await open('last')
+      await d.waitText('7-я улица')
+      await sleep(1800) // раздача долетела
+      await d.eval(`(document.querySelector('button.pot-total').click(), true)`)
+      await d.waitFor('.log-pop .street-dealt')
+      await studDealtFit(d, '.log-pop', counts)
+      await d.shot('09z-stad-hod-konec', false)
+      await d.eval(`(document.querySelector('.log-body').scrollTop = 0, true)`)
+      await d.shot('09z-stad-hod', false)
+    })
+    await screen('История: раздача стада', size, async () => {
+      await open('ended')
+      await d.waitText('Прошлая раздача')
+      await d.click('История раздач')
+      await d.waitFor('.history-hand')
+      await d.eval(`(document.querySelector('.history-hand').click(), true)`)
+      await d.waitFor('.history-hand-head')
+      await studDealtFit(d, '.card:has(> .history-hand-head)', counts)
+      const top = async (what: string) => {
+        await d.eval(`(document.querySelector('${what}').scrollIntoView({ block: 'start' }), true)`)
+        await sleep(300)
+      }
+      await top('.history-hand-head')
+      await d.shot('09z-stad-istoriya', false)
+      await top('.history-hand-head ~ .history-street')
+      await d.shot('09z-stad-istoriya-ulitsy', false)
+      await d.click('Текстом')
+      await d.waitText('*** 3rd STREET ***')
+      await d.waitText('folded on the 4th Street')
+      await noSideScroll(d, '.card:has(> .history-hand-head)')
+      await top('.hand-text')
+      await d.shot('09z-stad-tekst', false)
+    })
+  }
+}
+
+// Карты по улицам стада (#402) в блоке what: улиц и игроков на них — как в counts; имя и карты игрока — внутри его строки и
+// друг на друга не наезжают, строка — не за краем блока, прокрутки вбок нет. На телефоне — ещё на соседних ширинах
+async function studDealtFit(d: Device, what: string, counts: number[]): Promise<void> {
+  const bad: string[] = []
+  const widths = d.size.width === 390 ? [320, 360, 390] : [d.size.width]
+  for (const width of widths) {
+    if (widths.length > 1) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
+      const el = document.querySelector(${JSON.stringify(what)})
+      const lists = [...el.querySelectorAll('.street-dealt')].filter((x) => x.offsetParent !== null)
+      const counts = lists.map((x) => x.children.length).join()
+      if (counts !== '${counts.join()}') bad.push('игроков по улицам ' + counts + ', а не ${counts.join()}')
+      const edge = el.getBoundingClientRect()
+      for (const li of lists.flatMap((x) => [...x.children])) {
+        const box = li.getBoundingClientRect()
+        const name = li.querySelector('.street-dealt-name')
+        const text = document.createRange()
+        text.selectNodeContents(name)
+        const right = Math.max(...[...text.getClientRects()].map((x) => x.right))
+        const cards = li.querySelector('.card-row').getBoundingClientRect()
+        if (box.left < edge.left || box.right > edge.right + 0.5) bad.push('строка «' + name.innerText + '» за краем')
+        if (cards.right > box.right + 0.5) bad.push('карты «' + name.innerText + '» вышли из строки')
+        if (right > cards.left + 0.5) bad.push('имя «' + name.innerText + '» под картами')
+        if (text.getClientRects().length > 1) bad.push('имя «' + name.innerText + '» в две строки')
+      }
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  console.log(`  карты по улицам, ${what}: ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`карты по улицам не помещаются:\n${bad.join('\n')}`)
 }
 
 // npm run shots -- hod: «Ход раздачи» по касанию банка (#258) — стол против ботов на тёрне, мой ход: префлоп, флоп
@@ -6174,7 +6270,9 @@ async function main(): Promise<void> {
     const onlyDrawKind = process.argv.includes('vid-dro') // npm run shots -- vid-dro: дро в редакторе, шестнадцать своих игр (#393)
     const onlyBadugiKind = process.argv.includes('vid-badugi') // npm run shots -- vid-badugi: бадуги в редакторе, правила, справка (#401)
     const onlyStud = process.argv.includes('stad') // npm run shots -- stad: стад на семь мест (#395)
+    const onlyStudStreets = process.argv.includes('stad-ulitsy') // npm run shots -- stad-ulitsy: карты стада по улицам (#402)
     const part =
+      onlyStudStreets ||
       onlyStud ||
       onlyBadugiKind ||
       onlyDrawKind ||
@@ -6223,6 +6321,7 @@ async function main(): Promise<void> {
       onlyStraddle ||
       onlyOwnGames
     if (onlyStud) await studOnly(cdp)
+    if (onlyStudStreets) await studStreetsOnly(cdp)
     if (onlyKind) await ownKindOnly(cdp)
     if (onlyDrawKind) await ownDrawKindOnly(cdp)
     if (onlyBadugiKind) await ownBadugiOnly(cdp)
@@ -6304,6 +6403,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await badugiOnly(cdp)
     if (!onlyTable && !uchet && !part) await noBoardOnly(cdp)
     if (!onlyTable && !uchet && !part) await studOnly(cdp)
+    if (!onlyTable && !uchet && !part) await studStreetsOnly(cdp)
     if (!onlyTable && !uchet && !part) await breakOnly(cdp)
     if (!onlyTable && !uchet && !part) await addonOnly(cdp)
     if (!onlyTable && !uchet && !part) await dealOnly(cdp)
