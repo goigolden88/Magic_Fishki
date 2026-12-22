@@ -1353,6 +1353,7 @@ async function ownGamesStep(d: Device): Promise<void> {
     await ownEditorClick(d, 'Отмена')
     await d.waitText('Добавить игру')
   })
+  await screen('Свои игры: кто берёт банк', d.size, () => ownWinEditor(d))
   await screen('Новая комната: своя игра', d.size, async () => {
     await d.goto('#/poker')
     await d.waitText('Войти по ссылке')
@@ -1366,6 +1367,52 @@ async function ownGamesStep(d: Device): Promise<void> {
     await d.click('Отмена')
     await d.waitText('Сесть за стол')
   })
+}
+
+// «Кто берёт банк» (#398, Р-140), «Настройки» открыты: готовая «Холдем 2-7» — ряд готовых игр (05t), группа с подписью
+// (05u), колода 36, «Как в шорт-деке» и «Хай/лоу» неактивны с пояснением (05v); включено «Хай/лоу» — неактивна младшая
+// (05w); «Омаха лоу» сохранена — строка в списке (05x). Кнопки — choicesFit, подписи — noSideScroll
+async function ownWinEditor(d: Device): Promise<void> {
+  const off = async (legend: string, want: string) => {
+    const got = await d.eval<string>(`[...[...document.querySelectorAll('.own-editor fieldset')].find((f) => f.querySelector('legend')?.innerText.trim() === ${JSON.stringify(legend)}).querySelectorAll('button, input')].filter((b) => b.disabled).map((b) => (b.tagName === 'INPUT' ? b.parentElement : b).innerText.trim()).join(', ')`)
+    if (got !== want) throw new Error(`в «${legend}» неактивны «${got}», а не «${want}»`)
+  }
+  await d.click('Добавить игру')
+  await d.waitFor('.own-editor input')
+  await ownFieldClick(d, 'Готовые игры', 'Холдем 2-7')
+  await d.waitText('Холдем наоборот: банк берёт самая слабая рука.')
+  await d.waitText('лучшая — 7-5-4-3-2 разных мастей')
+  await choicesFit(d, 'Свои игры: кто берёт банк')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Готовые игры', '05t-gotovye-louboll')
+  await ownFieldShot(d, 'Кто берёт банк', '05u-kto-beret-bank')
+  await off('Колода', '36 карт')
+  await off('Старшинство', 'Как в шорт-деке')
+  await off('Хай/лоу', 'Хай/лоу')
+  await off('Кто берёт банк', '')
+  await ownFieldShot(d, 'Старшинство', '05v-louboll-nelzya')
+  await ownFieldClick(d, 'Кто берёт банк', 'Старшая рука')
+  await d.click('Хай/лоу')
+  await d.waitText('Младшую руку не выбрать: включено «Хай/лоу»')
+  await off('Кто берёт банк', 'Младшая, 2-7, Младшая, A-5')
+  await choicesFit(d, 'Свои игры: младшая недоступна')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Кто берёт банк', '05w-mladshaya-nelzya')
+  await ownFieldClick(d, 'Готовые игры', 'Омаха лоу')
+  await d.waitText('лучшая — 5-4-3-2-A. Стриты и флеши не мешают')
+  await d.eval(`(document.querySelector('.own-editor').requestSubmit(), true)`)
+  await d.waitText('4 карты, ровно 2 из руки · стол 3-1-1 · пот-лимит · лоуболл A-5 · до 10 игроков')
+  await noSideScroll(d, '.own-games')
+  await d.eval(`(document.querySelector('.own-games').scrollIntoView({ block: 'center' }), true)`)
+  await sleep(300)
+  await d.shot('05x-svoi-igry-louboll', false)
+}
+
+// Снимок окна: группа редактора своей игры — по середине
+async function ownFieldShot(d: Device, legend: string, file: string): Promise<void> {
+  await d.eval(`([...document.querySelectorAll('.own-editor legend')].find((l) => l.innerText.trim() === ${JSON.stringify(legend)}).parentElement.scrollIntoView({ block: 'center' }), true)`)
+  await sleep(300)
+  await d.shot(file, false)
 }
 
 // Кнопка в редакторе своей игры (#225) по точной надписи
@@ -1554,7 +1601,7 @@ async function hiLoStep(d: Device): Promise<void> {
 
 // Итог раздачи с лоуболлом (#390) — так же: холдем 2-7 на троих, доигран чеками, банк — у Бота Север с 8-6-4-3-2. Стол со
 // вскрытием (09q) с замером подписей у мест (lowballFit) и «Прошлая раздача» (09r).
-// npm run shots -- louboll — только он
+// npm run shots -- louboll — он, «Кто берёт банк» в редакторе (ownWinEditor) и правила игры (lowballRules)
 async function lowballStep(d: Device): Promise<void> {
   await screen('Стол: лоуболл', d.size, async () => {
     const text = await hiLoTable({
@@ -1617,7 +1664,30 @@ async function lowballOnly(cdp: Cdp): Promise<void> {
     const d = await Device.open(cdp, size)
     await themeOnly(d)
     await lowballStep(d)
+    await screen('Свои игры: кто берёт банк', size, async () => {
+      await openSettings(d, 'Покер онлайн и стол')
+      await ownWinEditor(d)
+    })
+    await screen('Стол: правила лоуболла', size, () => lowballRules(d))
   }
+}
+
+// Карточка «Правила: Холдем 2-7» (#398) — как у rulesOnly: стол на этом телефоне со своей игрой, касание строки над столом
+async function lowballRules(d: Device): Promise<void> {
+  const text = await rulesTable({ name: 'Холдем 2-7', hole: 2, fromHand: 'any', limit: 'nolimit', lowball: '2-7' })
+  await d.goto('#/poker')
+  await d.waitText('Войти по ссылке')
+  await d.eval(`(localStorage.setItem('fishki.poker.local', ${JSON.stringify(text)}), true)`)
+  await d.goto('#/poker/local')
+  await d.reload()
+  await d.waitFor('.dock.actions')
+  await d.waitFor('button.rules-line')
+  await sleep(1500) // раздача долетела
+  await d.eval(`(document.querySelector('button.rules-line').click(), true)`)
+  await d.waitText('Правила: Холдем 2-7')
+  await d.waitText('Лоуболл 2-7: банк берёт самая слабая рука')
+  await noSideScroll(d, '.rules-pop')
+  await d.shot('09v-louboll-pravila', false)
 }
 
 // Карты итога хай/лоу: у Севера — короли (тройка с королём стола), у Юга — туз и тройка (лоу), у меня — дамы и 5-6
@@ -2358,11 +2428,7 @@ async function discardOnly(cdp: Cdp): Promise<void> {
 // «Сбросить карты» в редакторе (#389): ряд готовых игр с Crazy Pineapple (05p), группа со сбросом (05q), он же не
 // помещается — строка ошибки, «Сохранить» неактивна (05r), «Открыть свои карты» при сбросе недоступно (05s)
 async function discardEditor(d: Device): Promise<void> {
-  const show = async (legend: string, file: string) => {
-    await d.eval(`([...document.querySelectorAll('.own-editor legend')].find((l) => l.innerText.trim() === ${JSON.stringify(legend)}).parentElement.scrollIntoView({ block: 'center' }), true)`)
-    await sleep(300)
-    await d.shot(file, false)
-  }
+  const show = (legend: string, file: string) => ownFieldShot(d, legend, file)
   const disabled = (legend: string) =>
     d.eval<string>(`[...[...document.querySelectorAll('.own-editor fieldset')].find((f) => f.querySelector('legend')?.innerText.trim() === ${JSON.stringify(legend)}).querySelectorAll('button, input')].filter((b) => b.disabled).length + ''`)
   await openSettings(d, 'Покер онлайн и стол')
@@ -2720,16 +2786,18 @@ async function showTable(): Promise<unknown> {
   return table.viewFor(state, 'me')
 }
 
-// Стол на этом телефоне (LocalTable строкой): своя игра — 4 карты, 1 открытая, ровно 2 из руки, пот-лимит, хай/лоу;
-// четверо, раздача началась
-async function rulesTable(): Promise<string> {
+// Стол на этом телефоне (LocalTable строкой): своя игра — 4 карты, 1 открытая, ровно 2 из руки, пот-лимит, хай/лоу
+// (или game); четверо, раздача началась
+const RULES_GAME = { name: 'Омаха с открытой', hole: 4, up: 1, fromHand: 2, limit: 'pot', hiLo: true }
+
+async function rulesTable(game: Record<string, unknown> = RULES_GAME): Promise<string> {
   const load = async (file: string) =>
     (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
   const table = await load('table.ts')
   const rules = await load('game.ts')
   const own = await load('ownGame.ts')
   const { PROTOCOL_VERSION } = await load('protocol.ts')
-  const mine = { id: 'own-shots', name: 'Омаха с открытой', hole: 4, up: 1, fromHand: 2, deck: 52, order: 'standard', board: [3, 1, 1], limit: 'pot', hiLo: true }
+  const mine = { id: 'own-shots', deck: 52, order: 'standard', board: [3, 1, 1], ...game }
   const now = Date.now()
   const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off', games: [mine], game: mine.id }
   const created = table.createTable('host', 'Аня', settings, now)
@@ -5135,7 +5203,7 @@ async function main(): Promise<void> {
     const onlyDeal = process.argv.includes('sdelka') // npm run shots -- sdelka: сделка турнира (#360)
     const onlyFeedback = process.argv.includes('otzyv') // npm run shots -- otzyv: «Сообщить об ошибке или идее» (#363)
     const onlyLastLine = process.argv.includes('proshlaya') // npm run shots -- proshlaya: «Прошлая …» над столом (#384)
-    const onlyLowball = process.argv.includes('louboll') // npm run shots -- louboll: вскрытие с лоуболлом (#390)
+    const onlyLowball = process.argv.includes('louboll') // npm run shots -- louboll: лоуболл — вскрытие (#390), редактор и правила (#398)
     const part =
       onlyLowball ||
       onlyLastLine ||

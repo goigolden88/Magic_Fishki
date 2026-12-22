@@ -6,7 +6,13 @@ import {
   boardsChoices,
   canAddOwnGame,
   canAddRound,
+  canHiLo,
   canRemoveRound,
+  lowballOff,
+  OWN_WIN_LABELS,
+  winHint,
+  withLowball,
+  withOrder,
   discardAfterChoices,
   discardAfterLabel,
   discardCountChoices,
@@ -79,6 +85,8 @@ describe('готовые игры (#332)', () => {
       ['Pineapple', 10],
       ['Crazy Pineapple', 10],
       ['Irish', 10],
+      ['Холдем 2-7', 10],
+      ['Омаха лоу', 10],
     ])
   })
 
@@ -94,6 +102,8 @@ describe('готовые игры (#332)', () => {
       Pineapple: '3 карты, любые из руки · стол 3-1-1 · без лимита · до 10 игроков · сброс 1 после префлопа',
       'Crazy Pineapple': '3 карты, любые из руки · стол 3-1-1 · без лимита · до 10 игроков · сброс 1 после флопа',
       Irish: '4 карты, любые из руки · стол 3-1-1 · без лимита · до 10 игроков · сброс 2 после флопа',
+      'Холдем 2-7': '2 карты, любые из руки · стол 3-1-1 · без лимита · лоуболл 2-7 · до 10 игроков',
+      'Омаха лоу': '4 карты, ровно 2 из руки · стол 3-1-1 · пот-лимит · лоуболл A-5 · до 10 игроков',
     })
   })
 
@@ -125,13 +135,21 @@ describe('готовые игры (#332)', () => {
   })
 
   it('игры со сбросом (#389) различаются кругом и числом карт; порядок полей внутри сброса не важен', () => {
-    const [pine, crazy, irish] = OWN_PRESETS.slice(-3)
+    const [pine, crazy, irish] = OWN_PRESETS.slice(6, 9)
     for (const p of [pine, crazy, irish]) expect(ownPresetOf(ownGameOf({ ...p.form, name: 'Наша' }, 'own-x'))).toBe(p)
     expect(ownPresetOf(withDiscardAfter(pine.form, 2))).toBe(crazy)
     expect(ownPresetOf(withDiscardAfter(pine.form, 3))).toBeNull()
     expect(ownPresetOf(withDiscardCount(irish.form, 1))).toBeNull()
     expect(ownPresetOf(withDiscardAfter(irish.form, null))).toBeNull()
     expect(ownPresetOf({ ...crazy.form, discard: { count: 1, after: 2 } })).toBe(crazy)
+  })
+
+  it('игры с лоуболлом (#398) узнаются; другая шкала или старшая рука — другая игра', () => {
+    const [low27, lowA5] = OWN_PRESETS.slice(-2)
+    for (const p of [low27, lowA5]) expect(ownPresetOf(ownGameOf({ ...p.form, name: 'Наша' }, 'own-x'))).toBe(p)
+    expect(ownPresetOf(withLowball(low27.form, 'A-5'))).toBeNull()
+    expect(ownPresetOf(withLowball(low27.form, null))).toBeNull()
+    expect(ownPresetOf(withLowball(lowA5.form, '2-7'))).toBeNull()
   })
 
   it('выбор готовой — все её поля и название, без прежних правок; её круги — копией', () => {
@@ -453,6 +471,75 @@ describe('форма своей игры (#225)', () => {
       const boards: OwnGameForm = { ...base, hole: 6, deck: 36, boards: 5, discard: { after: 1, count: 5 } }
       expect(ownFormError(boards)?.field).toBe('discard')
       expect(ownFormError(withDiscardCount(boards, 1))?.field).toBe('boards')
+    })
+  })
+
+  describe('кто берёт банк (#398, Р-140)', () => {
+    const base: OwnGameForm = { ...OWN_GAME_NEW, name: 'Наоборот' }
+
+    it('старшая — без поля, младшая — шкалой; описание проходит проверку и возвращается в форму', () => {
+      expect(OWN_WIN_LABELS).toEqual([
+        [null, 'Старшая рука'],
+        ['2-7', 'Младшая, 2-7'],
+        ['A-5', 'Младшая, A-5'],
+      ])
+      for (const low of ['2-7', 'A-5'] as const) {
+        const on = withLowball(base, low)
+        const game = ownGameOf(on, 'own-x')
+        expect(game.lowball).toBe(low)
+        expect(ownFormError(on)).toBeNull()
+        expect(ownGameFormOf(game).lowball).toBe(low)
+        expect(ownGameLine(on)).toBe(`2 карты, любые из руки · стол 3-1-1 · без лимита · лоуболл ${low} · до 10 игроков`)
+        expect(withLowball(on, null)).toEqual(base)
+        expect(withLowball(on, null)).not.toHaveProperty('lowball')
+      }
+      expect(ownGameOf({ ...base, lowball: undefined }, 'own-x')).not.toHaveProperty('lowball')
+      expect(ownGameLine(base)).not.toContain('лоуболл')
+    })
+
+    it('подпись — кто берёт и лучшая рука', () => {
+      expect(winHint(base)).toBe('Банк берёт старшая рука, как в холдеме: лучшая — роял-флеш')
+      expect(winHint(withHiLo(base, true))).toBe('Банк пополам: старшей руке и лоу')
+      expect(winHint(withLowball(base, '2-7'))).toBe(
+        'Лоуболл 2-7: банк берёт самая слабая рука, лучшая — 7-5-4-3-2 разных мастей. Стриты и флеши портят руку, туз — старший',
+      )
+      expect(winHint(withLowball(base, 'A-5'))).toBe(
+        'Лоуболл A-5: банк берёт младшая рука, лучшая — 5-4-3-2-A. Стриты и флеши не мешают, туз — младший',
+      )
+    })
+
+    it('выбрана младшая — хай/лоу, колода 36 и шорт-дек не включаются, сама она не выключается', () => {
+      const on = withLowball(base, '2-7')
+      expect(canHiLo(on)).toBe(false)
+      expect(withHiLo(on, true)).toBe(on)
+      expect(hiLoHint(on)).toBe('«Хай/лоу» не включить: младшая рука берёт весь банк.')
+      expect(withDeck(on, 36)).toBe(on)
+      expect(withDeck(on, 52)).toEqual(on)
+      expect(withOrder(on, 'shortdeck')).toBe(on)
+      // Шкалу сменить можно; вернули старшую — всё снова доступно
+      expect(withLowball(on, 'A-5').lowball).toBe('A-5')
+      const high = withLowball(on, null)
+      expect(canHiLo(high)).toBe(true)
+      expect(withDeck(high, 36).deck).toBe(36)
+      expect(withOrder(high, 'shortdeck').order).toBe('shortdeck')
+    })
+
+    it('включено несовместимое — младшая не выбирается, с пояснением; само ничего не выключается', () => {
+      const cases: [OwnGameForm, string][] = [
+        [withHiLo(base, true), 'Младшую руку не выбрать: включено «Хай/лоу»'],
+        [{ ...base, deck: 36 }, 'Младшую руку не выбрать: колода — 36 карт'],
+        [withOrder(base, 'shortdeck'), 'Младшую руку не выбрать: старшинство — как в шорт-деке'],
+        [withDeck(base, 36), 'Младшую руку не выбрать: колода — 36 карт, старшинство — как в шорт-деке'],
+      ]
+      for (const [form, why] of cases) {
+        expect(lowballOff(form)).toBe(why)
+        for (const low of ['2-7', 'A-5'] as const) {
+          expect(withLowball(form, low)).toBe(form)
+          // Запрет редактора — тот же, что у проверки описания
+          expect(ownGameError(ownGameOf({ ...form, lowball: low }, 'own-x'))).not.toBeNull()
+        }
+      }
+      expect(lowballOff(base)).toBeNull()
     })
   })
 

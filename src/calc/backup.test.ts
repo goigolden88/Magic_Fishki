@@ -719,6 +719,14 @@ describe('файл-копия формата 8: свои игры', () => {
     expect(parsed.ok && parsed.backup.ownGames.map((g) => ownPresetOf(g)?.form.name)).toEqual(['Pineapple', 'Crazy Pineapple', 'Irish'])
   })
 
+  it('готовые игры с лоуболлом (#398) — в копии и обратно, и узнаются как готовые', () => {
+    const presets = OWN_PRESETS.filter((p) => p.form.lowball)
+    const backup = withGames(presets.map((p, i) => ownGameOf(p.form, `own-p${i}`)))
+    const parsed = parse(backupText(backup))
+    expect(parsed).toEqual({ ok: true, backup })
+    expect(parsed.ok && parsed.backup.ownGames.map((g) => ownPresetOf(g)?.form.name)).toEqual(['Холдем 2-7', 'Омаха лоу'])
+  })
+
   it('копии форматов 8–13 со своими играми читаются как раньше', () => {
     const backup = withGames([ownGame('a')])
     for (const format of [8, 9, 10, 11, 12, 13]) {
