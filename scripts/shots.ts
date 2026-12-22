@@ -53,6 +53,8 @@
 // странице (05j); npm run shots -- sinhr — только они.
 // Бомб-пот (#339): форма «Новая комната» с полями (03p) и строкой «карт не хватит» (03q), комната — «Следующая
 // раздача — бомб-пот» с кнопкой ведущего (09p) и раздача бомб-пота с плашкой (09o), с замером; npm run shots -- bomb.
+// Без общих карт и пятый круг торгов (#391): комната своей игры — стол, «Ход раздачи», вскрытие (09w), с замером центра
+// стола; npm run shots -- bezstola.
 // «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
 // закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
 // один на двойное касание, тело — с видом и ловушкой; на 390 и 1366; npm run shots -- otzyv — только они.
@@ -3116,6 +3118,132 @@ async function feedbackOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+// npm run shots -- bezstola (#391): игра без общих карт — пятый круг, мой ход: в центре подпись круга и банк, места борда
+// нет (09w-bez-stola), «Ход раздачи» — круги по номерам (09w-bez-stola-hod), вскрытие (09w-bez-stola-vskrytie) и прошлая
+// раздача без строки борда (09w-bez-stola-proshlaya); игра со столом на пятом круге (09w-pyatyj-krug) и её ход
+// (09w-pyatyj-krug-hod). Редактор таких игр пока не открывает — комнату собирают правила стола, как у сброса
+const NO_BOARD_TABLES = [
+  { file: '09w-bez-stola', game: { name: 'Без стола', hole: 5, board: [0, 0, 0, 0] }, cards: 0, first: 'Первый круг' },
+  { file: '09w-pyatyj-krug', game: { name: 'Пять кругов', hole: 2, board: [3, 1, 0, 1] }, cards: 5, first: 'Префлоп' },
+]
+
+async function noBoardOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Без общих карт и пятый круг, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    const open = async (table: unknown) => {
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', 'on'), true)`)
+      await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(table)}), true`)
+      await d.goto(`#/poker/${SHOW_CODE}`)
+    }
+    for (const t of NO_BOARD_TABLES) {
+      await screen(`Комната: ${t.file}`, size, async () => {
+        await open(await fifthTable(t.game, false))
+        await d.waitFor('.dock.actions')
+        await d.waitText('Пятый круг')
+        await sleep(1500) // раздача долетела
+        await noBoardFit(d, t.cards)
+        await d.tableShot(t.file)
+        await d.eval(`(document.querySelector('button.pot-total').click(), true)`)
+        await d.waitFor('.log-pop')
+        await d.waitText(t.first)
+        await noSideScroll(d, '.log-pop')
+        await sleep(300)
+        await d.shot(`${t.file}-hod`, false)
+      })
+    }
+    await screen('Комната: без общих карт, вскрытие', size, async () => {
+      await open(await fifthTable(NO_BOARD_TABLES[0].game, true))
+      await d.waitText('Прошлая раздача')
+      await sleep(1500)
+      await noBoardFit(d, 0)
+      await d.tableShot('09w-bez-stola-vskrytie')
+      await d.eval(`(document.querySelector('.last-hand')?.scrollIntoView({ block: 'start' }), true)`)
+      const rows = await d.eval<number>(`document.querySelectorAll('.last-hand > .card-row').length`)
+      if (rows > 0) throw new Error('в прошлой раздаче — строка борда, а общих карт не было')
+      await sleep(300)
+      await d.shot('09w-bez-stola-proshlaya', false)
+    })
+  }
+}
+
+// Центр стола (#391): общих карт ровно cards — нет ни одной, нет и места борда; подпись круга и банк не наезжают на
+// места, не за краем окна, прокрутки вбок нет. На телефоне — ещё на 320 и 360 px. Иначе сбой
+async function noBoardFit(d: Device, cards: number): Promise<void> {
+  const widths = d.size.width < 600 ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
+      const center = document.querySelector('.felt-center')
+      const shown = center.querySelectorAll('.playing-card').length
+      if (shown !== ${cards}) bad.push('общих карт ' + shown + ', а не ${cards}')
+      const boards = center.querySelectorAll('.board, .game-boards').length
+      if (${cards} === 0 && boards > 0) bad.push('место борда не пустое')
+      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+      for (const x of [center.querySelector('.muted'), center.querySelector('.pot-total')]) {
+        if (!x) continue
+        const range = document.createRange()
+        range.selectNodeContents(x)
+        const box = range.getBoundingClientRect()
+        const text = x.innerText.trim()
+        if (box.left < 0 || box.right > innerWidth) bad.push('«' + text + '» за краем окна')
+        for (const seat of document.querySelectorAll('.seat')) {
+          if (seat.offsetParent !== null && hit(box, seat.getBoundingClientRect())) bad.push('«' + text + '» наезжает на место ' + seat.innerText.split('\\n')[0])
+        }
+      }
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  console.log(`  центр стола (общих карт ${cards}): замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`центр стола не помещается:\n${bad.join('\n')}`)
+}
+
+// Комната своей игры из пяти торгов, вид моего телефона: пятый круг, мой ход; ended — доиграна до вскрытия. На втором
+// круге Аня ставит 20, все уравнивают — в «Ходе раздачи» не одни чеки
+async function fifthTable(rules5: Record<string, unknown>, ended: boolean): Promise<unknown> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const own = await load('ownGame.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const game = { id: 'own-fifth', fromHand: 'any', deck: 52, order: 'standard', limit: 'nolimit', ...rules5 }
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off', games: [game], game: game.id }
+  const created = table.createTable('host', 'Аня', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  ;[['me', 'Борис'], ['gosha', 'Гоша'], ['dasha', 'Даша']].forEach(([id, name]) => send(id, { type: 'sit', name }))
+  let seed = 391
+  const bytes = (b: Uint8Array) => {
+    for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+    return b
+  }
+  send('host', { type: 'start' }, rules.shuffle(rules.deckFor(own.ownGameDef(game)), bytes))
+  const mine = () => state.hand?.stage === 'fifth' && state.hand.seats[state.hand.toAct]?.id === 'me'
+  for (let i = 0; i < 60 && state.hand && (ended || !mine()); i++) {
+    const seat = state.hand.seats[state.hand.toAct]
+    const bet = seat.id === 'host' && state.hand.stage === 'flop' && state.hand.currentBet === 0
+    send(seat.id, { type: 'act', action: bet ? { type: 'raise', to: 20 } : { type: state.hand.currentBet > seat.bet ? 'call' : 'check' } })
+  }
+  if (ended ? state.hand !== null : !mine()) throw new Error('раздача не дошла до пятого круга')
+  return table.viewFor(state, 'me')
+}
+
 // npm run shots -- hod: «Ход раздачи» по касанию банка (#258) — стол против ботов на тёрне, мой ход: префлоп, флоп
 // и тёрн с ходами; на телефоне и ноутбуке. Стол собирают правила стола (как openCardsTable), колода — всякий раз одна
 async function handLogOnly(cdp: Cdp): Promise<void> {
@@ -5204,7 +5332,9 @@ async function main(): Promise<void> {
     const onlyFeedback = process.argv.includes('otzyv') // npm run shots -- otzyv: «Сообщить об ошибке или идее» (#363)
     const onlyLastLine = process.argv.includes('proshlaya') // npm run shots -- proshlaya: «Прошлая …» над столом (#384)
     const onlyLowball = process.argv.includes('louboll') // npm run shots -- louboll: лоуболл — вскрытие (#390), редактор и правила (#398)
+    const onlyNoBoard = process.argv.includes('bezstola') // npm run shots -- bezstola: без общих карт и пятый круг (#391)
     const part =
+      onlyNoBoard ||
       onlyLowball ||
       onlyLastLine ||
       onlyFeedback ||
@@ -5245,6 +5375,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyNoBoard) await noBoardOnly(cdp)
     if (onlyLowball) await lowballOnly(cdp)
     if (onlyLastLine) await lastLineOnly(cdp)
     if (onlyFeedback) await feedbackOnly(cdp)
@@ -5316,6 +5447,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await bombOnly(cdp)
     if (!onlyTable && !uchet && !part) await pickOnly(cdp)
     if (!onlyTable && !uchet && !part) await discardOnly(cdp)
+    if (!onlyTable && !uchet && !part) await noBoardOnly(cdp)
     if (!onlyTable && !uchet && !part) await breakOnly(cdp)
     if (!onlyTable && !uchet && !part) await addonOnly(cdp)
     if (!onlyTable && !uchet && !part) await dealOnly(cdp)
