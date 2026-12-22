@@ -2214,7 +2214,8 @@ async function pickOnly(cdp: Cdp): Promise<void> {
 
 // npm run shots -- sbros (#388): сброс своей игры — Crazy Pineapple, пауза после флопа. Полоса «Сбросьте 1 карту», одна
 // отмечена, «Сбросить» (09z-sbros); то же при ва-банке — в центре стола «Сброс» (09z-sbros-va-bank); я ответил
-// (09z-sbros-otpravlen); ответили все — у мест по две карты, идёт тёрн (09z-sbros-posle). Замер полосы — pickFit
+// (09z-sbros-otpravlen); ответили все — у мест по две карты, идёт тёрн (09z-sbros-posle), правила и «Ход раздачи» со
+// сбросом; редактор — «Сбросить карты» и готовые игры (#389, discardEditor). Замер полосы — pickFit
 async function discardOnly(cdp: Cdp): Promise<void> {
   const game = { name: 'Crazy Pineapple', discard: { after: 2, count: 1 } }
   const phases = [
@@ -2258,9 +2259,80 @@ async function discardOnly(cdp: Cdp): Promise<void> {
           await pickFit(d, '.pick-dock')
         }
         await d.tableShot(p.file)
+        if (table.cardPick) return
+        // #389: правила игры — той же строкой, что в редакторе (09z-sbros-pravila); «Ход раздачи» — свой сброс с картой,
+        // чужие числом (09z-sbros-hod)
+        await d.eval(`(document.querySelector('button.rules-line').click(), true)`)
+        await d.waitText('После торгов на флопе каждый сбрасывает 1 карту закрытой')
+        await noSideScroll(d, '.rules-pop')
+        await d.shot('09z-sbros-pravila', false)
+        await d.click('Закрыть')
+        await d.eval(`(document.querySelector('button.pot-total').click(), true)`)
+        await d.waitText('После флопа сбросили: ')
+        const line = await d.eval<string>(`document.querySelector('.log-pop').innerText.split('\\n').find((x) => x.startsWith('После флопа сбросили')) ?? ''`)
+        if (!line.includes('вы — ') || !line.includes('Аня 1 карту') || !line.includes('Гоша 1 карту')) throw new Error(`строка сброса — «${line}»`)
+        await noSideScroll(d, '.log-pop')
+        await d.shot('09z-sbros-hod', false)
       })
     }
+    await screen('Свои игры: сбросить карты', size, () => discardEditor(d))
   }
+}
+
+// «Сбросить карты» в редакторе (#389): ряд готовых игр с Crazy Pineapple (05p), группа со сбросом (05q), он же не
+// помещается — строка ошибки, «Сохранить» неактивна (05r), «Открыть свои карты» при сбросе недоступно (05s)
+async function discardEditor(d: Device): Promise<void> {
+  const show = async (legend: string, file: string) => {
+    await d.eval(`([...document.querySelectorAll('.own-editor legend')].find((l) => l.innerText.trim() === ${JSON.stringify(legend)}).parentElement.scrollIntoView({ block: 'center' }), true)`)
+    await sleep(300)
+    await d.shot(file, false)
+  }
+  const disabled = (legend: string) =>
+    d.eval<string>(`[...[...document.querySelectorAll('.own-editor fieldset')].find((f) => f.querySelector('legend')?.innerText.trim() === ${JSON.stringify(legend)}).querySelectorAll('button, input')].filter((b) => b.disabled).length + ''`)
+  await openSettings(d, 'Покер онлайн и стол')
+  await d.click('Добавить игру')
+  await d.waitFor('.own-editor input')
+  await ownFieldClick(d, 'Готовые игры', 'Crazy Pineapple')
+  await d.waitText('лишнюю сбрасывают, когда уже видели флоп')
+  await d.waitText('После торгов на флопе каждый сбрасывает 1 карту закрытой — у каждого 10 секунд.')
+  await choicesFit(d, 'Свои игры: сбросить карты')
+  await show('Готовые игры', '05p-gotovye-igry')
+  await show('Сбросить карты', '05q-sbrosit-karty')
+  if ((await disabled('Открыть свои карты')) !== '4') throw new Error('при сбросе «Открыть свои карты» доступно')
+  await show('Открыть свои карты', '05s-otkryt-nelzya')
+  await ownFieldClick(d, 'Карт на руках', '2')
+  await d.waitText('после сброса на руках — не меньше 2 карт, а останется 1')
+  const saving = await d.eval<boolean>(`[...document.querySelectorAll('.own-editor button')].find((b) => b.innerText.trim() === 'Сохранить').disabled`)
+  if (!saving) throw new Error('сброс не помещается, а «Сохранить» активна')
+  await choicesFit(d, 'Свои игры: сброс не помещается')
+  await show('Сбросить карты', '05r-sbros-ne-pomeshchaetsya')
+  await ownFieldClick(d, 'Сбросить карты', 'Нет')
+  if ((await disabled('Сбросить карты')) !== '3') throw new Error('на двух картах сброс можно включить')
+  await ownEditorClick(d, 'Отмена')
+}
+
+// Блок what (карточка поверх стола) целиком в окне, текст не вылезает, прокрутки вбок нет; на телефоне — ещё на 320
+// и 360 px. Иначе сбой
+async function noSideScroll(d: Device, what: string): Promise<void> {
+  const widths = d.size.width < 600 ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const el = document.querySelector(${JSON.stringify(what)})
+      if (!el) return ['нет на экране']
+      const bad = []
+      const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
+      const box = el.getBoundingClientRect()
+      if (box.left < -0.5 || box.right > innerWidth + 0.5) bad.push('за краем окна')
+      for (const x of [el, ...el.querySelectorAll('li, p, button')]) if (x.scrollWidth > x.clientWidth + 0.5) bad.push('«' + x.innerText.trim() + '» вылезает')
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  if (widths[widths.length - 1] !== d.size.width) await d.setWidth()
+  if (bad.length > 0) throw new Error(`${what} не помещается:\n${bad.join('\n')}`)
 }
 
 // Комната своей игры с «открыть по желанию» (#341), вид моего телефона: префлоп, мой ход, первую карту я уже открыл
