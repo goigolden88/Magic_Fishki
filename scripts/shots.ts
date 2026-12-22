@@ -1362,6 +1362,7 @@ async function ownGamesStep(d: Device): Promise<void> {
   await screen('Свои игры: кто берёт банк', d.size, () => ownWinEditor(d))
   await screen('Свои игры: какая игра', d.size, () => ownKindEditor(d))
   await screen('Свои игры: дро', d.size, () => ownDrawEditor(d))
+  await screen('Свои игры: бадуги', d.size, () => ownBadugiEditor(d))
   await screen('Шестнадцать своих игр', d.size, () => ownManyGames(d))
   await screen('Новая комната: своя игра', d.size, async () => {
     await d.goto('#/poker')
@@ -1550,6 +1551,109 @@ async function ownDrawEditor(d: Device): Promise<void> {
   await d.waitText('Добавить игру')
 }
 
+// Бадуги в редакторе (#401, Р-147), «Настройки» открыты: готовая «Badugi» — ряд готовых игр (05zb-gotovye), редактор
+// целиком (05zb-badugi) и «Кто берёт банк» с четырьмя кнопками (05zb-bank); уход с бадуги — пять карт, назад — четыре;
+// сменили вид — кнопки «Бадуги» нет, банк берёт старшая рука; «A-5 Triple Draw» (05zb-a5); обе сохранены — строки в
+// списке (05zb-spisok)
+async function ownBadugiEditor(d: Device): Promise<void> {
+  const field = (legend: string) =>
+    d.eval<string>(`(() => {
+      const f = [...document.querySelectorAll('.own-editor fieldset')].find((f) => f.querySelector('legend')?.innerText.trim() === ${JSON.stringify(legend)})
+      const buttons = [...f.querySelectorAll('button')].map((b) => (b.getAttribute('aria-pressed') === 'true' ? '+' : '') + b.innerText.trim())
+      return buttons.length > 0 ? buttons.join(', ') : f.querySelector('p').innerText.trim()
+    })()`)
+  const same = async (legend: string, want: string) => {
+    const got = await field(legend)
+    if (got !== want) throw new Error(`«${legend}» — «${got}», а не «${want}»`)
+  }
+  const save = () => d.eval(`(document.querySelector('.own-editor').requestSubmit(), true)`)
+
+  await d.click('Добавить игру')
+  await d.waitFor('.own-editor input')
+  await same('Кто берёт банк', '+Старшая рука, Младшая, 2-7, Младшая, A-5')
+  await ownFieldClick(d, 'Готовые игры', 'Badugi')
+  await d.waitText('Соберите четыре карты разных рангов и разных мастей, чем младше — тем лучше. Туз — самая младшая')
+  await d.waitText('Бадуги: четыре карты разных рангов и мастей, чем младше — тем лучше, туз младший')
+  await d.waitText('За столом — до 8 игроков')
+  await same('Карт на руках', '4 карты — все закрытые')
+  await same('Обменов', '1, 2, +3')
+  await same('Лимит', 'Без лимита, Пот-лимит, +Фикс-лимит')
+  await same('Кто берёт банк', 'Старшая рука, Младшая, 2-7, Младшая, A-5, +Бадуги')
+  await choicesFit(d, 'Свои игры: бадуги')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Готовые игры', '05zb-gotovye')
+  await ownFieldShot(d, 'Кто берёт банк', '05zb-bank')
+  await d.shot('05zb-badugi')
+
+  await ownFieldClick(d, 'Кто берёт банк', 'Старшая рука')
+  await same('Карт на руках', '5 карт — все закрытые')
+  await d.waitText('За столом — до 6 игроков')
+  await ownFieldClick(d, 'Кто берёт банк', 'Бадуги')
+  await same('Карт на руках', '4 карты — все закрытые')
+  await ownFieldClick(d, 'Какая игра', 'Без общих карт')
+  await same('Кто берёт банк', '+Старшая рука, Младшая, 2-7, Младшая, A-5')
+  await same('Карт на руках', '+5, 6, 7')
+
+  await ownFieldClick(d, 'Готовые игры', 'A-5 Triple Draw')
+  await d.waitText('Три обмена, банк берёт младшая рука: лучшая — 5-4-3-2-A, стриты и флеши не мешают')
+  await same('Кто берёт банк', 'Старшая рука, Младшая, 2-7, +Младшая, A-5, Бадуги')
+  await ownFieldShot(d, 'Готовые игры', '05zb-a5')
+  await save()
+  await d.waitText('5 карт · дро, 3 обмена · фикс-лимит · лоуболл A-5 · до 6 игроков')
+  await d.click('Добавить игру')
+  await d.waitFor('.own-editor input')
+  await ownFieldClick(d, 'Готовые игры', 'Badugi')
+  await save()
+  await d.waitText('4 карты · дро, 3 обмена · фикс-лимит · бадуги · до 8 игроков')
+  await noSideScroll(d, '.own-games')
+  await d.eval(`(document.querySelector('.own-games').scrollIntoView({ block: 'center' }), true)`)
+  await sleep(300)
+  await d.shot('05zb-spisok', false)
+}
+
+// npm run shots -- vid-badugi (#401): бадуги в редакторе, карточка «Правила: Badugi» (09v-badugi-pravila) и раздел справки
+// (14zb-spravka-badugi)
+async function ownBadugiOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES) {
+    console.log(`Бадуги в редакторе, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Свои игры: бадуги', size, async () => {
+      await openSettings(d, 'Покер онлайн и стол')
+      await ownBadugiEditor(d)
+    })
+    await screen('Стол: правила бадуги', size, async () => {
+      const text = await rulesTable({ name: 'Badugi', hole: 4, fromHand: 'any', limit: 'fixed', lowball: 'badugi', board: [0, 0, 0], draw: 3 })
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.local', ${JSON.stringify(text)}), true)`)
+      await d.goto('#/poker/local')
+      await d.reload()
+      await d.waitFor('button.rules-line')
+      await sleep(1500) // раздача долетела
+      await d.eval(`(document.querySelector('button.rules-line').click(), true)`)
+      await d.waitText('Правила: Badugi')
+      await d.waitText('A♠ 2♠ 3♥ 4♦ — три карты 4-3-A')
+      await noSideScroll(d, '.rules-pop')
+      await d.shot('09v-badugi-pravila', false)
+    })
+    await screen('Справка: бадуги', size, async () => {
+      await d.goto('#/help/own-games')
+      await d.waitText('Дро: обмен карт')
+      await d.eval(`(() => {
+        const line = [...document.querySelectorAll('summary')].find((s) => s.innerText.trim() === 'Бадуги')
+        line.click()
+        line.scrollIntoView({ block: 'start' })
+        return true
+      })()`)
+      await d.waitText('A♠ 2♠ 3♥ 4♦ — три карты 4-3-A')
+      await sleep(300)
+      await noSideScroll(d, 'main')
+      await d.shot('14zb-spravka-badugi', false)
+    })
+  }
+}
+
 // Шестнадцать своих игр (#393): список с неактивной «Добавить игру» (05z-16-igr); форма комнаты — кнопки всех
 // (03i-komnata-16-igr), с «Миксом» — кто за стол не войдёт (03i-ne-voidut), выбрана последняя — входит она, а не
 // другая (03i-vybrana-poslednyaya). Список телефона потом — прежний
@@ -1560,7 +1664,8 @@ async function ownManyGames(d: Device): Promise<void> {
     await runnerImport<Record<string, any>>(join(process.cwd(), 'src/calc/ownGameForm.ts'), { configFile: false, logLevel: 'silent' })
   ).module
   const forms = [
-    ...form.OWN_PRESETS.map((p: { form: Record<string, unknown> }) => p.form),
+    // Готовых уже шестнадцать (#401) — первые четырнадцать и две свои
+    ...form.OWN_PRESETS.slice(0, 14).map((p: { form: Record<string, unknown> }) => p.form),
     { ...form.OWN_GAME_NEW, name: 'Холдем друзей' },
     { ...form.OWN_GAME_NEW, name: 'Пятничная с тремя', hole: 3 },
   ]
@@ -5908,7 +6013,9 @@ async function main(): Promise<void> {
     const onlyNoBoard = process.argv.includes('bezstola') // npm run shots -- bezstola: без общих карт и пятый круг (#391)
     const onlyKind = process.argv.includes('vid') // npm run shots -- vid: «Какая игра» в редакторе и правила «Пяти карт» (#399)
     const onlyDrawKind = process.argv.includes('vid-dro') // npm run shots -- vid-dro: дро в редакторе, шестнадцать своих игр (#393)
+    const onlyBadugiKind = process.argv.includes('vid-badugi') // npm run shots -- vid-badugi: бадуги в редакторе, правила, справка (#401)
     const part =
+      onlyBadugiKind ||
       onlyDrawKind ||
       onlyKind ||
       onlyNoBoard ||
@@ -5956,6 +6063,7 @@ async function main(): Promise<void> {
       onlyOwnGames
     if (onlyKind) await ownKindOnly(cdp)
     if (onlyDrawKind) await ownDrawKindOnly(cdp)
+    if (onlyBadugiKind) await ownBadugiOnly(cdp)
     if (onlyNoBoard) await noBoardOnly(cdp)
     if (onlyLowball) await lowballOnly(cdp)
     if (onlyLastLine) await lastLineOnly(cdp)

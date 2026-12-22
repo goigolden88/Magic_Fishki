@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { boardsRule, gameRules, hiLoRule, RULE_DECK_36, RULE_FIXED, RULE_HI_LO, RULE_LOW_STRAIGHT_36, RULE_POT, RULE_PRE_BOARD, RULE_SHORT_ORDER } from './gameRules'
 import { HELP_VALUES, helpSections, sectionParagraphs } from '../screens/helpText'
+import { bestHand, compareHands, HOLDEM, type Card } from '../poker/cards'
 import { ownGameError, type OwnGame } from '../poker/ownGame'
 import { lowballHint, OWN_PRESETS, ownGameOf as ownGameOfForm, withLowMax } from './ownGameForm'
 import { DEFAULT_SETTINGS, type Settings } from '../poker/table'
@@ -273,6 +274,37 @@ describe('правила игры за столом (#277)', () => {
     expect(triple).toContain('На обмен у каждого — 20 секунд. Не ответил — карты остаются')
     expect(triple).toContain(RULE_FIXED(10))
     expect(triple).toContain(lowballHint('2-7'))
+  })
+
+  it('бадуги (#401, Р-147): четыре карты, меняют до четырёх, как считать руку — с примером; пример — как у оценки руки', () => {
+    const badugi = { hole: 4, board: [0, 0, 0], draw: 3, limit: 'fixed', lowball: 'badugi' } as const
+    expect(gameRules(own({ name: 'Badugi', ...badugi, board: [0, 0, 0] }))).toEqual({
+      title: 'Badugi',
+      lines: [
+        about('Badugi'),
+        '4 карты на руках',
+        'Повторился ранг или масть — лишняя карта не в счёт: A♠ 2♠ 3♥ 4♦ — три карты 4-3-A, двойка лишняя',
+        'Больше карт в счёт — рука сильнее: любые четыре бьют любые три. Поровну — сравнивают от старшей карты вниз, чья младше — та и лучше',
+        'Общих карт нет',
+        '4 круга торгов, 3 обмена — после каждого круга, кроме последнего',
+        'Меняют по очереди, первым — слева от кнопки: от 0 до 4 своих карт на новые. Сколько сменили — видят все, какие — никто',
+        'На обмен у каждого — 30 секунд. Не ответил — карты остаются',
+        'Все в олл-ине — обмены всё равно идут до последнего, потом вскрытие',
+        'Колода кончилась — замешиваются сброшенные раньше',
+        RULE_FIXED(10),
+        'За столом — до 8 игроков',
+      ],
+    })
+    // Не готовая (два обмена) — вместо описания строка из редактора
+    expect(gameRules(own({ ...badugi, board: [0, 0], draw: 2 }))?.lines.slice(0, 2)).toEqual(['4 карты на руках', lowballHint('badugi')])
+    const hand = (cards: Card[]) => bestHand({ ...HOLDEM, lowball: 'badugi' }, cards, [])
+    expect(hand(['As', '2s', '3h', '4d']).name).toBe('Три карты 4-3-A')
+    expect(compareHands(hand(['Ks', 'Qh', 'Jd', 'Tc']), hand(['As', '2h', '3d', '3s']))).toBeGreaterThan(0)
+    // A-5 Triple Draw — без строк бадуги
+    const a5 = gameRules(own({ hole: 5, board: [0, 0, 0], draw: 3, limit: 'fixed', lowball: 'A-5' }))?.lines
+    expect(a5?.[0]).toBe(about('A-5 Triple Draw'))
+    expect(a5).toContain(lowballHint('A-5'))
+    expect(a5?.join()).not.toMatch(/адуги|разных рангов/)
   })
 
   it('сохранённая готовая игра (#332): первая строка — её описание; переименовали — остаётся, сменили поле — нет', () => {

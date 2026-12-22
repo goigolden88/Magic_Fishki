@@ -2,7 +2,7 @@
 // проверяет ownGameError (#224) — та же проверка, что у сервера комнат. Здесь — разбор формы, подписи и список
 import { pluralForm } from './format'
 import { cardsText, PICK_MS } from '../poker/cardPick'
-import type { Lowball } from '../poker/cards'
+import { BADUGI_HOLE, type Lowball } from '../poker/cards'
 import type { Limit } from '../poker/game'
 import {
   boardsOfOwn,
@@ -113,6 +113,15 @@ export const OWN_PRESETS: OwnPreset[] = [
     form: { ...OWN_GAME_NEW, name: '2-7 Triple Draw', hole: DRAW_HOLE, board: [0, 0, 0], draw: 3, limit: 'fixed', lowball: '2-7' },
     about: 'Три обмена и четыре круга ставок, банк берёт младшая рука: лучшая — 7-5-4-3-2 разных мастей',
   },
+  // Бадуги и A-5 (#401, Р-147) — на том же обмене
+  {
+    form: { ...OWN_GAME_NEW, name: 'Badugi', hole: BADUGI_HOLE, board: [0, 0, 0], draw: 3, limit: 'fixed', lowball: 'badugi' },
+    about: 'Соберите четыре карты разных рангов и разных мастей, чем младше — тем лучше. Туз — самая младшая',
+  },
+  {
+    form: { ...OWN_GAME_NEW, name: 'A-5 Triple Draw', hole: DRAW_HOLE, board: [0, 0, 0], draw: 3, limit: 'fixed', lowball: 'A-5' },
+    about: 'Три обмена, банк берёт младшая рука: лучшая — 5-4-3-2-A, стриты и флеши не мешают',
+  },
 ]
 
 // «Какая игра» (#399, Р-142; дро — #393, Р-145): с общими картами, без них или с обменом. В описании поля нет — вид
@@ -126,11 +135,11 @@ export const OWN_KIND_LABELS: [OwnKind, string][] = [
   ['draw', 'Дро (обмен карт)'],
 ]
 
-// Подпись под «Какая игра»
+// Подпись под «Какая игра». У дро — без числа карт: их пять, а у бадуги (#401) четыре; число — строкой ниже
 export const OWN_KIND_HINTS: Record<OwnKind, string> = {
   board: 'На столе — карты, общие для всех, как в холдеме.',
   noBoard: 'На столе карт нет: рука — лучшие пять из своих.',
-  draw: 'На столе карт нет: пять карт каждому, между торгами ненужные меняют на новые.',
+  draw: 'На столе карт нет: у каждого только свои, между торгами ненужные меняют на новые.',
 }
 
 export function ownKindOf(form: Pick<OwnGameForm, 'board' | 'preBoard' | 'draw'>): OwnKind {
@@ -151,9 +160,11 @@ const NO_BOARD_HOLE_MIN = 5
 // Снова с общими: стол — как у новой игры. Остальное (название, колода, лимит, кто берёт банк…) — как было; сброс или
 // открытие больше не помещается — остаётся, под группой строка ошибки.
 // Дро (#393): остаются название, лимит и кто берёт банк, остальное — как требует обмен (drawError), сначала один обмен;
-// из дро — обмена нет, карт пять, кругов торгов без общих карт столько же
+// из дро — обмена нет, карт пять, кругов торгов без общих карт столько же. Бадуги (#401) бывает только у дро: из него —
+// банк берёт старшая рука
 export function withKind(form: OwnGameForm, from: OwnKind, to: OwnKind): OwnGameForm {
   if (from === to) return form
+  if (form.lowball === 'badugi') return withKind(withLowball(form, null), from, to)
   if (to === 'draw') {
     const { name, limit, lowball } = form
     return { ...OWN_GAME_NEW, name, limit, ...(lowball ? { lowball } : {}), hole: DRAW_HOLE, board: [0], draw: 1 }
@@ -181,7 +192,7 @@ export function drawsText(draws: number): string {
   return `${draws} ${pluralForm(draws, 'обмен', 'обмена', 'обменов')}`
 }
 
-// Кнопки «Карт на руках»; у дро выбора нет — строкой
+// Кнопки «Карт на руках»; у дро выбора нет — строкой (у бадуги — четыре, их ставит withLowball)
 export function holeChoices(kind: OwnKind): number[] {
   if (kind === 'draw') return [DRAW_HOLE]
   const min = kind === 'noBoard' ? NO_BOARD_HOLE_MIN : OWN_HOLE_MIN
@@ -363,17 +374,24 @@ export function withOrder(form: OwnGameForm, order: OwnOrder): OwnGameForm {
   return order === 'shortdeck' && form.lowball ? form : { ...form, order }
 }
 
-// «Кто берёт банк» (#398, Р-140): старшая рука (null — без поля) или младшая по шкале лоуболла (Р-139)
+// «Кто берёт банк» (#398, Р-140): старшая рука (null — без поля), младшая по шкале лоуболла (Р-139) или бадуги (Р-146)
 export type OwnWinChoice = Lowball | null
 
 export const OWN_WIN_LABELS: [OwnWinChoice, string][] = [
   [null, 'Старшая рука'],
   ['2-7', 'Младшая, 2-7'],
   ['A-5', 'Младшая, A-5'],
+  ['badugi', 'Бадуги'],
 ]
 
-// Что лоуболл значит — в редакторе и в правилах за столом одними словами
+// Кнопки «Кто берёт банк» по виду игры: «Бадуги» (#401, Р-147) — только у дро
+export function winChoices(kind: OwnKind): [OwnWinChoice, string][] {
+  return OWN_WIN_LABELS.filter(([win]) => win !== 'badugi' || kind === 'draw')
+}
+
+// Что лоуболл и бадуги значат — в редакторе и в правилах за столом одними словами
 export function lowballHint(low: Lowball): string {
+  if (low === 'badugi') return 'Бадуги: четыре карты разных рангов и мастей, чем младше — тем лучше, туз младший'
   return low === '2-7'
     ? 'Лоуболл 2-7: банк берёт самая слабая рука, лучшая — 7-5-4-3-2 разных мастей. Стриты и флеши портят руку, туз — старший'
     : 'Лоуболл A-5: банк берёт младшая рука, лучшая — 5-4-3-2-A. Стриты и флеши не мешают, туз — младший'
@@ -395,10 +413,13 @@ export function winHint(form: Pick<OwnGameForm, 'lowball' | 'hiLo'>): string {
   return form.hiLo ? 'Банк пополам: старшей руке и лоу' : 'Банк берёт старшая рука, как в холдеме: лучшая — роял-флеш'
 }
 
+// Бадуги (#401) — только у дро, на руках тогда четыре карты; выбрали у дро другое — снова пять
 export function withLowball(form: OwnGameForm, choice: OwnWinChoice): OwnGameForm {
   if (choice !== null && lowballOff(form) !== null) return form
-  const { lowball: _l, ...rest } = form
-  return choice === null ? rest : { ...rest, lowball: choice }
+  if (choice === 'badugi') return form.draw === undefined ? form : { ...form, hole: BADUGI_HOLE, lowball: choice }
+  const { lowball: was, ...rest } = form
+  const next = was === 'badugi' ? { ...rest, hole: DRAW_HOLE } : rest
+  return choice === null ? next : { ...next, lowball: choice }
 }
 
 // Обратная сторона запрета: пока банк берёт младшая рука — под «Колодой», «Старшинством» и «Хай/лоу»
@@ -684,9 +705,9 @@ export function hiLoText(low: OwnLowChoice): string {
   return low === 8 ? 'хай/лоу' : low === null ? 'хай/лоу без квалиф.' : `хай/лоу ${low}`
 }
 
-// Лоуболл в строке игры (#398): «лоуболл 2-7», «лоуболл A-5»
+// Лоуболл в строке игры (#398): «лоуболл 2-7», «лоуболл A-5», «бадуги» (#401)
 export function lowballText(low: Lowball): string {
-  return `лоуболл ${low}`
+  return low === 'badugi' ? 'бадуги' : `лоуболл ${low}`
 }
 
 // Лимит словами — везде, где он пишется у игры: строка игры, блайнды за столом, «История», «Быстрая комната»
@@ -703,7 +724,8 @@ const LIMIT_WORDS: Record<Limit, string> = { nolimit: 'без лимита', pot
 // одного (#337) — «стол 3-1-1 · 2 борда»; открыть свои (#341) — в конце: «… · открыть 1 после флопа · открыть по желанию»;
 // сброс (#389) — там же: «… · сброс 1 после флопа»; лоуболл (#398) — на месте хай/лоу: «… · без лимита · лоуболл 2-7 · …»;
 // без общих карт (#399) — «5 карт (2 открытые) · без общих карт · 2 круга торгов · без лимита · до 10 игроков»;
-// дро (#393) — «5 карт · дро, 3 обмена · фикс-лимит · лоуболл 2-7 · до 6 игроков»
+// дро (#393) — «5 карт · дро, 3 обмена · фикс-лимит · лоуболл 2-7 · до 6 игроков»; бадуги (#401) — «4 карты · дро,
+// 3 обмена · фикс-лимит · бадуги · до 8 игроков»
 export function ownGameLine(form: OwnGameForm): string {
   const up = upOf(form)
   const open = up > 0 ? ` (${openText(up)})` : ''

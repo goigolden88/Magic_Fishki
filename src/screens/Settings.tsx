@@ -68,7 +68,6 @@ import {
   OWN_GAMES_SAVED_MAX,
   OWN_PRESET_GROUPS,
   OWN_ROUNDS_HINT,
-  OWN_WIN_LABELS,
   ownFormError,
   ownGameFormOf,
   ownGameLine,
@@ -82,6 +81,7 @@ import {
   removeOwnGame,
   roundCardChoices,
   upChoices,
+  winChoices,
   winHint,
   withBetRounds,
   withBoards,
@@ -1392,11 +1392,12 @@ function OwnGameEditor(props: {
         {form.limit === 'fixed' && <p className="muted">{OWN_FIXED_HINT}</p>}
       </fieldset>
 
-      {/* #398, Р-140: лоуболл. Не вместе с «Хай/лоу», колодой 36 и «Как в шорт-деке» — пояснения с обеих сторон */}
+      {/* #398, Р-140: лоуболл. Не вместе с «Хай/лоу», колодой 36 и «Как в шорт-деке» — пояснения с обеих сторон.
+          «Бадуги» (#401, Р-147) — только у дро, карт на руках с ним четыре */}
       <fieldset className="players-pick">
         <legend className="muted">Кто берёт банк</legend>
-        <div className="row">
-          {OWN_WIN_LABELS.map(([win, label]) => (
+        <div className={draw ? 'row own-win' : 'row'}>
+          {winChoices(kind).map(([win, label]) => (
             <Pick
               key={label}
               on={(form.lowball ?? null) === win}
