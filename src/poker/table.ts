@@ -1598,7 +1598,7 @@ function settle(state: TableState, now: number): string | null {
 // выбора (picking) — пауза: выбирают все, кто в раздаче, по кругу от первого после баттона, срок PICK_MS. Конец —
 // ответили все, кого ждут, или вышел срок: не ответившим — по умолчанию (defaultPick: открыть — первые закрытые,
 // сбросить — последние), сдаётся следующий круг с выбором (dealStreet), первый ход нового круга — с полным сроком
-// (clock). Не ждут вне сети и отошедших в турнире. «Перерыв» срок не останавливает; запас времени (#223) не тратится:
+// (clock). Не ждут отошедших в турнире, а при открытии — и тех, кто вне сети (pickWaiting). «Перерыв» срок не останавливает; запас времени (#223) не тратится:
 // хода нет.
 // Ва-банк, а сброс впереди (#388, discardWaits): сначала досдаются круги до шага сброса — карты стола лежат и видны, —
 // затем та же пауза; после неё — только сброс, без карт стола его круга: их «сколько раз прогнать» считает
@@ -1629,12 +1629,13 @@ function runPick(state: TableState, now: number): string | null {
   return autoAway(state) ?? runPick(state, now)
 }
 
-// Кого ждёт пауза выбора: ещё не ответившие, кроме вне сети и отошедших в турнире (за них — по умолчанию)
+// Кого ждёт пауза выбора: ещё не ответившие, кроме вне сети и отошедших в турнире (за них — по умолчанию). Сброс (#389)
+// ждёт и того, кто вне сети: что оставить — вся игра, вернулся до срока — выбирает сам
 export function pickWaiting(state: TableState, pick: CardPick): string[] {
   const tournament = state.settings.format === 'tournament'
   return pick.players.filter((id) => {
     const p = state.players.find((x) => x.id === id)
-    return p !== undefined && p.online && !(tournament && p.sittingOut) && !Object.hasOwn(pick.answers, id)
+    return p !== undefined && (p.online || pick.kind === 'discard') && !(tournament && p.sittingOut) && !Object.hasOwn(pick.answers, id)
   })
 }
 

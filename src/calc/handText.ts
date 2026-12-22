@@ -195,7 +195,10 @@ export function handText(saved: SavedHand): string {
 
   lines.push('*** HOLE CARDS ***')
   const mine = hero ? heroCards(saved, hero) : null
-  if (hero && mine) lines.push(`Dealt to ${name(hero)} ${cardsText(mine)}`)
+  // Сбросы (#389): свои карты раздачи (mine) — оставшиеся, а сдали и сброшенные. Сами карты в записи — только свои
+  const discards = record?.discards ?? []
+  const gone = discards.flatMap((d) => (d.playerId === hero ? (d.cards ?? []) : [])).filter((c) => !mine?.includes(c))
+  if (hero && mine) lines.push(`Dealt to ${name(hero)} ${cardsText([...mine, ...gone])}`)
   // Карта стола с руками (#331, «Куршевель») — открыта до первых торгов: строкой до ходов первого круга
   const preBoard = boardAt[streets[0]] ?? 0
   if (preBoard > 0 && board.length >= preBoard) {
@@ -214,7 +217,15 @@ export function handText(saved: SavedHand): string {
     if (before === 0 || before === at) return `*** ${head} *** ${cardsText(cards.slice(0, at))}`
     return `*** ${head} *** ${cardsText(cards.slice(0, before))} ${cardsText(cards.slice(before, at))}`
   }
+  // Сброс (#389) — после ходов улицы, за которой сбрасывали: «Имя: discards 1 card», свой — с картами: «… [7c]»
+  const discardLines = () => {
+    for (const d of discards) {
+      if (d.street !== streets[street]) continue
+      lines.push(`${name(d.playerId)}: discards ${d.count} ${d.count === 1 ? 'card' : 'cards'}${d.cards ? ` ${cardsText(d.cards)}` : ''}`)
+    }
+  }
   const nextStreet = () => {
+    discardLines()
     street++
     streetBet.clear()
     max = 0
@@ -249,6 +260,8 @@ export function handText(saved: SavedHand): string {
   while (street < streets.length - 1 && board.length >= boardAt[streets[street + 1]] && streetOpen(streets, boardAt, street + 1, opened, reached)) {
     nextStreet()
   }
+  // После последней открытой улицы сброса обычно нет; прогнали несколько раз — он до строк бордов
+  discardLines()
   // Прогнали несколько раз — оставшиеся улицы каждого борда, как у покер-румов: «*** FIRST FLOP ***», «*** SECOND TURN ***»;
   // круг без новых карт — общий для бордов, отдельной строкой у каждого не пишется. Борды игры (#337) уже открыты
   // каждый своей строкой (nextStreet)
@@ -327,7 +340,7 @@ export function handText(saved: SavedHand): string {
   return lines.join('\n')
 }
 
-// Свои карты: что видел телефон в раздаче, иначе — из записи (взял без вскрытия или вскрылся)
+// Свои карты: что видел телефон в раздаче, иначе — из записи (взял без вскрытия или вскрылся); после сброса — оставшиеся
 function heroCards(saved: SavedHand, hero: string): Card[] | null {
   if (saved.mine && saved.mine.length > 0) return saved.mine
   const record = saved.hand.record

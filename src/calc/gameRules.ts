@@ -4,6 +4,7 @@
 // Слова своей игры — те же кусочки, что в её строке (ownGameLine): одно описание игры, а не два
 import {
   boardsText,
+  discardHint,
   fromHandText,
   holeText,
   limitText,
@@ -106,6 +107,8 @@ function ownRules(game: OwnGame, bb: number | null): string[] {
   // Открыть свои карты (#341, Р-127) — теми же словами, что подписи в редакторе
   if (game.reveal) lines.push(revealHint(game.reveal))
   if (game.flipAny) lines.push(OWN_FLIP_ANY_HINT)
+  // Сброс (#389, Р-138) — так же
+  if (game.discard) lines.push(discardHint(game.discard))
   lines.push(ownSeatsLine(game))
   return lines
 }

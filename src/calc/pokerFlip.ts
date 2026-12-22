@@ -61,8 +61,8 @@ const ROUND_OF: Record<Street, number> = { preflop: 1, flop: 2, turn: 3, river: 
 
 // Ходы круга street словами вперемешку с открытиями (#341): открывший по желанию — «Аня открыл K♠» на своём месте
 // среди ходов (перед ходом с номером at в журнале); обязательное открытие после круга — одной строкой в его конце:
-// «После префлопа открыли: Аня K♠, Боря 7♦». Сброс (#388) — так же: «После флопа сбросили: Аня 1 карту, Боря 1 карту
-// (7♦)» — сами карты только у своего сброса. moveLine — ход журнала словами
+// «После префлопа открыли: Аня K♠, Боря 7♦». Сброс (#388) — так же: «После флопа сбросили: Аня 1 карту,
+// вы — 7♦» — сами карты приходят только у своего сброса, он и есть «вы» (#389). moveLine — ход журнала словами
 export function streetMoves(
   log: HandLogEntry[],
   street: Street,
@@ -91,7 +91,7 @@ export function streetMoves(
   if (forced.length > 0) out.push(`${capital(afterRoundText(ROUND_OF[street]))} открыли: ${forced.map((r) => `${nameOf(r.playerId)} ${cardsOf(r)}`).join(', ')}`)
   const dropped = (source?.discards ?? []).filter((d) => d.street === street)
   if (dropped.length > 0) {
-    const text = (d: Discard) => `${nameOf(d.playerId)} ${cardsText(d.count)}${d.cards ? ` (${d.cards.map(cardText).join(' ')})` : ''}`
+    const text = (d: Discard) => (d.cards ? `вы — ${d.cards.map(cardText).join(' ')}` : `${nameOf(d.playerId)} ${cardsText(d.count)}`)
     out.push(`${capital(afterRoundText(ROUND_OF[street]))} сбросили: ${dropped.map(text).join(', ')}`)
   }
   return out

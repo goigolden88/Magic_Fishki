@@ -17,6 +17,7 @@ import {
   type Backup,
 } from './backup'
 import type { OwnChart } from './ownCharts'
+import { OWN_PRESETS, ownGameOf, ownPresetOf } from './ownGameForm'
 import { QUICK_ROOM_DEFAULT } from './quickRoom'
 
 const NOW = '2026-10-14T19:00:00.000Z'
@@ -694,6 +695,14 @@ describe('файл-копия формата 8: свои игры', () => {
     expect(parse(text)).toEqual({ ok: true, backup })
     const old = parse(JSON.stringify({ ...withGames([ownGame('a')]), format: 18 }))
     expect(old.ok && old.backup.ownGames).toEqual([ownGame('a')])
+  })
+
+  it('готовые игры со сбросом (#389) — в копии и обратно, и узнаются как готовые', () => {
+    const presets = OWN_PRESETS.filter((p) => p.form.discard)
+    const backup = withGames(presets.map((p, i) => ownGameOf(p.form, `own-p${i}`)))
+    const parsed = parse(backupText(backup))
+    expect(parsed).toEqual({ ok: true, backup })
+    expect(parsed.ok && parsed.backup.ownGames.map((g) => ownPresetOf(g)?.form.name)).toEqual(['Pineapple', 'Crazy Pineapple', 'Irish'])
   })
 
   it('копии форматов 8–13 со своими играми читаются как раньше', () => {

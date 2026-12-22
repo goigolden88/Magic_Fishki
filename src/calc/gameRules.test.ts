@@ -176,6 +176,18 @@ describe('правила игры за столом (#277)', () => {
     expect(gameRules(own({ name: 'Только по желанию', flipAny: true }))?.lines).toEqual([free, 'За столом — до 10 игроков'])
   })
 
+  it('своя со сбросом (#389, Р-138): строка — словами редактора; у готовой её описание первым', () => {
+    const line = 'После торгов на флопе каждый сбрасывает 1 карту закрытой — у каждого 10 секунд. Не выбрал — уходит последняя из сданных'
+    expect(gameRules(own({ hole: 3, discard: { after: 2, count: 1 } }))?.lines).toEqual([
+      about('Crazy Pineapple'),
+      '3 карты на руках',
+      'Рука — любые из руки и стола',
+      line,
+      'За столом — до 10 игроков',
+    ])
+    expect(gameRules(own({ hole: 3 }))?.lines.join()).not.toContain('сбрасывает')
+  })
+
   it('своя с фикс-лимитом (#333): строка о ставках по BB стола; в турнире — словами «BB» и «2 BB»', () => {
     expect(gameRules(own({ name: 'Холдем фикс', limit: 'fixed' }))?.lines).toEqual([RULE_FIXED(10), 'За столом — до 10 игроков'])
     expect(RULE_FIXED(10)).toBe(
