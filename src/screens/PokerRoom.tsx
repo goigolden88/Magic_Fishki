@@ -991,7 +991,7 @@ export function RunDock(props: { run: RunView; online: boolean; onChoose: (times
 // Строка над столом: блайнды и анте раздачи (между раздачами — следующей); в турнире — с уровнем;
 // омаха (#80) — с лимитом, шорт-дек (#81) — названием, своя игра (#224) — названием и лимитом, холдем — без подписи,
 // а с фикс-лимитом (#334) — «Холдем, фикс-лимит»; «прогон до двух раз» (#167) — в конце; в раздаче бомб-пота (#339) —
-// взнос вместо блайндов
+// взнос вместо блайндов, у стада с bring-in (#403) — анте, bring-in и ставки: «7-Card Stud, фикс-лимит · Анте 2 · bring-in 5 · ставки 10/20»
 export function blindsLine(table: TableState, v: TableView): string {
   const runs = runsText(table.settings)
   const hand = table.hand
@@ -1012,7 +1012,7 @@ export function blindsLine(table: TableState, v: TableView): string {
   // Страддл (#222): «Блайнды 5/10 · страддл 20»; рестраддл (#378) — «страддл 20 → 40 → 80 → 160» (straddleLine)
   const straddle = v.straddle.length > 0 ? ` · ${straddleLine(v.straddle)}` : ''
   // Бомб-пот (#339): блайндов в раздаче нет — «Бомб-пот, взнос 20»
-  const stakes = hand?.bomb ? `Бомб-пот, взнос ${formatNumber(hand.bomb)}` : `Блайнды ${levelText(blinds)}${straddle}`
+  const stakes = hand?.bomb ? `Бомб-пот, взнос ${formatNumber(hand.bomb)}` : v.bringIn ?? `Блайнды ${levelText(blinds)}${straddle}`
   return `${game}${t ? 'Турнир · ' : ''}${stakes}${runs ? ` · ${runs}` : ''}`
 }
 
@@ -2387,7 +2387,8 @@ function SeatSpot(props: {
         </span>
       )}
       {preflop && <HandBurst title={preflop} ms={PREFLOP_MS} />}
-      {s.position && <span className="seat-pos">{s.position}</span>}
+      {/* Стад с bring-in (#403): позиций нет, на их месте — метка того, кто обязан начать */}
+      {(s.position || s.bringIn) && <span className={s.bringIn ? 'seat-pos bring-in' : 'seat-pos'}>{s.bringIn ? 'bring-in' : s.position}</span>}
       {s.button && drawOpen && (
         <span className="seat-dealer" aria-label="кнопка">
           D
@@ -2461,6 +2462,7 @@ function SeatSpot(props: {
 // Повысить можно только олл-ином — вместо ползунка кнопка «Олл-ин N». Пот-лимит (#80) — среди быстрых сумм
 // «Пот», под ползунком «Не больше банка: N»; олл-ина больше «пота» нет. Фикс-лимит (#333) — без ползунка, поля
 // и быстрых сумм: кнопка «Ставка N» / «Рейз до N» (фишек меньше — «Олл-ин N»), под кнопками — строка потолка.
+// Обязан начать bring-in (#403) — вместо «Пас» и «Чек» / «Колл» одна «Bring-in N», рядом «Ставка N» или «Олл-ин N».
 // who — за кого ход на одном телефоне («Ход: имя»); null — свои: «Ваш ход».
 // left — секунд на мой ход (таймер стола); bank — мой запас (#223), секунд, null — запаса нет; onBank — запас
 // уже идёт, тогда left — его секунды; online — есть связь: без неё кнопки неактивны.
@@ -2534,11 +2536,20 @@ export function ActionsCard(props: {
           {to !== null && <p className="muted dock-note bet-share">{betShareText(r.spot, to, unit)}</p>}
         </form>
       )}
-      <div className="action-grid">
-        <button type="button" className="big danger" disabled={off} onClick={() => act({ type: 'act', action: { type: 'fold' } })}>
-          Пас
-        </button>
-        {a.check ? (
+      <div className={a.bringIn ? 'action-grid payer' : 'action-grid'}>
+        {!a.bringIn && (
+          <button type="button" className="big danger" disabled={off} onClick={() => act({ type: 'act', action: { type: 'fold' } })}>
+            Пас
+          </button>
+        )}
+        {a.bringIn ? (
+          a.bringIn.amount !== null && (
+            <button type="button" className="big primary" disabled={off} onClick={() => act({ type: 'act', action: { type: 'bringin' } })}>
+              Bring-in {money(a.bringIn.amount)}
+              {a.bringIn.allIn && ' — олл-ин'}
+            </button>
+          )
+        ) : a.check ? (
           <button type="button" className="big primary" disabled={off} onClick={() => act({ type: 'act', action: { type: 'check' } })}>
             Чек
           </button>
@@ -2661,7 +2672,9 @@ function MyCard({ room, table, view: v, amounts }: { room: Room; table: TableSta
         {t.addonTaken && <p className="muted">Аддон взят</p>}
         {me.place !== null && !t.ended && !t.canRebuy && <p className="muted">Вы выбыли: {me.place} место</p>}
         {/* Турнир (#323): отошедшего сдают — блайнды и анте идут, карты сбрасываются сами */}
-        {me.sittingOut && <p className="muted">Вы отошли: блайнды и анте идут, карты сбрасываются сами</p>}
+        {me.sittingOut && (
+          <p className="muted">Вы отошли: {v.bringIn ? 'анте и bring-in' : 'блайнды и анте'} идут, карты сбрасываются сами</p>
+        )}
         <button type="button" className="big wide" onClick={() => room.send({ type: 'sitOut', sittingOut: !me.sittingOut })}>
           {me.sittingOut ? 'Вернуться' : 'Отойти'}
         </button>
@@ -2719,7 +2732,7 @@ function MyCard({ room, table, view: v, amounts }: { room: Room; table: TableSta
       {v.canStraddle && !me.sittingOut && (
         <StraddleNextButton on={me.straddleNext} mine mark={v.straddleMark} onToggle={(on) => room.send({ type: 'straddleNext', on })} />
       )}
-      <SitOutButtons room={room} me={me} owes={v.backOwesBB} />
+      <SitOutButtons room={room} me={me} owes={v.backOwesBB} noBlinds={v.bringIn !== null} />
     </section>
   )
 }
@@ -2752,29 +2765,34 @@ export function StraddleNextButton(props: { on: boolean; mine?: boolean; mark: S
 }
 
 // Кэш (#323): «Отойду перед своим BB» — переключатель, «Пропускать раздачи» — встать сразу. Вернуться после
-// пропущенных раздач — «Поставить BB и играть» или «Ждать свой BB»; не пропустил или играть некому — сразу
-function SitOutButtons({ room, me, owes }: { room: Room; me: SeatView; owes: boolean }) {
+// пропущенных раздач — «Поставить BB и играть» или «Ждать свой BB»; не пропустил или играть некому — сразу.
+// noBlinds — стад с bring-in (#403): большого блайнда нет, остаются «Пропускать раздачи» и «Вернуться в раздачи»
+function SitOutButtons({ room, me, owes, noBlinds }: { room: Room; me: SeatView; owes: boolean; noBlinds: boolean }) {
   const send = (back?: 'post' | 'wait') => room.send({ type: 'sitOut', sittingOut: false, ...(back ? { back } : {}) })
   if (!me.sittingOut) {
     return (
       <>
-        <button
-          type="button"
-          className={me.sitOutBB ? 'big primary wide' : 'big wide'}
-          aria-pressed={me.sitOutBB}
-          onClick={() => room.send({ type: 'sitOutBB', on: !me.sitOutBB })}
-        >
-          Отойду перед своим BB
-        </button>
-        {me.sitOutBB && <p className="muted">Доиграете и встанете сами перед раздачей, где BB ваш</p>}
-        {me.postBB && <p className="muted">В следующей раздаче — BB вслепую</p>}
+        {!noBlinds && (
+          <>
+            <button
+              type="button"
+              className={me.sitOutBB ? 'big primary wide' : 'big wide'}
+              aria-pressed={me.sitOutBB}
+              onClick={() => room.send({ type: 'sitOutBB', on: !me.sitOutBB })}
+            >
+              Отойду перед своим BB
+            </button>
+            {me.sitOutBB && <p className="muted">Доиграете и встанете сами перед раздачей, где BB ваш</p>}
+            {me.postBB && <p className="muted">В следующей раздаче — BB вслепую</p>}
+          </>
+        )}
         <button type="button" className="big wide" onClick={() => room.send({ type: 'sitOut', sittingOut: true })}>
           Пропускать раздачи
         </button>
       </>
     )
   }
-  if (me.waitBB) {
+  if (me.waitBB && !noBlinds) {
     return (
       <>
         <p className="muted">Ждёте свой BB: вернётесь сами в раздаче, где он ваш</p>

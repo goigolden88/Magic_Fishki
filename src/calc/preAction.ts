@@ -41,9 +41,10 @@ export function preActionNow(
 
 // Какой ход отправить по флажку, когда пришла очередь: «Чек/пас» — чек, если можно, иначе пас;
 // «Колл любой» — чек, если уравнивать нечего, иначе колл (не хватает фишек — сервер ставит остаток,
-// олл-ин). Не мой ход, я не в раздаче или флажка нет — null
+// олл-ин). Не мой ход, я не в раздаче или флажка нет — null. Обязан начать bring-in (#403) — тоже: ни пас, ни чек, ни колл
+// ему нельзя, а сколько ставить, он выбирает сам
 export function preActionMove(kind: PreAction | null, actions: ActionsView | null): BetAction | null {
-  if (kind === null || actions === null || !actions.myTurn) return null
+  if (kind === null || actions === null || !actions.myTurn || actions.bringIn) return null
   if (actions.check) return { type: 'check' }
   return kind === 'checkFold' ? { type: 'fold' } : { type: 'call' }
 }

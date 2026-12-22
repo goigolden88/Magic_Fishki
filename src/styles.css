@@ -2627,6 +2627,12 @@ input.feedback-trap {
   background: var(--time-bank);
 }
 
+/* «bring-in» (#403) длиннее подписи позиции: на телефоне с отсчётом в один край места не входит — отсчёт у нижнего */
+.seat:not(.big):has(> .seat-pos.bring-in) > .seat-timer {
+  top: auto;
+  bottom: -0.6rem;
+}
+
 .seat-pos {
   position: absolute;
   top: -0.55rem;
@@ -4497,6 +4503,15 @@ input.bet-amount {
   grid-column: 1 / -1;
 }
 
+/* Bring-in стада (#403): паса нет — «Bring-in» и «Ставка» рядом, одна кнопка — во всю ширину */
+.action-grid.payer button.cashout {
+  grid-column: auto;
+}
+
+.action-grid.payer button:only-child {
+  grid-column: 1 / -1;
+}
+
 .host h2:first-child {
   margin-top: 0;
 }
@@ -4797,6 +4812,11 @@ input.bet-amount {
   .seat-pos,
   .seat-timer {
     font-size: 0.75rem;
+  }
+
+  .seat:not(.big):has(> .seat-pos.bring-in) > .seat-timer {
+    top: -0.6rem;
+    bottom: auto;
   }
 
   .bet-chip {
