@@ -697,6 +697,20 @@ describe('файл-копия формата 8: свои игры', () => {
     expect(old.ok && old.backup.ownGames).toEqual([ownGame('a')])
   })
 
+  it('формат 20 (#390, Р-139): своя игра с лоуболлом — в копии и обратно; копия 19 читается так же', () => {
+    expect(BACKUP_FORMAT).toBeGreaterThanOrEqual(20)
+    const backup = withGames([
+      { ...ownGame('l', 'Холдем 2-7'), hole: 2, fromHand: 'any', lowball: '2-7' },
+      { ...ownGame('m', 'Омаха A-5'), hole: 4, lowball: 'A-5' },
+    ])
+    const text = backupText(backup)
+    expect(JSON.parse(text).format).toBe(BACKUP_FORMAT)
+    expect(JSON.parse(text).ownGames.map((g: OwnGame) => g.lowball)).toEqual(['2-7', 'A-5'])
+    expect(parse(text)).toEqual({ ok: true, backup })
+    const old = parse(JSON.stringify({ ...withGames([ownGame('a')]), format: 19 }))
+    expect(old.ok && old.backup.ownGames).toEqual([ownGame('a')])
+  })
+
   it('готовые игры со сбросом (#389) — в копии и обратно, и узнаются как готовые', () => {
     const presets = OWN_PRESETS.filter((p) => p.form.discard)
     const backup = withGames(presets.map((p, i) => ownGameOf(p.form, `own-p${i}`)))

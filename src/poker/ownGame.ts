@@ -2,7 +2,7 @@
 // колода и старшинство, карты стола по кругам, лимит. Описание превращается в GameDef (ownGameDef):
 // дальше стол сдаёт и считает руки так же, как у встроенных. Только карты на телефонах.
 // Проверка описания (ownGameError) — общая для телефона и сервера комнат: сервер ей не доверяет вслепую
-import { HOLDEM, SHORT_DECK, type Variant } from './cards'
+import { HOLDEM, SHORT_DECK, type Lowball, type Variant } from './cards'
 import type { GameDef, GameId, GameRound, Limit } from './game'
 import type { Street } from './hand'
 
@@ -51,6 +51,10 @@ export type OwnGame = {
   // после сброса сдвигаются. Нет поля — сброса нет; приложение до него описание с полем выбросило бы из копии —
   // отсюда новые протокол и копия
   discard?: OwnDiscard
+  // Лоуболл (#390, Р-139): весь банк — младшей руке по шкале 2-7 или A-5, без порога; не вместе с хай/лоу, колодой 36 и
+  // старшинством шорт-дека. Нет поля — старшая рука: так она и пишется; приложение до него описание с полем выбросило бы
+  // из копии — отсюда новые протокол и копия
+  lowball?: Lowball
 }
 
 export type OwnReveal = { after: number; count: number }
@@ -80,7 +84,7 @@ export const OWN_GAMES_MAX = 8
 // Мест за столом — не больше, сколько бы карт ни хватало
 export const SEATS_MAX = 10
 
-const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny', 'discard']
+const FIELDS = ['id', 'name', 'hole', 'up', 'fromHand', 'deck', 'order', 'board', 'limit', 'hiLo', 'lowMax', 'preBoard', 'boards', 'reveal', 'flipAny', 'discard', 'lowball']
 const REVEAL_FIELDS = ['after', 'count'] // и у сброса (#388)
 // После сброса (#388) на руках — не меньше стольких карт, а вместе с картами стола — на пятёрку
 export const OWN_KEPT_MIN = 2
@@ -120,6 +124,12 @@ export function ownGameError(x: unknown): string | null {
   if (g.lowMax !== undefined) {
     if (g.hiLo !== true) return `${name}: квалификатор лоу — только у хай/лоу`
     if (g.lowMax !== 7 && g.lowMax !== 9 && g.lowMax !== null) return `${name}: квалификатор лоу — без, 7, 8 или 9 (8 — когда не задан)`
+  }
+  if (g.lowball !== undefined) {
+    if (g.lowball !== '2-7' && g.lowball !== 'A-5') return `${name}: лоуболл — 2-7 или A-5 (старшая рука — когда не задан)`
+    if (g.hiLo === true) return `${name}: лоуболл — не вместе с хай/лоу: весь банк берёт одна рука`
+    if (g.deck !== 52) return `${name}: лоуболл — только с колодой 52`
+    if (g.order !== 'standard') return `${name}: лоуболл — не вместе со старшинством как в шорт-деке`
   }
   if (g.preBoard !== undefined && (!isInt(g.preBoard) || g.preBoard < 0 || g.preBoard > OWN_PRE_BOARD_MAX)) {
     return `${name}: карт стола с руками — от 0 до ${OWN_PRE_BOARD_MAX}`
@@ -214,13 +224,14 @@ export function boardTotal(game: Pick<OwnGame, 'board' | 'preBoard'>): number {
 
 // Описание (уже проверенное ownGameError) — в GameDef: раздача рук (сначала закрытые по кругу, затем открытые —
 // dealRound), с ними карты стола «с руками» (#331) — в том же круге preflop, после рук; затем круги стола.
-// Квалификатор лоу — в варианте (lowMax), только если задан: без поля — 8, как у описаний до #331
+// Квалификатор лоу — в варианте (lowMax), только если задан: без поля — 8, как у описаний до #331. Лоуболл (#390) — там же
 export function ownGameDef(game: OwnGame): GameDef {
   const variant: Variant = {
     deck: game.deck,
     fromHand: game.fromHand,
     order: game.order === 'shortdeck' ? SHORT_DECK.order : HOLDEM.order,
     ...(game.hiLo && game.lowMax !== undefined ? { lowMax: game.lowMax } : {}),
+    ...(game.lowball ? { lowball: game.lowball } : {}),
   }
   const up = upOf(game)
   const pre = preBoardOf(game)
