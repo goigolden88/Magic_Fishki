@@ -2917,8 +2917,8 @@ async function discardOnly(cdp: Cdp): Promise<void> {
         }
         await d.tableShot(p.file)
         if (table.cardPick) return
-        // #389: правила игры — той же строкой, что в редакторе (09z-sbros-pravila); «Ход раздачи» — свой сброс с картой,
-        // чужие числом (09z-sbros-hod)
+        // #389: правила игры — той же строкой, что в редакторе (09z-sbros-pravila); «Ход раздачи» — свой сброс без карты
+        // («всегда открыты» выключено, #427), чужие числом (09z-sbros-hod)
         await d.eval(`(document.querySelector('button.rules-line').click(), true)`)
         await d.waitText('После торгов на флопе каждый сбрасывает 1 карту закрытой')
         await noSideScroll(d, '.rules-pop')
@@ -2927,7 +2927,7 @@ async function discardOnly(cdp: Cdp): Promise<void> {
         await d.eval(`(document.querySelector('button.pot-total').click(), true)`)
         await d.waitText('После флопа сбросили: ')
         const line = await d.eval<string>(`document.querySelector('.log-pop').innerText.split('\\n').find((x) => x.startsWith('После флопа сбросили')) ?? ''`)
-        if (!line.includes('вы — ') || !line.includes('Аня 1 карту') || !line.includes('Гоша 1 карту')) throw new Error(`строка сброса — «${line}»`)
+        if (!line.includes('вы 1 карту') || !line.includes('Аня 1 карту') || !line.includes('Гоша 1 карту')) throw new Error(`строка сброса — «${line}»`)
         await noSideScroll(d, '.log-pop')
         await d.shot('09z-sbros-hod', false)
       })
@@ -2939,19 +2939,20 @@ async function discardOnly(cdp: Cdp): Promise<void> {
 // npm run shots -- dro (#400): обмен своей игры — шесть мест, меняют по очереди. Мой черёд: «Не менять», две отмечены —
 // «Сменить 2 карты» (09x-obmen-moy), второе касание ничего не шлёт; чужой черёд — «Александра меняет карты», у ответивших
 // «сменил 2» и «не менял» (09x-obmen-chuzhoy); ва-банк — «Обмен 2 из 3» (09x-obmen-va-bank); торги после обмена
-// (09x-obmen-posle) и «Ход раздачи» (09x-obmen-hod); раздача из истории (09x-obmen-istoriya). Замер — pickFit, noBoardFit
+// (09x-obmen-posle) и «Ход раздачи» (09x-obmen-hod), он же без «Мои карты всегда открыты» — свой обмен без карт
+// (09x-obmen-hod-zakryt, #427); раздача из истории (09x-obmen-istoriya). Замер — pickFit, noBoardFit
 // и места (drawSeatsFit)
 async function drawOnly(cdp: Cdp): Promise<void> {
   for (const size of SIZES) {
     console.log(`Обмен карт, ${size.width} × ${size.height}`)
     const d = await Device.open(cdp, size)
     await themeOnly(d)
-    const open = async (phase: DrawPhase) => {
+    const open = async (phase: DrawPhase, faceUp = true) => {
       const { table, hands } = await drawTable(phase)
       const live = table.cardPick ? `{ ...${JSON.stringify(table.cardPick)}, deadline: Date.now() + 25000 }` : 'null'
       await d.goto('#/poker')
       await d.waitText('Войти по ссылке')
-      await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', 'on'), true)`)
+      await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', '${faceUp ? 'on' : ''}'), true)`)
       await d.eval(`(${fakeRoomSocket.toString()})({ ...${JSON.stringify(table)}, cardPick: ${live} }, ${JSON.stringify(hands)}), true`)
       await d.goto(`#/poker/${SHOW_CODE}`)
     }
@@ -3014,6 +3015,17 @@ async function drawOnly(cdp: Cdp): Promise<void> {
       if (!line.includes('Вера 2') || !/вы 1 \(.+ → .+\)/.test(line) || !line.includes('Гоша не менял')) throw new Error(`строка обмена — «${line}»`)
       await noSideScroll(d, '.log-pop')
       await d.shot('09x-obmen-hod', false)
+    })
+    await screen('Комната: ход раздачи с обменом, мои карты закрыты', size, async () => {
+      await open('after', false)
+      await d.waitText('После 1-го обмена')
+      await sleep(1500)
+      await d.eval(`(document.querySelector('button.pot-total').click(), true)`)
+      await d.waitFor('.log-pop')
+      const line = await d.eval<string>(`document.querySelector('.log-pop').innerText.split('\\n').find((x) => x.startsWith('Обмен: ')) ?? ''`)
+      if (!/вы 1(,|$)/.test(line) || /[→♠♥♦♣]/.test(line)) throw new Error(`строка обмена при закрытых картах — «${line}»`)
+      await noSideScroll(d, '.log-pop')
+      await d.shot('09x-obmen-hod-zakryt', false)
     })
     await screen('История: раздача с обменом', size, async () => {
       await open('ended')
@@ -4482,21 +4494,24 @@ async function bringInTable(phase: BringInPhase): Promise<{ table: unknown; hand
 
 // npm run shots -- stad-ulitsy (#402): карты стада по улицам, семеро, Гоша и Владислав спасовали по дороге. «Ход раздачи»
 // на последней улице, мой ход: начало (09z-stad-hod) и конец (09z-stad-hod-konec); раздача из истории после вскрытия: с
-// начала (09z-stad-istoriya), с первой улицы (09z-stad-istoriya-ulitsy), «Текстом» (09z-stad-tekst). Замер — studDealtFit
+// начала (09z-stad-istoriya), с первой улицы (09z-stad-istoriya-ulitsy), «Текстом» (09z-stad-tekst). Замер — studDealtFit.
+// «Мои карты всегда открыты» выключено (#427): мои закрытые рубашкой (09z-stad-hod-zakryt) и под пальцем
+// (09z-stad-hod-palec); замер — peekFit, а переносы строк — те же, что с открытыми (dealtLefts)
 async function studStreetsOnly(cdp: Cdp): Promise<void> {
   const counts = [7, 7, 6, 5, 5] // скольким сдали на каждой улице
   for (const size of SIZES) {
     console.log(`Стад по улицам, ${size.width} × ${size.height}`)
     const d = await Device.open(cdp, size)
     await themeOnly(d)
-    const open = async (phase: StudPhase) => {
+    const open = async (phase: StudPhase, faceUp = true) => {
       const { table, hands } = await studTable(7, phase, true)
       await d.goto('#/poker')
       await d.waitText('Войти по ссылке')
-      await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', 'on'), true)`)
+      await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', '${faceUp ? 'on' : ''}'), true)`)
       await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(table)}, ${JSON.stringify(hands)}), true`)
       await d.goto(`#/poker/${SHOW_CODE}`)
     }
+    let lefts = ''
     await screen('Комната: ход раздачи стада', size, async () => {
       await open('last')
       await d.waitText('7-я улица')
@@ -4504,9 +4519,27 @@ async function studStreetsOnly(cdp: Cdp): Promise<void> {
       await d.eval(`(document.querySelector('button.pot-total').click(), true)`)
       await d.waitFor('.log-pop .street-dealt')
       await studDealtFit(d, '.log-pop', counts)
+      if (await d.eval<boolean>(`document.querySelector('.log-pop .street-peek') !== null`)) throw new Error('«всегда открыты», а мои карты в «Ходе раздачи» ждут пальца')
+      lefts = await dealtLefts(d)
       await d.shot('09z-stad-hod-konec', false)
       await d.eval(`(document.querySelector('.log-body').scrollTop = 0, true)`)
       await d.shot('09z-stad-hod', false)
+    })
+    await screen('Комната: ход раздачи стада, мои карты закрыты', size, async () => {
+      await open('last', false)
+      await d.waitText('7-я улица')
+      await sleep(1800)
+      await d.eval(`(document.querySelector('button.pot-total').click(), true)`)
+      await d.waitFor('.log-pop .street-peek')
+      await studDealtFit(d, '.log-pop', counts)
+      await peekFit(d, [2, 1])
+      const now = await dealtLefts(d)
+      if (now !== lefts) throw new Error(`строки карт переносятся иначе, чем с открытыми:\n${lefts}\n${now}`)
+      await d.eval(`(document.querySelector('.log-body').scrollTop = 0, true)`)
+      await d.shot('09z-stad-hod-zakryt', false)
+      await d.eval(`(document.querySelector('.log-pop .street-peek').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true)`)
+      await d.shot('09z-stad-hod-palec', false)
+      await d.eval(`(document.querySelector('.log-pop .street-peek').dispatchEvent(new PointerEvent('pointerup', { bubbles: true })), true)`)
     })
     await screen('История: раздача стада', size, async () => {
       await open('ended')
@@ -4532,6 +4565,65 @@ async function studStreetsOnly(cdp: Cdp): Promise<void> {
       await d.shot('09z-stad-tekst', false)
     })
   }
+}
+
+// Мои закрытые карты стада в «Ходе раздачи» (#427): backs — сколько рубашек у меня на каждой улице, где они есть. Строка под
+// палец — от 44 px; держат одну — лицом только она, отпустили или ушли с экрана — рубашкой; ни строки, ни карты не сдвигаются
+async function peekFit(d: Device, backs: number[]): Promise<void> {
+  const bad: string[] = []
+  const widths = d.size.width === 390 ? [320, 360, 390] : [d.size.width]
+  for (const width of widths) {
+    if (widths.length > 1) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(async () => {
+      const bad = []
+      const pop = document.querySelector('.log-pop')
+      const rows = [...pop.querySelectorAll('.street-peek')]
+      const closed = () => rows.map((x) => x.querySelectorAll('.playing-card.back').length).join()
+      const places = () => [...pop.querySelectorAll('.street-dealt li, .street-dealt .playing-card, .log-moves li')].map((x) => {
+        const b = x.getBoundingClientRect()
+        return [b.left, b.top, b.width, b.height].map(Math.round).join(' ')
+      }).join('; ')
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 100))
+      const start = places()
+      const all = '${backs.join()}'
+      if (closed() !== all) bad.push('рубашек у меня по улицам ' + closed() + ', а не ' + all)
+      for (const [i, row] of rows.entries()) {
+        const fire = (type) => row.dispatchEvent(new PointerEvent(type, { bubbles: true }))
+        const height = row.getBoundingClientRect().height
+        if (height < 44) bad.push('строка под палец — ' + height + ' px')
+        const held = all.split(',').map((n, k) => (k === i ? '0' : n)).join()
+        fire('pointerdown')
+        await wait()
+        if (closed() !== held) bad.push('под пальцем рубашек ' + closed() + ', а не ' + held)
+        if (places() !== start) bad.push('под пальцем строки или карты сдвинулись')
+        fire('pointerup')
+        await wait()
+        if (closed() !== all) bad.push('отпустили — карты не закрылись')
+        fire('pointerdown')
+        await wait()
+        document.dispatchEvent(new Event('visibilitychange'))
+        await wait()
+        if (closed() !== all) bad.push('ушли с экрана — карты не закрылись')
+        fire('pointerup')
+      }
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `${width} px: ${line}`))
+  }
+  console.log(`  мои карты под пальцем: ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`«Ход раздачи», мои закрытые карты:\n${bad.join('\n')}`)
+}
+
+// Где по ширине стоит каждый игрок в строках карт улиц «Хода раздачи» (#427): одинаково — и переносы те же
+async function dealtLefts(d: Device): Promise<string> {
+  const out: string[] = []
+  const widths = d.size.width === 390 ? [320, 360, 390] : [d.size.width]
+  for (const width of widths) {
+    if (widths.length > 1) await d.setWidth(width)
+    const lefts = await d.eval<string>(`[...document.querySelectorAll('.log-pop .street-dealt')].map((ul) => [...ul.children].map((li) => Math.round(li.getBoundingClientRect().left)).join(' ')).join(' | ')`)
+    out.push(`${width} px: ${lefts}`)
+  }
+  return out.join('\n')
 }
 
 // Карты по улицам стада (#402) в блоке what: улиц и игроков на них — как в counts; имя и карты игрока — внутри его строки и

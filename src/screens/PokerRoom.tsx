@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type HTMLAttributes, type ReactNode, type RefObject } from 'react'
 import {
   BOARD_GROUP,
   boardGroup,
@@ -1642,18 +1642,71 @@ function StreetCards({ street }: { street: HistoryStreet }) {
   return street.board.length > 0 ? <CardRow cards={street.board} size="small" /> : null
 }
 
-// Стад (#402): кому какие карты пришли на улице — перед её ходами; чужая закрытая — рубашкой, как у места; я — жирно
-function StreetDealtList({ dealt }: { dealt: StreetDealt[] }) {
+// Стад (#402): кому какие карты пришли на улице — перед её ходами; чужая закрытая — рубашкой, как у места; я — жирно.
+// open: false (#427, «Ход раздачи») — и мои закрытые рубашкой, пока на них не держат палец (StreetPeek)
+function StreetDealtList({ dealt, open = true }: { dealt: StreetDealt[]; open?: boolean }) {
   return (
     <ul className="street-dealt">
       {dealt.map((p) => (
         <li key={p.id} className={p.mine && 'history-me'}>
-          <span className="street-dealt-name">{p.name}</span>
-          <CardRow cards={p.cards} size="small" />
+          {!open && p.closed ? (
+            <StreetPeek name={p.name} cards={p.cards} closed={p.closed} />
+          ) : (
+            <>
+              <span className="street-dealt-name">{p.name}</span>
+              <CardRow cards={p.cards} size="small" />
+            </>
+          )}
         </li>
       ))}
     </ul>
   )
+}
+
+// Мои карты улицы, среди которых есть закрытые (#427): держишь палец на имени или картах — лицом, отпустил — рубашкой.
+// Карты мелкие, поэтому касание ловит вся строка игрока
+function StreetPeek({ name, cards, closed }: { name: string; cards: (Card | null)[]; closed: number[] }) {
+  const { peek, hold } = usePeek()
+  return (
+    <span className="street-peek" {...hold}>
+      <span className="street-dealt-name">{name}</span>
+      <CardRow cards={cards.map((c, i) => (peek || !closed.includes(i) ? c : null))} size="small" />
+    </span>
+  )
+}
+
+// Палец на картах — peek, отпустил или ушёл с экрана — нет. hold — на элемент, который держат
+function usePeek() {
+  const [peek, setPeek] = useState(false)
+  const on = () => setPeek(true)
+  const off = () => setPeek(false)
+
+  // Ушли с экрана с пальцем на картах — закрыть
+  useEffect(() => {
+    document.addEventListener('visibilitychange', off)
+    return () => document.removeEventListener('visibilitychange', off)
+  }, [])
+
+  const hold: HTMLAttributes<HTMLElement> = {
+    role: 'button',
+    tabIndex: 0,
+    'aria-pressed': peek,
+    'aria-label': 'Подглядеть свои карты — держите палец',
+    onPointerDown: (e) => {
+      e.preventDefault()
+      on()
+    },
+    onPointerUp: off,
+    onPointerLeave: off,
+    onPointerCancel: off,
+    onContextMenu: (e) => e.preventDefault(),
+    onKeyDown: (e) => {
+      if (e.key === ' ' || e.key === 'Enter') on()
+    },
+    onKeyUp: off,
+    onBlur: off,
+  }
+  return { peek, hold }
 }
 
 // «Подглядеть»: свои карты рубашкой; держишь палец — лицом, отпустил — снова рубашкой.
@@ -1676,15 +1729,7 @@ function PeekCards(props: {
 }) {
   const { cards, open, size, hint, label = null, fly, seen = [], wrap = false, perRow } = props
   const className = `${props.className ?? 'peek-cards'}${perRow ? ' card-lines' : ''}`
-  const [peek, setPeek] = useState(false)
-  const on = () => setPeek(true)
-  const off = () => setPeek(false)
-
-  // Ушли с экрана с пальцем на картах — закрыть
-  useEffect(() => {
-    document.addEventListener('visibilitychange', off)
-    return () => document.removeEventListener('visibilitychange', off)
-  }, [])
+  const { peek, hold } = usePeek()
 
   // Рубашкой — пустая строка того же места: карты не прыгают под пальцем, когда подпись появляется
   // Подпись целиком (wrap): рубашкой — та же подпись невидимой, место то же
@@ -1718,24 +1763,7 @@ function PeekCards(props: {
 
   return (
     <>
-      <div
-        className={className}
-        role="button"
-        tabIndex={0}
-        aria-pressed={peek}
-        aria-label="Подглядеть свои карты — держите палец"
-        onPointerDown={(e) => {
-          e.preventDefault()
-          on()
-        }}
-        onPointerUp={off}
-        onPointerLeave={off}
-        onPointerCancel={off}
-        onContextMenu={(e) => e.preventDefault()}
-        onKeyDown={(e) => (e.key === ' ' || e.key === 'Enter') && on()}
-        onKeyUp={off}
-        onBlur={off}
-      >
+      <div className={className} {...hold}>
         {cardLines(
           cards.map((c, i) => (
             <PlayingCard key={i} card={peek || seen.includes(i) ? c : null} size={size} fly={fly && flyKey(fly, i)} seen={seen.includes(i)} />
@@ -2005,7 +2033,7 @@ export function PokerTable(props: {
   return (
     <>
       {feltBox}
-      {logOpen && table && <HandLogPop table={table} me={v.me?.id ?? null} onClose={() => setLogOpen(false)} />}
+      {logOpen && table && <HandLogPop table={table} me={v.me?.id ?? null} open={open} onClose={() => setLogOpen(false)} />}
     </>
   )
 }
@@ -2013,8 +2041,10 @@ export function PokerTable(props: {
 // «Ход раздачи» (#258) — поверх стола: улицы текущей раздачи вживую (liveHandView), последний ход — внизу, на виду.
 // Раздача кончилась при открытой панели — она целиком, с пометкой «раздача закончена», до закрытия (у живых карт
 // журнала прошлой в столе нет — держится последний стол этой раздачи). Суммы: в фишках / в ББ — та же настройка,
-// что касание своего места (Р-64). Закрыть — «✕», Esc, касание вне панели. me — я: мои карты стада по улицам (#402)
-function HandLogPop({ table, me, onClose }: { table: TableState; me: string | null; onClose: () => void }) {
+// что касание своего места (Р-64). Закрыть — «✕», Esc, касание вне панели. me — я: мои карты стада по улицам (#402).
+// open (#427) — «Мои карты всегда открыты», как у моего места: нет — мои закрытые рубашкой, пока не держат палец, а свои
+// сброс и обмен — строкой без карт
+function HandLogPop({ table, me, open, onClose }: { table: TableState; me: string | null; open: boolean; onClose: () => void }) {
   const inBB = useBigBlinds()
   const pinned = useRef<number | null>(null) // раздача, открытая касанием
   const kept = useRef<TableState | null>(null) // последний стол с ней
@@ -2022,7 +2052,7 @@ function HandLogPop({ table, me, onClose }: { table: TableState; me: string | nu
   if (pinned.current === null && current) pinned.current = current.number
   if (current && current.number === pinned.current) kept.current = table
   const source = kept.current ?? table
-  const view = liveHandView(source, inBB, me)
+  const view = liveHandView(source, inBB, me, open)
   const ended = view !== null && (view.ended || source !== table)
   const unit = inBB && view ? view.bb : null
   const body = useRef<HTMLDivElement>(null)
@@ -2071,7 +2101,7 @@ function HandLogPop({ table, me, onClose }: { table: TableState; me: string | nu
                     <StreetCards street={s} />
                     {s.pot !== null && <span className="muted">банк {stackText(s.pot, unit)}</span>}
                   </div>
-                  {s.dealt && <StreetDealtList dealt={s.dealt} />}
+                  {s.dealt && <StreetDealtList dealt={s.dealt} open={open} />}
                   {s.moves.length > 0 && (
                     <ol className="log-moves">
                       {s.moves.map((m, k) => (
