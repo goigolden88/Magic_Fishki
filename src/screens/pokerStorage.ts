@@ -1,4 +1,6 @@
 import { parseBotTable, type BotTable } from '../calc/botTable'
+import { parseClockDraft } from '../calc/clockForm'
+import { parseEveningClock, type EveningClock } from '../calc/eveningClock'
 import { botsEvening } from '../calc/evenings'
 import { isLastGame, parseLastGame, type LastGame, type LastGameKind } from '../calc/lastGame'
 import { parseLocalTable, type LocalTable } from '../calc/localTable'
@@ -18,7 +20,7 @@ import { markLocalDirty } from '../store/db'
 import type { CSSProperties } from 'react'
 
 // Покер онлайн: пароль компании, свой адрес сервера, места в комнатах, «кто я» ведущего, записанные итоги,
-// звук «ваш ход», «карты всегда открыты», «анимация карт», стол на этом телефоне и стол против ботов,
+// звук «ваш ход», «карты всегда открыты», «анимация карт», стол на этом телефоне и стол против ботов, «Часы турнира» (#425),
 // последняя открытая игра для «Продолжить» (#209), «HUD у мест: коротко / подробно» (#243), своя рубашка картинкой (#220),
 // своя аватарка картинкой и «Аватарки: показывать / не показывать» (#298) —
 // данные этого устройства,
@@ -54,6 +56,9 @@ const HUD_DETAIL_KEY = 'fishki.poker.hudDetail'
 const AVATAR_KEY = 'fishki.poker.avatar' // своя картинка аватарки (#298): только это устройство
 const AVATARS_SHOWN_KEY = 'fishki.poker.avatarsShown' // «Аватарки: не показывать» (#298): 'off'
 const SEATED_KEY = 'fishki.poker.seated' // «Стол: как сидим» (#315): 'on'
+const CLOCK_KEY = 'fishki.poker.clock' // «Часы турнира» (#425): идущие или законченные
+const CLOCK_DRAFT_KEY = 'fishki.poker.clockDraft' // их настройка до «Начать»
+const CLOCK_SOUND_KEY = 'fishki.poker.clockSound' // звук часов: 'off'
 
 // Синхронизация между устройствами (#264): ключи, что входят в копию, — при каждой смене значения время правки
 // в SYNC_STAMPS_KEY ({ ключ: ISO }) и отметка «не отправлено» в базе (store/db.ts). Слияние — по ключу целиком,
@@ -389,6 +394,76 @@ export function clearBotTable() {
   write(BOTS_KEY, '')
   forgetLastGame('bots')
 }
+
+// «Часы турнира» (#425, Р-154): часы на устройстве одни — и черновик их настройки до «Начать». Не в копию и не в
+// синхронизацию. Часы бывают открыты в двух вкладках, поэтому память читается каждый раз — перемена ложится на
+// свежее, а не на то, что эта вкладка помнит; разбирается, только если строка другая: тот же объект — тем же.
+// Память запись не приняла — дальше живёт копия страницы, до закрытия
+function sharedValue<T>(key: string, parse: (text: string) => T | null) {
+  let text = ''
+  let value: T | null = null
+  let volatile = false
+  const listeners = new Set<() => void>()
+
+  function load(): T | null {
+    if (volatile) return value
+    const stored = read(key)
+    if (stored !== text) {
+      text = stored
+      value = stored ? parse(stored) : null
+    }
+    return value
+  }
+
+  function save(next: T | null) {
+    value = next
+    text = next === null ? '' : JSON.stringify(next)
+    try {
+      if (text) localStorage.setItem(key, text)
+      else localStorage.removeItem(key)
+      volatile = false
+    } catch {
+      volatile = true
+    }
+    for (const listener of listeners) listener()
+  }
+
+  function subscribe(listener: () => void): () => void {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === key || e.key === null) listener()
+    }
+    listeners.add(listener)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      listeners.delete(listener)
+      window.removeEventListener('storage', onStorage)
+    }
+  }
+
+  return { load, save, subscribe }
+}
+
+const clock = sharedValue(CLOCK_KEY, parseEveningClock)
+export const loadClock = clock.load
+export const saveClock = clock.save // null — «Удалить часы»
+export const subscribeClock = clock.subscribe
+
+// Перемена идущих часов: change получает часы из памяти устройства; вернула их же — писать нечего
+export function updateClock(change: (clock: EveningClock) => EveningClock) {
+  const before = loadClock()
+  if (!before) return
+  const after = change(before)
+  if (after !== before) saveClock(after)
+}
+
+const clockDraft = sharedValue(CLOCK_DRAFT_KEY, parseClockDraft)
+export const loadClockDraft = clockDraft.load
+export const saveClockDraft = clockDraft.save
+export const subscribeClockDraft = clockDraft.subscribe
+
+// Звук часов — свой: «ваш ход» от него не зависит. Сначала — включён
+export const loadClockSound = () => read(CLOCK_SOUND_KEY) !== 'off'
+export const saveClockSound = (on: boolean) => write(CLOCK_SOUND_KEY, on ? '' : 'off')
 
 // Заметки об игроках и подписи цветов (Р-56): копия — в памяти страницы, экраны подписаны на перемены —
 // заметка, поправленная за столом, сразу видна у всех мест с этим именем

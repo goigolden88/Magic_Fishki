@@ -1021,6 +1021,248 @@ a.button-link.primary {
   }
 }
 
+/* «Часы турнира» (#425). Настройка и расписание: подписи полей разной длины — поля по нижнему краю */
+.clock-fields {
+  align-items: end;
+}
+
+.clock-group {
+  margin-top: 1rem;
+}
+
+.clock-group .field {
+  margin-top: 0.6rem;
+}
+
+.schedule li {
+  border-top: 1px solid var(--line);
+}
+
+.step-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.4rem 0.25rem;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+
+.step-number {
+  min-width: 1.5rem;
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.step-what {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.step-now {
+  color: var(--gold);
+}
+
+.step-break .step-what {
+  font-weight: 400;
+}
+
+.step-past {
+  color: var(--muted);
+}
+
+.step-spare {
+  margin: 0;
+  padding: 0.6rem 0.25rem 0;
+}
+
+.step-open {
+  padding: 0 0.25rem 0.9rem;
+}
+
+button.clock-back {
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.5rem 0.25rem;
+  font-size: 1.05rem;
+}
+
+/* Экран часов: телефон посреди стола — всё окно, главное без прокрутки и вдоль, и поперёк. Размеры крупного — от
+   места под ним (запрос размера) и числа знаков (--chars): блайнды в шесть знаков в строку помещаются */
+.clock-screen {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding: calc(env(safe-area-inset-top) + 0.25rem) calc(env(safe-area-inset-right) + 0.75rem)
+    calc(env(safe-area-inset-bottom) + 0.5rem) calc(env(safe-area-inset-left) + 0.75rem);
+}
+
+.clock-screen .bar {
+  min-height: 2.75rem;
+  gap: 0.75rem;
+}
+
+.clock-screen .bar-link {
+  padding: 0.5rem 0.25rem;
+  color: inherit;
+}
+
+/* Последняя минута — ещё и рамкой, и словами: не только цветом */
+.clock-minute {
+  background: var(--cashout);
+  color: var(--on-cashout);
+  box-shadow: inset 0 0 0 0.35rem currentColor;
+}
+
+.clock-break {
+  background: var(--buyin);
+  color: var(--on-buyin);
+}
+
+.clock-face {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+}
+
+.clock-lines {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  height: 100%;
+  text-align: center;
+}
+
+.clock-lines p {
+  margin: 0;
+}
+
+.clock-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2em 0.6em;
+  font-size: clamp(1.1rem, min(6cqw, 8cqh), 4rem);
+  line-height: 1.2;
+}
+
+.clock-note {
+  padding: 0 0.5em;
+  border: 2px solid currentColor;
+  border-radius: 0.4em;
+  font-size: 0.8em;
+  font-weight: 600;
+}
+
+.clock-paused {
+  background: var(--text);
+  color: var(--bg);
+  font-size: 1.4em;
+  font-weight: 700;
+}
+
+/* Пауза видна сразу: крупная метка, а время приглушено */
+.clock-head:has(.clock-paused) + .clock-time {
+  opacity: 0.55;
+}
+
+.clock-time,
+.clock-blinds {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.clock-time {
+  font-size: min(100cqw / (var(--chars) * 0.6), 32cqh);
+}
+
+.clock-label {
+  font-size: clamp(0.9rem, min(4.5cqw, 5cqh), 2rem);
+  line-height: 1.2;
+}
+
+.clock-blinds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0 1.5rem;
+}
+
+.clock-blinds strong {
+  font-size: min(100cqw / (var(--chars) * 0.62), 20cqh);
+  line-height: 1.1;
+}
+
+.clock-ante {
+  font-size: min(100cqw / (var(--chars) * 0.62), 10cqh);
+}
+
+@container (max-aspect-ratio: 1/1) {
+  .clock-long strong {
+    display: flex;
+    flex-direction: column;
+    font-size: min(100cqw / (var(--half) * 0.62), 12cqh);
+  }
+}
+
+/* Мельче — но с другого конца стола прочесть можно */
+.clock-facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 1.5em;
+  font-size: clamp(0.85rem, min(5cqw, 6cqh), 2.2rem);
+  line-height: 1.25;
+}
+
+.clock-caption {
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+  line-height: 1.3;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.clock-tap {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.clock-dock {
+  display: flex;
+  gap: 0.5rem;
+  width: 100%;
+  max-width: 40rem;
+  margin: 0.5rem auto 0;
+}
+
+.clock-dock .big:not(.grow) {
+  min-width: 4rem;
+  font-size: 1.5rem;
+}
+
+.clock-gear-line {
+  margin: 0 0 0.5rem;
+}
+
+.clock-gear {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); /* 8 rem — «Предыдущий» целиком */
+  gap: 0.5rem;
+}
+
+.clock-gear .big {
+  padding: 0.3rem 0.5rem;
+}
+
 /* «Тренажёр» (#213): борд, строка счёта, стороны; на широком окне стороны — по две в ряд (сами, по ширине) */
 .trainer-status {
   min-height: 1.4em;
@@ -4740,7 +4982,7 @@ input.bet-amount {
   }
 
   .poker-home .modes {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr)); /* шесть карточек (#425) — два ряда по три */
   }
 
   /* «Тренажёр» (#213) — шире колонки учёта: стороны по две в ряд */

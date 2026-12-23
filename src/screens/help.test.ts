@@ -20,6 +20,13 @@ import {
 
 // Вместо чисел — метка: цифра в выводе значит, что число вписано в текст руками
 const PLACEHOLDERS: HelpValues = {
+  clockHours: '‹часов игры›',
+  clockPlayers: '‹игроков у часов›',
+  clockLevels: '‹своя длина уровня›',
+  clockStep: '‹минут строки›',
+  clockBreakEvery: '‹уровней до перерыва›',
+  clockBreakMinutes: '‹перерыв часов›',
+  clockMinuteButtons: '‹кнопки минут›',
   rate: '‹курс›',
   buyin: '‹закуп›',
   amounts: '‹суммы›',
@@ -292,7 +299,7 @@ describe('справка', () => {
   it('группы и разделы в них — по экранам приложения', () => {
     expect(helpGroups(HELP_VALUES).map((g) => [g.title, g.sections.map((s) => s.title)])).toEqual([
       ['Учёт вечера', ['Игры', 'Из Телеграма', 'Игра', 'Казино', 'Игроки', 'Карточка игрока', 'Как считаются переводы']],
-      ['Покер: начать игру', ['Играть', 'Комната покера', 'Ведущий', 'Кэш и турнир', 'Стол на этом телефоне', 'Против ботов']],
+      ['Покер: начать игру', ['Играть', 'Комната покера', 'Ведущий', 'Кэш и турнир', 'Стол на этом телефоне', 'Против ботов', 'Часы турнира']],
       [
         'Покер: за столом',
         [
@@ -373,7 +380,7 @@ describe('справка', () => {
   // из «Пятницы у Бори», подробности с текстом
   it('все разделы — что это, шаги, пример, подробности', () => {
     const sections = allHelpSections(HELP_VALUES)
-    expect(sections.length).toBe(31)
+    expect(sections.length).toBe(32)
     for (const s of sections) {
       expect(s.about.length, s.title).toBeLessThanOrEqual(300)
       expect(s.about.length, s.title).toBeGreaterThan(0)
@@ -460,6 +467,13 @@ describe('справка', () => {
 
   it('числа — те же, что у экранов', () => {
     expect(HELP_VALUES).toEqual({
+      clockHours: 'от 1 до 12',
+      clockPlayers: 'от 2 до 20',
+      clockLevels: 'от 5 до 60',
+      clockStep: 'от 1 до 120',
+      clockBreakEvery: '4',
+      clockBreakMinutes: '10',
+      clockMinuteButtons: '«−1 мин» и «+1 мин»',
       rate: '0,5',
       buyin: formatNumber(1000),
       amounts: [500, 1000, 2000].map(formatNumber).join(', '),
