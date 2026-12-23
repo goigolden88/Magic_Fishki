@@ -69,6 +69,18 @@ const PLACEHOLDERS: HelpValues = {
   autoOpenDefault: '‹столы сами сначала›',
   flipSeconds: '‹стол переворачивается›',
   mixVoteSeconds: '‹голосование микса›',
+  programFirst: '‹набор сначала›',
+  programSets: '‹готовые наборы›',
+  programLines: '‹строки набора›',
+  programMin: '‹игр в программе от›',
+  programMax: '‹игр в программе до›',
+  programGone: '‹игра выпала›',
+  programHands: '‹раздач на игру›',
+  programHandsMax: '‹раздач на игру до›',
+  programMinutes: '‹минут на игру›',
+  programMinutesMin: '‹минут на игру от›',
+  programMinutesMax: '‹минут на игру до›',
+  programSeats: '‹тесные игры›',
   runVoteSeconds: '‹выбор прогона›',
   muckVoteSeconds: '‹пауза мака›',
   quickBetsPot: '‹ставки после флопа›',
@@ -263,6 +275,7 @@ const NOT_IN_CODE = new Set<string>([
 // В справке — в другом падеже или собрано из частей; в коде — эти части
 const IN_CODE_AS: Record<string, string[]> = {
   'Анимацией карт': ['Анимация карт'],
+  'Программе вечера': ['Программа вечера'],
   'Олл-ина': ['Олл-ин'],
   'Истории раздач': ['История раздач'],
   'Прошлых вечеров': ['Прошлые вечера'],
@@ -312,7 +325,7 @@ describe('справка', () => {
           'Конец игры и связь',
         ],
       ],
-      ['Покер: игры', ['Холдем, омаха, шорт-дек', 'Свои игры', 'Микс', 'Прогнать несколько раз']],
+      ['Покер: игры', ['Холдем, омаха, шорт-дек', 'Свои игры', 'Микс', 'Программа вечера', 'Прогнать несколько раз']],
       ['Тренажёр', ['Калькулятор', 'Чарты']],
       ['Приложение', ['Настройки', 'Синхронизация', 'Компьютер и широкое окно', 'Данные', 'Если что-то не так']],
     ])
@@ -380,7 +393,7 @@ describe('справка', () => {
   // из «Пятницы у Бори», подробности с текстом
   it('все разделы — что это, шаги, пример, подробности', () => {
     const sections = allHelpSections(HELP_VALUES)
-    expect(sections.length).toBe(32)
+    expect(sections.length).toBe(33)
     for (const s of sections) {
       expect(s.about.length, s.title).toBeLessThanOrEqual(300)
       expect(s.about.length, s.title).toBeGreaterThan(0)
@@ -515,6 +528,20 @@ describe('справка', () => {
       autoOpenDefault: '5',
       flipSeconds: '1,5',
       mixVoteSeconds: '15',
+      // «Программа вечера» (#423)
+      programFirst: '«HORSE»',
+      programSets:
+        '«HORSE» — холдем фикс-лимит, Омаха хай/лоу (фикс), Razz, 7-Card Stud, Stud хай/лоу; «8 игр» — 2-7 Triple Draw, холдем фикс-лимит, Омаха хай/лоу (фикс), Razz, 7-Card Stud, Stud хай/лоу, холдем без лимита, омаха пот-лимит',
+      programLines: '«HORSE, по кругу» или «Свой набор: 4 игры, каждые 20 мин»',
+      programMin: '2',
+      programMax: '10',
+      programGone: '«Из набора выпала 1 игра — её больше нет в „Своих играх“ этого телефона»',
+      programHands: '8',
+      programHandsMax: '50',
+      programMinutes: '20',
+      programMinutesMin: '5',
+      programMinutesMax: '120',
+      programSeats: '«Razz, 7-Card Stud, Stud хай/лоу — до 7 игроков: сядет больше — пропустятся»',
       runVoteSeconds: '10',
       showdownSeconds: '6',
       muckVoteSeconds: '7',
