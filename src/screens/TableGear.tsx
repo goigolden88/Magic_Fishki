@@ -7,9 +7,10 @@ import { loadMyLook } from './pokerStorage'
 
 // «⚙» за столом (#243): карточка поверх стола — менять, не выходя из-за него. «Готово» и Esc закрывают;
 // игра на это время идёт как шла. Карточка — вне обёртки стола: сукно и рубашка стола не красят образцы выбора.
-// done — надпись кнопки закрытия («Что нового», #261: «Понятно»)
-export function GearPop(props: { title: string; onClose: () => void; children: ReactNode; done?: string }) {
-  const { title, onClose, children, done = 'Готово' } = props
+// done — надпись кнопки закрытия («Что нового», #261: «Понятно»). head — строка под заголовком, что не листается
+// вместе с остальным (время у «Игроков» часов, #426)
+export function GearPop(props: { title: string; onClose: () => void; children: ReactNode; done?: string; head?: ReactNode }) {
+  const { title, onClose, children, done = 'Готово', head } = props
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
@@ -21,6 +22,7 @@ export function GearPop(props: { title: string; onClose: () => void; children: R
     <div className="gear-shade" onClick={onClose}>
       <section className="card gear-pop" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <h2>{title}</h2>
+        {head}
         <div className="gear-body">{children}</div>
         <button type="button" className="big primary wide" onClick={onClose}>
           {done}

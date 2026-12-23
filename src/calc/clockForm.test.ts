@@ -13,11 +13,16 @@ import {
   parseClockDraft,
   plannedMs,
   recount,
+  gameFacts,
+  lateRebuyText,
   withForm,
+  withGame,
   type ClockDraft,
   type ClockForm,
   type StepChange,
 } from './clockForm'
+import { bust, type ClockGame } from './clockGame'
+import { newGameForm } from './clockGameForm'
 import { endClock, jumpStep, pauseClock, startClock, type ClockStep, type EveningClock } from './eveningClock'
 
 const MIN = 60_000
@@ -94,6 +99,30 @@ describe('Настройка часов', () => {
     expect(again.steps).toEqual(set(newDraft(6, 1000), { hours: '5' }).steps)
     // Набрали то же число иначе — спрашивать не о чем
     expect(asksRecount(set(edited, { stack: '1 000' }))).toBe(false)
+  })
+
+  it('«Игроки и деньги»: выбрали людей — «Игроков» берётся отсюда, и после «Оставить правки»', () => {
+    const regulars = 'абвгд'.split('').map((name) => ({ id: name, name }))
+    const draft = withGame(newDraft(3, 1000), newGameForm(regulars))
+    expect(draft.form.players).toBe('5')
+    expect(draft.steps).toEqual(set(newDraft(3, 1000), { players: '5' }).steps)
+    expect(set(draft, { hours: '4' }).game).toBe(draft.game)
+    // Один человек — расписание прежнее, а начать нельзя; выключили блок — можно
+    const one = withGame(draft, { ...draft.game!, picked: regulars.slice(0, 1) })
+    expect(one.form.players).toBe('5')
+    expect(draftError(one)).toMatch(/Кто играет/)
+    expect(draftError(withGame(one, { ...one.game!, on: false }))).toBeNull()
+
+    const edited = change(draft, { type: 'edit', index: 0, step: level(7, 1) })
+    const more = withGame(edited, { ...edited.game!, guests: ['е'] })
+    expect(asksRecount(more)).toBe(true)
+    const kept = keepEdits(more)
+    expect(asksRecount(kept)).toBe(false)
+    expect(kept.steps).toBe(edited.steps)
+    expect(kept.form.players).toBe('6')
+
+    expect(parseClockDraft(JSON.stringify(more))).toEqual(more)
+    expect(parseClockDraft(JSON.stringify({ ...more, game: {} }))).toBeNull()
   })
 
   it('добавить и убрать: конец плана едет, запас — нет', () => {
@@ -186,6 +215,45 @@ describe('Экран часов', () => {
     // «Следующий» время игры не двигает
     expect(texts(endClock(jumpStep(clockOf(), 1, at(5)), at(6)))[0]).toBe('Играли 6 мин')
     expect(plain(clockLine(endClock(clockOf(), at(65)), at(99)))).toBe('Игра окончена · Играли 1 ч 05 мин')
+  })
+
+  describe('игроки и деньги', () => {
+    const GAME: ClockGame = {
+      id: 'G',
+      players: 'абвг'.split('').map((name) => ({ id: name, name })),
+      buyIn: 100,
+      stack: 1000,
+      rebuyLevels: 2,
+      addon: null,
+      prizes: null,
+      events: [],
+    }
+    const withPlayers = (part: Partial<ClockGame> = {}): EveningClock => ({ ...clockOf(), game: { ...GAME, ...part } })
+    const facts = (clock: EveningClock, now: number) => gameFacts(clock, now).map(plain)
+
+    it('сколько играют, средний стек, фонд и срок ребая', () => {
+      const out = withPlayers({ events: bust(GAME, 'а', T0, 'e').events })
+      expect(facts(out, at(5))).toEqual(['Играют 3 из 4', 'Средний стек 1 333', 'Фонд 400 ₽', 'Ребаи — до конца уровня 2, ещё 35 мин'])
+      expect(facts(withPlayers({ buyIn: 0, rebuyLevels: 0 }), at(5))).toEqual(['Играют 4 из 4', 'Средний стек 1 000'])
+      expect(facts(clockOf(), at(5))).toEqual([])
+    })
+
+    it('ребай закрыт — вопрос; назад к уровню кнопкой — снова открыт', () => {
+      const clock = withPlayers()
+      expect(lateRebuyText(clock, at(39))).toBeNull()
+      expect(lateRebuyText(clock, at(41))).toBe('Ребаи закрыты: уровень 2 кончился. Всё равно?')
+      expect(lateRebuyText(clock, at(55))).toBe('Ребаи закрыты с уровня 3. Всё равно?')
+      expect(facts(clock, at(41))).toHaveLength(3)
+      expect(lateRebuyText(jumpStep(clock, -1, at(41)), at(42))).toBeNull()
+    })
+
+    it('ребай до последнего уровня или дальше — не закрывается', () => {
+      for (const rebuyLevels of [3, 9]) {
+        const clock = withPlayers({ rebuyLevels })
+        expect(facts(clock, at(300))[3]).toBe('Ребаи — до конца игры')
+        expect(lateRebuyText(clock, at(300))).toBeNull()
+      }
+    })
   })
 
   it('номер уровня — без перерывов', () => {

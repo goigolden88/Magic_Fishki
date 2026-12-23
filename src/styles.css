@@ -1166,9 +1166,9 @@ button.clock-back {
   font-weight: 700;
 }
 
-/* Пауза видна сразу: крупная метка, а время приглушено */
+/* Пауза видна сразу: крупная метка, а время приглушено — не бледнее 3 : 1 к фону: «День», последняя минута — 3,3 */
 .clock-head:has(.clock-paused) + .clock-time {
-  opacity: 0.55;
+  opacity: 0.72;
 }
 
 .clock-time,
@@ -1244,9 +1244,39 @@ button.clock-back {
   margin: 0.5rem auto 0;
 }
 
-.clock-dock .big:not(.grow) {
-  min-width: 4rem;
+/* Кнопка — не уже своей надписи: не входят в ряд — переносятся */
+.clock-dock .big {
+  min-width: auto;
+  padding: 0 0.6rem;
+}
+
+.clock-dock .big.grow {
+  flex: 1 1 auto;
+}
+
+.clock-dock .clock-gear-open {
+  min-width: 3.5rem;
   font-size: 1.5rem;
+}
+
+/* Победитель (#426): имя и «Записать вечер» — в том же ряду, на узком окне — строками выше */
+.clock-won {
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 56rem;
+}
+
+.clock-won .big:not(.clock-gear-open) {
+  flex: 1 1 auto;
+}
+
+.clock-winner {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-size: 1.2rem;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: break-word;
 }
 
 .clock-gear-line {
@@ -1261,6 +1291,154 @@ button.clock-back {
 
 .clock-gear .big {
   padding: 0.3rem 0.5rem;
+}
+
+/* «Игроки и деньги» (#426): галочки людей — колонками, сколько поместится */
+.clock-game-on {
+  border-top: 0;
+  font-weight: 600;
+}
+
+.clock-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  column-gap: 1rem;
+}
+
+.clock-people .check,
+.clock-who {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+/* «Игроки» поверх часов: время — под заголовком, не листается. Телефон лёжа низкий — карточка во всю его высоту */
+.gear-pop:has(.clock-players) {
+  max-height: calc(100dvh - 1rem);
+}
+
+.clock-pop-line {
+  margin: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Игрок и его кнопки — в строку, не входят — кнопки ниже, справа */
+.clock-player {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem 0.6rem;
+}
+
+.clock-who {
+  display: flex;
+  flex: 1 1 8rem;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.clock-who .muted {
+  font-size: 0.9rem;
+}
+
+.clock-acts {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.clock-acts .big {
+  min-height: 3rem;
+  padding: 0 0.75rem;
+  font-size: 1rem;
+}
+
+.clock-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+
+.clock-marks button {
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--muted);
+  background: none;
+  font-size: 0.9rem;
+}
+
+.clock-late {
+  margin-top: 0.75rem;
+}
+
+/* Места и призы: телефон — две строки на игрока, от 600 px — одна */
+.clock-results li {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  grid-template-areas: 'place who net' '. prize move';
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.clock-results li.clock-bare {
+  grid-template-areas: 'place who move';
+}
+
+.clock-results .num:first-child {
+  grid-area: place;
+  font-weight: 700;
+}
+
+.clock-results .clock-who {
+  grid-area: who;
+}
+
+.clock-move {
+  display: flex;
+  grid-area: move;
+  gap: 0.4rem;
+}
+
+.clock-prize {
+  display: flex;
+  grid-area: prize;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
+.clock-prize input {
+  max-width: 9rem;
+  min-width: 0;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.4rem 0.6rem;
+}
+
+.clock-net {
+  display: flex;
+  grid-area: net;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.3;
+}
+
+.clock-net .muted {
+  font-size: 0.9rem;
+}
+
+@media (min-width: 600px) {
+  .clock-results li {
+    grid-template-columns: 1.75rem minmax(0, 1fr) 6.5rem 13rem 7rem;
+    grid-template-areas: 'place who move prize net';
+  }
+
+  .clock-results li.clock-bare {
+    grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  }
 }
 
 /* «Тренажёр» (#213): борд, строка счёта, стороны; на широком окне стороны — по две в ряд (сами, по ширине) */

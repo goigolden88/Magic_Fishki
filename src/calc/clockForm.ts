@@ -10,6 +10,8 @@ import {
   type BlindsInput,
   type BlindsPlan,
 } from './clockBlinds'
+import { averageStack, playing, pool, rubText, winner } from './clockGame'
+import { gameFormCount, gameFormError, parseGameForm, type ClockGameForm } from './clockGameForm'
 import { formatDuration } from './duration'
 import {
   addStep,
@@ -22,7 +24,7 @@ import {
   type ClockStep,
   type EveningClock,
 } from './eveningClock'
-import { formatNumber } from './format'
+import { formatNumber, wholeField } from './format'
 import { clockText } from './pokerView'
 import { levelText } from './tournamentForm'
 
@@ -48,6 +50,7 @@ export type ClockDraft = {
   steps: ClockStep[]
   planned: number // столько первых шагов — план, остальные — запас, если затянулось
   edited: boolean // расписание правили руками: смена полей сама его не пересчитывает
+  game?: ClockGameForm // «Игроки и деньги» (#426); нет — блок не открывали
 }
 
 // Перемена расписания — одна и та же у черновика и у идущих часов; add — новый шаг встаёт под номером index
@@ -92,11 +95,23 @@ export function recount(draft: ClockDraft): ClockDraft {
   if (!r.ok) return draft
   const { plan } = r
   const steps = planSteps(plan)
-  return { form: draft.form, base: draft.form, steps, planned: planned(steps, plan.levels.length), edited: false }
+  return { ...draft, base: draft.form, steps, planned: planned(steps, plan.levels.length), edited: false }
 }
 
-// «Оставить правки»: поля — снова те, от которых посчитано расписание
-export const keepEdits = (draft: ClockDraft): ClockDraft => ({ ...draft, form: draft.base })
+// «Игроки и деньги» (#426): выбрали людей — «Игроков» в расчёте блайндов берётся отсюда
+export function withGame(draft: ClockDraft, game: ClockGameForm): ClockDraft {
+  const next = { ...draft, game }
+  const count = gameFormCount(game)
+  if (!game.on || count < PLAYERS_MIN || count > PLAYERS_MAX) return next
+  return withForm(next, { ...draft.form, players: String(count) })
+}
+
+// «Оставить правки»: поля — снова те, от которых посчитано расписание. Выбранных людей это не отменяет —
+// «Игроков» остаётся по ним
+export function keepEdits(draft: ClockDraft): ClockDraft {
+  const form = draft.game?.on ? { ...draft.base, players: draft.form.players } : draft.base
+  return { ...draft, form, base: form }
+}
 
 // Пора спросить «Пересчитать?»: расписание правили руками, а поля с тех пор другие
 export function asksRecount(draft: ClockDraft): boolean {
@@ -107,7 +122,8 @@ export function asksRecount(draft: ClockDraft): boolean {
 export function draftError(draft: ClockDraft): string | null {
   if (asksRecount(draft)) return 'Поля сверху изменились — ответьте там, пересчитать ли расписание'
   const plan = formPlan(draft.form)
-  return plan.ok ? stepsError(draft.steps) : plan.error
+  if (!plan.ok) return plan.error
+  return stepsError(draft.steps) ?? (draft.game?.on ? gameFormError(draft.game) : null)
 }
 
 export function changeDraft(draft: ClockDraft, change: StepChange): { ok: true; draft: ClockDraft } | { ok: false; error: string } {
@@ -152,7 +168,10 @@ export function parseClockDraft(text: string): ClockDraft | null {
   if (!form || !base || !steps) return null
   const count = x.planned
   if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > steps.length) return null
-  return { form, base, steps, planned: count, edited: x.edited }
+  const draft = { form, base, steps, planned: count, edited: x.edited }
+  if (x.game === undefined) return draft
+  const game = parseGameForm(x.game)
+  return game && { ...draft, game }
 }
 
 // Номер уровня, на котором шаг index; у перерыва — уровня перед ним
@@ -219,10 +238,48 @@ export function endedText(clock: EveningClock): { played: string; reached: strin
   }
 }
 
-// Число из поля шага: пусто и не целое — NaN, словами ответит stepsError
-export function wholeField(text: string): number {
-  const clean = text.replace(/\s/g, '')
-  return /^\d+$/.test(clean) ? Number(clean) : NaN
+// ─── Игроки и деньги на экране часов (#426) ──────────────────────────────────
+
+// Сколько мс ребай ещё открыт; 'game' — уровень, до конца которого он идёт, не кончается; false — закрыт. Считается от
+// места в расписании: перевели уровень кнопкой или поправили минуты — срок едет сам
+export function rebuyLeft(clock: EveningClock, rebuyLevels: number, now: number): number | 'game' | false {
+  const { steps } = clock
+  const until = steps.findIndex((s, i) => s.kind === 'level' && levelNumber(steps, i) === rebuyLevels)
+  if (until === -1 || until === steps.length - 1) return 'game'
+  const v = clockView(clock, now)
+  if (v.index > until) return false
+  return steps.slice(v.index, until + 1).reduce((sum, s) => sum + s.minutes * MINUTE, 0) - v.passedMs
+}
+
+// Вопрос перед поздним ребаем; ещё открыт — null
+export function lateRebuyText(clock: EveningClock, now: number): string | null {
+  const levels = clock.game?.rebuyLevels ?? 0
+  if (levels === 0 || rebuyLeft(clock, levels, now) !== false) return null
+  const { index, step } = clockView(clock, now)
+  // Перерыв сразу после срока: следующий уровень ещё не начался
+  const justClosed = step.kind === 'break' && levelNumber(clock.steps, index) === levels
+  return justClosed ? `Ребаи закрыты: уровень ${levels} кончился. Всё равно?` : `Ребаи закрыты с уровня ${levels + 1}. Всё равно?`
+}
+
+// Строки под блайндами: «Играют 6 из 8», средний стек, фонд, срок ребая. Остался один — только фонд; без игроков — ничего
+export function gameFacts(clock: EveningClock, now: number): string[] {
+  const { game } = clock
+  if (!game) return []
+  const fund = pool(game) > 0 ? [`Фонд ${rubText(pool(game))}`] : []
+  if (winner(game)) return fund
+  const left = game.rebuyLevels > 0 ? rebuyLeft(clock, game.rebuyLevels, now) : false
+  const rebuy =
+    left === false
+      ? []
+      : left === 'game'
+        ? ['Ребаи — до конца игры']
+        : [`Ребаи — до конца уровня ${game.rebuyLevels}, ещё ${formatDuration(Math.ceil(left / MINUTE))}`]
+  return [
+    `Играют ${playing(game).length} из ${game.players.length}`,
+    `Средний стек ${formatNumber(averageStack(game))}`,
+    ...fund,
+    ...rebuy,
+  ]
 }
 
 function blindsInput(form: ClockForm): BlindsInput {
