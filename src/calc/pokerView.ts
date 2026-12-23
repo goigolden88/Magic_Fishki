@@ -1287,11 +1287,13 @@ function headOf(s: SavedHand): string {
   const record = s.hand.record
   const t = s.table
   const id = record?.game.id ?? t?.game ?? 'holdem'
-  // Своя игра (#224) — её названием; лимит — стола, если игра та же, иначе без лимита (как в выгрузке)
+  // Своя игра (#224) — её названием; лимит — из записи раздачи (#422): у стола к концу вечера он уже может быть другим.
+  // В старой записи его нет — стола, если игра та же, иначе без лимита (как в выгрузке)
   const own = isOwnGameId(id) ? record?.game.name : undefined
   // Стад с bring-in (#403) бывает только с фикс-лимитом
   const bringIn = isBringIn(record?.game)
-  const limit = bringIn ? 'fixed' : own !== undefined && t?.game !== id ? 'nolimit' : (t?.limit ?? (id === 'omaha' ? 'pot' : 'nolimit'))
+  const oldLimit = own !== undefined && t?.game !== id ? 'nolimit' : (t?.limit ?? (id === 'omaha' ? 'pot' : 'nolimit'))
+  const limit = bringIn ? 'fixed' : (record?.limit ?? oldLimit)
   // Хай/лоу (#227) — «…, хай/лоу»
   const hiLo = record?.game.hiLo ? ', хай/лоу' : ''
   const game = `${own ?? GAME_LABELS[id] ?? GAME_LABELS.holdem}, ${limitText(limit)}${hiLo}`

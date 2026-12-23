@@ -63,6 +63,7 @@
 // (09v-stad-pravila), справка; npm run shots -- vid-stad. Карты стада по улицам (#402): «Ход раздачи», история и «Текстом» (09z); npm run shots -- stad-ulitsy.
 // Стад с bring-in (#403): редактор (05zt), полоса плательщика и соседа, метка, «Мои фишки», история, правила (09zt), справка
 // (14zt); npm run shots -- bringin.
+// «Программа вечера» за столом (#422): строка, смена игры, пропуск, кнопки ведущего (09zu); npm run shots -- programma.
 // Обмен карт (#400): шесть мест, мой и чужой черёд, ва-банк, «Ход раздачи» и история (09x); npm run shots -- dro.
 // «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
 // закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
@@ -2798,6 +2799,224 @@ async function bombOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+// npm run shots -- programma (#422): «Программа вечера» за столом комнаты, я — ведущий. Идёт раздача, мой ход (09zu-razdacha)
+// и отметка «Пропустить игру ✓» в карточке «Ведущий» (09zu-vedushchiy); между раздачами — кнопки внизу (09zu-mezhdu);
+// вскрытие, а игра уже следующая: стад → холдем (09zu-stad-holdem) и холдем → стад (09zu-holdem-stad), затем первая
+// раздача стада (09zu-pervaya); восьмой игрок — пропуск между раздачами и та же подпись в раздаче (09zu-propusk,
+// 09zu-propusk-razdacha); названия по 24 знака (09zu-dlinnye); турнир (09zu-turnir). Замеры — programFit, studFit, choicesFit
+type ProgramPhase = 'hand' | 'between' | 'studHoldem' | 'holdemStud' | 'skipped' | 'long' | 'tournament'
+type ProgramScreen = { phase: ProgramPhase; steps: { file: string; line: string; stud?: number }[] }
+const LONG_NAMES = ['Омаха шесть карт хай/лоу', 'Дро от двойки до семёрки'] // по 24 знака — самые длинные
+const PROGRAM_SCREENS: ProgramScreen[] = [
+  { phase: 'hand', steps: [{ file: '09zu-razdacha', line: 'Сейчас 7-Card Stud · ещё 4 раздачи · дальше Razz', stud: 3 }] },
+  { phase: 'between', steps: [{ file: '09zu-mezhdu', line: 'Сейчас 7-Card Stud · ещё 4 раздачи · дальше Razz' }] },
+  { phase: 'studHoldem', steps: [{ file: '09zu-stad-holdem', line: 'Новая игра: Холдем, фикс-лимит · последняя раздача · дальше Холдем, без лимита', stud: 7 }] },
+  {
+    phase: 'holdemStud',
+    steps: [
+      { file: '09zu-holdem-stad', line: 'Новая игра: 7-Card Stud · круг · дальше Razz' },
+      { file: '09zu-pervaya', line: 'Новая игра: 7-Card Stud · ещё 7 раздач · дальше Razz', stud: 3 },
+    ],
+  },
+  {
+    phase: 'skipped',
+    steps: [
+      { file: '09zu-propusk', line: 'Razz и 7-Card Stud пропущены: они до 7 игроков, а за столом 8' },
+      { file: '09zu-propusk-razdacha', line: 'Razz и 7-Card Stud пропущены: они до 7 игроков, а за столом 8' },
+    ],
+  },
+  { phase: 'long', steps: [{ file: '09zu-dlinnye', line: `Новая игра: ${LONG_NAMES[1]} · последняя раздача · дальше ${LONG_NAMES[0]}` }] },
+  { phase: 'tournament', steps: [{ file: '09zu-turnir', line: 'Сейчас Холдем · ещё 19 мин · дальше Омаха' }] },
+]
+
+async function programOnly(cdp: Cdp): Promise<void> {
+  const bad: string[] = []
+  for (const size of STUD_SIZES) {
+    console.log(`Программа вечера, ${size.width} × ${size.height}`)
+    for (const { phase, steps } of PROGRAM_SCREENS) {
+      const d = await Device.open(cdp, size)
+      await themeOnly(d)
+      await screen(`Программа вечера: ${phase}`, size, async () => {
+        const { tables, marked } = await programTables(phase)
+        await d.goto('#/poker')
+        await d.waitText('Войти по ссылке')
+        await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', 'on'), true)`)
+        await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(tables[0])}), true`)
+        await d.goto(`#/poker/${SHOW_CODE}`)
+        for (const [i, step] of steps.entries()) {
+          if (i > 0) await d.eval(`(window.__push(${JSON.stringify(tables[i])}), true)`)
+          await d.waitText(step.line)
+          await sleep(1800) // раздача долетела
+          const where = `${step.file}, ${size.width} × ${size.height}, `
+          bad.push(...(await programFit(d)).map((line) => where + line))
+          // 360 × 640 после вскрытия: стол выше видимого и листается — нижние места уходят под край, а не под панель
+          const scrolls = size.height === 640 && step.stud === 7
+          if (step.stud) bad.push(...(await studFit(d, step.stud)).filter((line) => !scrolls || !line.endsWith('под панелью хода')).map((line) => where + line))
+          if (await d.eval<boolean>(`document.querySelector('.table-dock .program-row') !== null`)) await choicesFit(d, step.file, '.table-dock .program-row')
+          await d.tableShot(step.file)
+        }
+        if (!marked) return
+        // Отметка пропуска во время раздачи — на кнопке в карточке «Ведущий» и в строке
+        await d.eval(`(window.__push(${JSON.stringify(marked)}), true)`)
+        await d.waitText('Сейчас 7-Card Stud · сменится после этой раздачи · дальше Razz')
+        await d.waitText('Пропустить игру ✓')
+        await d.eval(`(document.querySelector('.card.host').scrollIntoView({ block: 'start' }), true)`)
+        await choicesFit(d, 'карточка «Ведущий»', '.card.host .program-row')
+        await d.shot('09zu-vedushchiy', false)
+      })
+    }
+  }
+  if (bad.length > 0) throw new Error(`программа вечера не помещается:\n${bad.join('\n')}`)
+}
+
+// Строки программы (#422): надписи внутри и в окне, прокрутки вбок нет, строка — не выше двух (с 360 px), стол под ней не
+// закрыт, места не под панелью и не друг на друге. На телефоне — ещё на соседних ширинах. Отдаёт список сбоев
+async function programFit(d: Device): Promise<string[]> {
+  const widths = d.size.width === 390 ? [320, 360, 390] : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (widths.length > 1) await d.setWidth(width)
+    const r = await d.eval<string[]>(`(() => {
+      const bad = []
+      const box = (el) => el.getBoundingClientRect()
+      const hit = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
+      const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
+      const line = document.querySelector('.program-line')
+      const parts = [...document.querySelectorAll('.program p')]
+      for (const x of parts) {
+        if (x.scrollWidth > x.clientWidth) bad.push('«' + x.innerText + '» вылезает')
+        if (box(x).left < 0 || box(x).right > innerWidth + 0.5) bad.push('«' + x.innerText + '» за краем окна')
+      }
+      const text = document.createRange()
+      text.selectNodeContents(line)
+      const rows = new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size
+      // Обе игры с названием в 24 знака — до трёх строк
+      if (rows > (line.innerText.length > 80 ? 3 : 2) && innerWidth >= 360) bad.push('строка программы в ' + rows + ' строки')
+      // Замер — с начала стола; потом — как было: в мой ход экран сам докручивает до моего места
+      const scroller = document.querySelector('.table-scroll')
+      const top = scroller.scrollTop
+      scroller.scrollTop = 0
+      const program = box(document.querySelector('.program'))
+      if (program.bottom > box(document.querySelector('.felt-box')).top + 0.5) bad.push('строка программы на столе')
+      const dock = document.querySelector('.table-dock')
+      const seatsNow = () => [...document.querySelectorAll('.seat')].map((el) => ({ box: box(el), name: el.querySelector('.seat-name').innerText.trim() }))
+      const area = innerWidth < 1024 ? box(document.querySelector('.table-scroll')) : null
+      if (area && box(dock).height > 0 && area.bottom > box(dock).top + 0.5) bad.push('панель закрыла стол')
+      for (const s of seatsNow()) if (hit(program, s.box)) bad.push('место ' + s.name + ' на строке программы')
+      // Насколько места друг на друге; на низком окне они налезают и без программы — строка не должна делать хуже
+      const over = () => {
+        const seats = seatsNow()
+        let most = 0
+        seats.forEach((s, i) => seats.slice(i + 1).forEach((x) => {
+          if (hit(s.box, x.box)) most = Math.max(most, Math.min(s.box.bottom, x.box.bottom) - Math.max(s.box.top, x.box.top))
+        }))
+        return Math.round(most)
+      }
+      const withLine = over()
+      const el = document.querySelector('.program')
+      const next = el.nextSibling
+      const parent = el.parentElement
+      const tall = Math.round(box(document.querySelector('.felt-box')).height)
+      el.remove()
+      const without = over()
+      const was = Math.round(box(document.querySelector('.felt-box')).height)
+      parent.insertBefore(el, next)
+      scroller.scrollTop = top
+      // Докрутили до моего места — строка программы всё равно на виду и чужие места не закрыла
+      // (на самом низком окне, до 700 px, она уходит с прокруткой)
+      const now = box(el)
+      const sticks = area && innerHeight > 700
+      if (sticks && now.top < area.top - 0.5) bad.push('строка программы ушла за край')
+      for (const s of seatsNow()) if (sticks && Math.min(now.bottom, s.box.bottom) - Math.max(now.top, s.box.top) > 12 && hit(now, s.box)) bad.push('строка программы закрыла место ' + s.name)
+      if (withLine > without) bad.push('места друг на друге на ' + withLine + ' px, без программы — ' + without + ' (стол ' + tall + ' и ' + was + ' px)')
+      return bad
+    })()`)
+    bad.push(...r.map((line) => `окно ${width}: ${line}`))
+  }
+  return bad
+}
+
+// Комната с программой вечера, вид моего телефона; я — ведущий. tables — столы по порядку: первый — при входе, следующие
+// присылает window.__push; marked — тот же стол с отметкой «Пропустить игру»
+async function programTables(phase: ProgramPhase): Promise<{ tables: unknown[]; marked?: unknown }> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const { DEFAULT_TOURNAMENT } = await load('tournament.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const razz = { ...BRING_IN_GAME, id: 'own-razz', name: 'Razz', lowball: 'A-5' }
+  const long = LONG_NAMES.map((name, i) => ({ id: `own-long${i}`, name, hole: 4, fromHand: 2, deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit' }))
+  const stud = { game: BRING_IN_GAME.id }
+  const lines = {
+    hand: [stud, { game: razz.id }, { game: 'holdem' }],
+    between: [stud, { game: razz.id }, { game: 'holdem' }],
+    studHoldem: [stud, { game: 'holdem', limit: 'fixed' }, { game: 'holdem' }],
+    holdemStud: [{ game: 'holdem' }, stud, { game: razz.id }],
+    skipped: [{ game: 'holdem' }, { game: razz.id }, stud, { game: 'omaha' }],
+    long: long.map((g) => ({ game: g.id })),
+    tournament: [{ game: 'holdem' }, { game: 'omaha' }],
+  }[phase]
+  const change = { hand: { change: 'hands', every: 5 }, between: { change: 'hands', every: 5 }, holdemStud: { change: 'orbit' }, tournament: { change: 'minutes', every: 20 } }[phase as string] ?? { change: 'hands', every: 1 }
+  const people = [['vera', 'Вера'], ['kostya', 'Константин'], ['sasha', 'Александра'], ['gosha', 'Гоша'], ['vlad', 'Владислав'], ['lena', 'Лена'], ['zoya', 'Зоя']]
+  const count = phase === 'skipped' ? 7 : 6
+  const settings = {
+    sb: 5, bb: 10, startingStack: 1000, maxSeats: count + 1, cards: 'phones', autoStart: 'off', publicHud: true,
+    games: phase === 'long' ? long : [BRING_IN_GAME, razz],
+    program: { games: lines, order: 'list', ...change },
+    ...(phase === 'tournament' ? { format: 'tournament', tournament: DEFAULT_TOURNAMENT } : {}),
+  }
+  const created = table.createTable('me', 'Борис', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  for (const [id, name] of people.slice(0, count)) send(id, { type: 'sit', name })
+  let seed = 422
+  const bytes = (b: Uint8Array) => {
+    for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+    return b
+  }
+  const deal = () => send('me', { type: 'start' }, rules.shuffle(rules.deckFor(table.gameFor(state.settings)), bytes))
+  // Ход без повышений: стад начинает bring-in
+  const act = () => {
+    const { log, seats, toAct, currentBet, cards } = state.hand
+    const seat = seats[toAct]
+    const opens = cards.game.bringIn === true && log.every((e: { type: string }) => e.type === 'ante')
+    send(seat.id, { type: 'act', action: { type: opens ? 'bringin' : currentBet > seat.bet ? 'call' : 'check' } })
+  }
+  const finish = () => {
+    while (state.hand) act()
+  }
+  const myTurn = () => {
+    for (let i = 0; i < 20 && state.hand.seats[state.hand.toAct].id !== 'me'; i++) act()
+    if (state.hand.seats[state.hand.toAct].id !== 'me') throw new Error('мой ход не настал')
+  }
+  const view = () => table.viewFor(state, 'me')
+  deal()
+  if (phase === 'tournament') {
+    myTurn()
+    return { tables: [view()] }
+  }
+  finish()
+  if (phase === 'between' || phase === 'studHoldem') return { tables: [view()] }
+  if (phase === 'holdemStud') send('me', { type: 'programSkip', step: state.program.step, on: true })
+  const between = view()
+  deal()
+  myTurn()
+  if (phase === 'hand') {
+    const tables = [view()]
+    send('me', { type: 'programSkip', step: state.program.step, on: true })
+    return { tables, marked: view() }
+  }
+  return { tables: phase === 'long' ? [view()] : [between, view()] }
+}
+
 // npm run shots -- otkryt (#340): шаг выбора карт — своя игра «Холдем с открытием», торги префлопа закрыты, флоп не
 // сдан. Комната (соединение подменено, как у «Показать»): я выбираю — свои карты кнопками, одна отмечена, «Готово»
 // (09q); я ответил — строка «Выбор отправлен» с отсчётом (09r). Замер полосы (pickFit) на 320, 360 и 390 px
@@ -3557,11 +3776,14 @@ async function muckTable(mode: 'auto' | 'manual' = 'auto'): Promise<unknown> {
 }
 
 // Соединение комнаты на странице вместо WebSocket: открывается сразу, на «join» — «welcome» и стол, на «history» —
-// hands (по умолчанию пусто). Ответы на паузе выбора карт (pickCards) копятся в window.__picks: на них стол молчит
+// hands (по умолчанию пусто). Ответы на паузе выбора карт (pickCards) копятся в window.__picks: на них стол молчит.
+// window.__push(стол) — прислать следующий вид стола (#422)
 function fakeRoomSocket(table: unknown, hands: unknown[] = []): void {
   const w = window as unknown as Record<string, unknown>
   const picks: unknown[] = []
   w.__picks = picks
+  let push: ((next: unknown) => void) | null = null
+  w.__push = (next: unknown) => push?.(next)
   class FakeSocket {
     static CONNECTING = 0
     static OPEN = 1
@@ -3584,6 +3806,7 @@ function fakeRoomSocket(table: unknown, hands: unknown[] = []): void {
       if (msg.type === 'join') {
         reply({ type: 'welcome', playerId: 'me', token: 'shots' })
         reply({ type: 'state', table, now: Date.now() })
+        push = (next) => reply({ type: 'state', table: next, now: Date.now() })
       }
       if (msg.type === 'history') reply({ type: 'history', hands })
       if (msg.type === 'pickCards') picks.push(msg)
@@ -4353,7 +4576,7 @@ async function studFit(d: Device, total: number): Promise<string[]> {
         for (const x of seats.slice(i + 1)) if (hit(s.box, x.box)) bad.push('место ' + s.name + ' наезжает на ' + x.name + ' (' + [s.box.top, s.box.bottom, x.box.top, x.box.bottom].map(Math.round).join(' ') + ')')
         if (textBoxes(center).some((t) => hit(t, s.box))) bad.push('место ' + s.name + ' закрыло надпись центра')
         if (dock && box(dock).height > 0 && hit(box(dock), s.box)) bad.push('место ' + s.name + ' под панелью хода')
-        for (const line of document.querySelectorAll('.last-line, .table-info')) if (textBoxes(line).some((t) => hit(t, s.box))) bad.push('место ' + s.name + ' закрыло строку над столом')
+        for (const line of document.querySelectorAll('.last-line, .table-info, .program')) if (textBoxes(line).some((t) => hit(t, s.box))) bad.push('место ' + s.name + ' закрыло строку над столом')
         const cards = [...s.el.querySelectorAll('.playing-card')]
         if (cards.length !== ${total}) bad.push('у места ' + s.name + ' карт ' + cards.length + ', а не ${total}')
         const chip = s.el.querySelector('.bet-chip')
@@ -6953,9 +7176,11 @@ async function main(): Promise<void> {
     const onlyStud = process.argv.includes('stad')// npm run shots -- stad: стад на семь мест (#395)
     const onlyStudStreets = process.argv.includes('stad-ulitsy') // npm run shots -- stad-ulitsy: карты стада по улицам (#402)
     const onlyBringIn = process.argv.includes('bringin') // npm run shots -- bringin: стад с bring-in (#403)
+    const onlyProgram = process.argv.includes('programma') // npm run shots -- programma: «Программа вечера» за столом (#422)
     const onlyClock = process.argv.includes('chasy') // npm run shots -- chasy: «Часы турнира» (#425)
     const part =
       onlyClock ||
+      onlyProgram ||
       onlyBringIn ||
       onlyStudStreets ||
       onlyStud ||
@@ -7006,6 +7231,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyProgram) await programOnly(cdp)
     if (onlyClock) await clockOnly(cdp)
     if (onlyStud) await studOnly(cdp)
     if (onlyStudKind) await ownStudKindOnly(cdp)
@@ -7094,6 +7320,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await studOnly(cdp)
     if (!onlyTable && !uchet && !part) await studStreetsOnly(cdp)
     if (!onlyTable && !uchet && !part) await bringInOnly(cdp)
+    if (!onlyTable && !uchet && !part) await programOnly(cdp)
     if (!onlyTable && !uchet && !part) await breakOnly(cdp)
     if (!onlyTable && !uchet && !part) await addonOnly(cdp)
     if (!onlyTable && !uchet && !part) await dealOnly(cdp)
