@@ -38,6 +38,20 @@ import { act, awardPots, awardRuns, bringInDue, dealOrder, dealStreet, discardWa
 import { addHand, type Hud } from './hud'
 import { isOwnGameId, ownGameDef, ownGamesError, type OwnGame, type TableGameId } from './ownGame'
 import { isMixShare, MIX_VOTE_MS, mixPasses, type MixResult, type MixShare, type MixVote } from './mix'
+import {
+  alignProgram,
+  holdGame,
+  lineSeats,
+  lineSettings,
+  newProgram,
+  pauseProgram,
+  programError,
+  programHandEnded,
+  programHandStarted,
+  skipGame,
+  type Program,
+  type ProgramState,
+} from './program'
 import { PROTOCOL_VERSION, VERSION_ERROR, type BetAction, type ClientBody } from './protocol'
 import { isMaxRuns, RUN_VOTE_MS, runCount, runVoteDone, type MaxRuns, type RunVote } from './runs'
 import { drawSeats, isSeatDeck, SHUFFLE_BETWEEN, SHUFFLE_NO_DECK, SHUFFLE_TOURNAMENT, type SeatDraw } from './seatDraw'
@@ -114,6 +128,9 @@ export type Settings = {
   // У столов до него полей нет — выкл
   mix?: boolean
   mixAgainst?: MixShare
+  // «Программа вечера» (#421, Р-153): игры стола сменяются сами; задаётся только при создании, только карты на
+  // телефонах, не вместе с «Миксом». Программа сама ставит game и limit. Нет поля (и у столов до неё) — программы нет
+  program?: Program
   // «Прогнать несколько раз» (#167, Р-58): до скольких раз; 1 — нет. Только карты на телефонах; кэш и турнир.
   // У столов до него поля нет — нет
   maxRuns?: MaxRuns
@@ -312,6 +329,7 @@ export type HandRecord = {
   sb: number
   bb: number
   ante?: number // анте раздачи (#78); нет — без анте
+  limit?: Limit // лимит раздачи (#421): у стола к концу вечера он уже может быть другим. У записей до #421 поля нет
   seats: { id: string; name: string; chips: number }[] // по местам; стек в начале раздачи
   button: number // индекс в seats
   board: Card[]
@@ -404,6 +422,8 @@ export type TableState = {
   // «Микс» (#166): идущее голосование за игру и итог последнего; у столов до него полей нет — нет
   mixVote?: MixVote | null
   mixResult?: MixResult | null
+  // «Программа вечера» (#421): где она стоит — какая игра, что дальше, счёт и отметки ведущего; программы нет — поля нет
+  program?: ProgramState
   // «Прогнать несколько раз» (#167): идущий выбор в раздаче; у столов до него поля нет — нет
   runVote?: RunVote | null
   // «Мак по выбору» (#286): идущая пауза выбора после раздачи; у столов до него поля нет — нет
@@ -468,9 +488,12 @@ export function createTable(
     timeouts: {},
     tournament: null,
     hud: {},
+    ...(s.program ? { program: newProgram(s.program, now) } : {}),
   }
   const sitError = sit(state, hostId, hostName, now, hostRegularId)
-  return sitError ? { ok: false, error: sitError } : { ok: true, state }
+  if (sitError) return { ok: false, error: sitError }
+  alignProgram(state)
+  return { ok: true, state }
 }
 
 // deck — перемешанная колода (тасует сервер): для новой раздачи с картами на телефонах, а на ответ обмена (#392) — заново
@@ -590,6 +613,7 @@ export function onTime(state: TableState, now: number, deck?: Card[]): TableStat
       return next
     }
     if (expire(next, now)) return null
+    alignProgram(next)
     clock(next, now)
     return next
   }
@@ -771,8 +795,10 @@ function autoReady(state: TableState): boolean {
 
 // После любой перемены между раздачами (#106): снова двое с фишками — докуп, возврат в раздачи,
 // новый игрок, стек с нуля — раздача «сама» взводится; стало некому — снимается.
-// Уже взведённая не сдвигается; идущую раздачу не трогает
+// Уже взведённая не сдвигается; идущую раздачу не трогает. Сначала — игра следующей раздачи (#421): от неё зависит,
+// кого сдадут
 function rearm(state: TableState, now: number): void {
+  alignProgram(state)
   if (state.hand) return
   if (!autoReady(state)) state.nextHandAt = null
   else if (state.nextHandAt == null) armNext(state, now)
@@ -933,6 +959,10 @@ function apply(state: TableState, from: string, msg: ClientBody, now: number, de
       return voteGame(state, me, msg.yes)
     case 'mixCancel':
       return isHost ? cancelVote(state) : hostOnly
+    case 'programSkip':
+      return isHost ? skipGame(state, msg.step, msg.on) : hostOnly
+    case 'programHold':
+      return isHost ? holdGame(state, msg.step, msg.on, now) : hostOnly
     case 'dealPropose':
       return proposeDeal(state, me, now)
     case 'dealVote':
@@ -1093,7 +1123,7 @@ function shuffleSeats(state: TableState, deck: Card[] | undefined, now: number):
   if (state.settings.format === 'tournament' && state.tournament) return SHUFFLE_TOURNAMENT
   if (state.hand) return SHUFFLE_BETWEEN
   if (state.muckVote) return MUCK_WAIT
-  const playing = state.players.filter((p) => p.chips > 0 && !p.sittingOut).map((p) => p.id)
+  const playing = buttonDrawers(state).map((p) => p.id)
   if (playing.length < 2) return 'Нужно хотя бы двое с фишками'
   if (!isSeatDeck(deck)) return SHUFFLE_NO_DECK
   const drawn = drawSeats(state.players, playing, deck)
@@ -1101,6 +1131,12 @@ function shuffleSeats(state: TableState, deck: Card[] | undefined, now: number):
   state.seatDraw = { at: now, cards: drawn.cards, button: drawn.button as string }
   state.nextHandAt = null
   return null
+}
+
+// Кому карта розыгрыша кнопки (#316): с фишками и не пропускают раздачи. Игра без блайндов (#421) — все, кого сдадут: и
+// «ждущие свой BB», они там в раздаче сразу
+export function buttonDrawers(state: TableState): TablePlayer[] {
+  return noBlinds(state.settings) ? dealtNext(state) : state.players.filter((p) => p.chips > 0 && !p.sittingOut)
 }
 
 // now — время начала: в турнире по нему уровень блайндов и анте; первая раздача запускает часы
@@ -1151,6 +1187,7 @@ function start(state: TableState, deck: Card[] | undefined, now: number): string
   const posts = blinds ? playing.filter((p) => p.postBB).map((p) => p.id) : []
   if (blinds) for (const p of playing) delete p.postBB
   state.handCount++
+  programHandStarted(state, n, now)
   if (state.bombNext) delete state.bombNext
   // Докрутка прошлой (#297) — только до начала следующей: колода та же по составу, её карт в ходе раздачи телефону не слать
   if (state.lastHand) delete state.lastHand.runout
@@ -1594,6 +1631,7 @@ function settle(state: TableState, now: number): string | null {
     bb: hand.bb,
     ...(hand.ante ? { ante: hand.ante } : {}),
     ...(hand.bomb ? { bomb: hand.bomb } : {}),
+    limit: hand.limit ?? 'nolimit',
     // В начале раздачи: стек сейчас минус выигрыш плюс вложенное
     seats: hand.seats.map((s) => ({ id: s.id, name: names.get(s.id) ?? 'Ушёл', chips: s.chips - (payouts[s.id] ?? 0) + s.committed })),
     button: hand.button,
@@ -1864,6 +1902,9 @@ function finishHand(
     .map((s) => ({ playerId: s.id, hand: hand.number, chips: s.chips - (payouts[s.id] ?? 0) + s.committed }))
   settleTournament(state, busts, now)
   refillBanks(state, hand.number)
+  // «Программа вечера» (#421): игра следующей раздачи — до взвода раздачи «сама»: колоду к ней сервер тасует по настройкам
+  programHandEnded(state, now)
+  alignProgram(state)
   armNext(state, now, hand)
 }
 
@@ -1876,6 +1917,7 @@ function finishHand(
 function pause(state: TableState, paused: boolean, now: number): string | null {
   if (state.paused === paused) return paused ? 'Перерыв уже идёт' : 'Перерыва нет'
   state.paused = paused
+  pauseProgram(state, paused, now)
   const clock = state.tournament
   if (clock && clock.endedAt === null) {
     if (paused) pauseClock(clock, now)
@@ -2244,9 +2286,10 @@ function settingsError(s: Settings): string | null {
   if (s.closed !== undefined && typeof s.closed !== 'boolean') return 'Стол — открыт или закрыт'
   if (s.muck !== undefined && !(MUCK_MODES as readonly unknown[]).includes(s.muck)) return 'Вскрытие — все открывают, мак сам или мак по выбору'
   if (s.muck !== undefined && s.cards !== 'phones') return 'Мак на вскрытии — только с картами на телефонах'
-  // Свои игры (#224): верные описания, каждой хватает карт на все места; только карты на телефонах
+  // Свои игры (#224): верные описания, каждой хватает карт на все места; только карты на телефонах. С программой (#421)
+  // места проверяет она: неподходящую по числу игроков игру она пропускает
   if (s.games !== undefined) {
-    const error = ownGamesError(s.games, s.maxSeats)
+    const error = ownGamesError(s.games, s.program === undefined ? s.maxSeats : null)
     if (error) return error
     if (s.games.length > 0 && s.cards !== 'phones') return 'Свои игры — только с картами на телефонах'
   }
@@ -2260,6 +2303,10 @@ function settingsError(s: Settings): string | null {
   if (s.mix !== undefined && typeof s.mix !== 'boolean') return '«Микс» — включён или выключен'
   if (s.mix && s.cards !== 'phones') return '«Микс» — только с картами на телефонах'
   if (s.mixAgainst !== undefined && !isMixShare(s.mixAgainst)) return 'Сменить игру, если против не больше трети, половины или двух третей'
+  if (s.program !== undefined) {
+    const error = programError(s, limitFor)
+    if (error) return error
+  }
   if (s.maxRuns !== undefined && !isMaxRuns(s.maxRuns)) return 'Прогнать несколько раз — нет, до двух или до трёх'
   if ((s.maxRuns ?? 1) > 1 && s.cards !== 'phones') return '«Прогнать несколько раз» — только с картами на телефонах'
   const format = s.format ?? 'cash'
@@ -2275,7 +2322,8 @@ function settingsError(s: Settings): string | null {
 const BOMB_FIELDS = ['bb', 'every', 'boards']
 
 // Бомб-пот (#338, Р-126): только кэш и карты на телефонах; взнос, «каждые N» и борды — в пределах; бордов хватает
-// карт на все места в каждой игре, что может идти за столом: текущей, а с «Миксом» — во всех встроенных и своих.
+// карт на все места в каждой игре, что может идти за столом: текущей, а с «Миксом» — во всех встроенных и своих. С
+// программой (#421) — в каждой игре набора, но мест не больше, чем та вмещает: больше она и не сдаёт.
 // Экспорт — строка стола под полями формы комнаты и «⚙ Стол» (#339)
 export function bombPotError(s: Settings, format: TableFormat): string | null {
   const b: unknown = s.bombPot
@@ -2286,11 +2334,17 @@ export function bombPotError(s: Settings, format: TableFormat): string | null {
   if (!isInt(b.every) || b.every < 0) return 'Бомб-пот: каждые N раздач — целое число, 0 — только по слову ведущего'
   if (!isInt(b.boards) || b.boards < 1 || b.boards > BOMB_BOARDS_MAX) return `Бомб-пот: бордов — от 1 до ${BOMB_BOARDS_MAX}`
   const current = gameFor(s)
-  const games = s.mix ? [...Object.values(GAMES), ...(s.games ?? []).map(ownGameDef)] : current ? [current] : []
-  for (const game of games) {
-    const max = boardsMax(game, s.maxSeats)
+  const all = (games: GameDef[]) => games.map((game) => ({ game, seats: s.maxSeats }))
+  const games = s.program
+    ? s.program.games.map((line) => ({
+        game: gameFor(lineSettings(s, line)) as GameDef,
+        seats: Math.min(s.maxSeats, lineSeats(line, s.games)),
+      }))
+    : all(s.mix ? [...Object.values(GAMES), ...(s.games ?? []).map(ownGameDef)] : current ? [current] : [])
+  for (const { game, seats } of games) {
+    const max = boardsMax(game, seats)
     if (b.boards > max) {
-      return `Бомб-пот: не больше ${max} ${max === 1 ? 'борда' : 'бордов'} — карт не хватит на ${s.maxSeats} игроков в ${gameIn(game)}`
+      return `Бомб-пот: не больше ${max} ${max === 1 ? 'борда' : 'бордов'} — карт не хватит на ${seats} игроков в ${gameIn(game)}`
     }
   }
   return null

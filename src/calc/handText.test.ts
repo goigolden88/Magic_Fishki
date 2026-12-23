@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { deckFor, HOLDEM_GAME, OMAHA_GAME } from '../poker/game'
 import type { HistoryHand } from '../poker/history'
-import { hiddenOf } from '../poker/table'
+import { gameFor, hiddenOf } from '../poker/table'
 import { allin, call, check, fold, newTable, play, raise, stackedDeck, start } from '../poker/testing'
 import { allInOdds, equity, percents } from './allInOdds'
 import { botsEvening, eveningTable, roomEvening, savedHands, type EveningTable, type SavedHand } from './evenings'
@@ -114,6 +114,39 @@ describe('фикс-лимит у холдема и омахи (#334): «Исто
     expect(h.table?.limit).toBe('nolimit')
     expect(historyHandView(h).head).toBe('Холдем, без лимита · блайнды 5/10')
     expect(handText(h).split('\n')[0]).toMatch(/^PokerStars Hand #\d+0001: Hold'em No Limit \(5\/10\) - /)
+  })
+})
+
+// «Программа вечера» (#421): стол к концу вечера помнит лимит последней игры, а у раздачи — свой
+describe('лимит раздачи — из её записи (#421)', () => {
+  const own: OwnGame = { id: 'own-o5', name: 'Омаха-5', hole: 5, fromHand: 2, deck: 52, order: 'standard', board: [3, 1, 1], limit: 'pot' }
+  const games = [{ game: 'holdem' as const, limit: 'fixed' as const }, { game: own.id }, { game: 'shortdeck' as const }]
+  let s = newTable(['p0', 'p1'], { cards: 'phones', games: [own], program: { games, change: 'hands', every: 1, order: 'list' } })
+  const hands: HistoryHand[] = []
+  for (let i = 0; i < 3; i++) {
+    s = play(s, [start('p0', deckFor(gameFor(s.settings)!))], false)
+    s = play(s, [fold(s.hand!.seats[s.hand!.toAct].id)], false)
+    hands.push(s.lastHand as HistoryHand)
+  }
+  // Вечер записан, когда за столом снова холдем с фикс-лимитом; ещё раз — когда шорт-дек без лимита
+  const heads = (list: HistoryHand[], limit: EveningTable['limit']) => {
+    const e = roomEvening('KQ7MZP', s, 'p0')
+    return savedHands({ ...e, table: { ...e.table!, game: 'shortdeck', limit } }, list).map((h) => handText(h).split('\n')[0].replace(/^.*?: | - .*$/g, ''))
+  }
+
+  it('выгрузка называет лимит каждой раздачи, что бы ни стояло у стола', () => {
+    for (const limit of ['nolimit', 'fixed'] as const) {
+      expect(heads(hands, limit)).toEqual(["Hold'em Limit (10/20)", 'Омаха-5 Pot Limit (5/10)', "6+ Hold'em No Limit (5/10)"])
+    }
+  })
+
+  it('старые записи без поля — как раньше: по столу вечера', () => {
+    const old = hands.map((h) => {
+      const record = { ...h.record! }
+      delete record.limit
+      return { ...h, record }
+    })
+    expect(heads(old, 'nolimit')).toEqual(["Hold'em No Limit (5/10)", 'Омаха-5 No Limit (5/10)', "6+ Hold'em No Limit (5/10)"])
   })
 })
 

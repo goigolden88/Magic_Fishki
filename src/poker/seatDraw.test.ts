@@ -3,6 +3,7 @@ import { shuffleSeatsNow, startLocalTable } from '../calc/localTable'
 import { tableView } from '../calc/pokerView'
 import { buildDeck, HOLDEM, type Card } from './cards'
 import { shuffle } from './game'
+import type { OwnGame } from './ownGame'
 import { PROTOCOL_VERSION, type ClientBody } from './protocol'
 import { drawSeats, drawValue, drawWinner, SHUFFLE_BETWEEN, SHUFFLE_NO_DECK, SHUFFLE_TOURNAMENT } from './seatDraw'
 import { handle, type TableState } from './table'
@@ -214,6 +215,34 @@ describe.each(MODES)('«Перемешать места» за столом — 
     const s = play(newTable(['p0', 'p1', 'p2'], { maxSeats: 6 }), [shuffleStep('p0', deck), { from: 'p1', msg: { type: 'moveSeat', seat: 4 } }, start('p0')], roundtrip)
     expect(s.hand!.seats[s.hand!.button].id).toBe('p1')
     expect(s.buttonSeat).toBe(4)
+  })
+})
+
+// «Ждущий свой BB» в игре без блайндов в раздаче сразу (#397) — и карта розыгрыша ему положена (#421)
+describe('стад с bring-in: карту розыгрыша получают все, кого сдадут', () => {
+  const stud: OwnGame = {
+    id: 'own-stud', name: 'Стад', hole: 7, up: 4, fromHand: 'any', deck: 52, order: 'standard', board: [0, 0, 0, 0], limit: 'fixed', stud: 7, bringIn: true,
+  }
+  // p1 пропускает раздачи, p2 ждёт свой BB
+  const table = (game: 'holdem' | 'own-stud') => {
+    const s = newTable(['p0', 'p1', 'p2'], { cards: 'phones', maxSeats: 7, games: [stud], game })
+    const marks = { p1: { sittingOut: true }, p2: { sittingOut: true, waitBB: true as const } } as Record<string, object>
+    return { ...s, players: s.players.map((p) => ({ ...p, ...marks[p.id] })) }
+  }
+  const deck = shuffle(FULL, bytes(5))
+
+  it('ждущий свой BB — с картой, пропускающий — без; кнопка раздачи — у старшей', () => {
+    const s = play(table('own-stud'), [shuffleStep('p0', deck)], false)
+    expect(Object.keys(s.seatDraw!.cards).sort()).toEqual(['p0', 'p2'])
+    const dealt = play(s, [start('p0', deck)], false)
+    expect(dealt.hand!.seats.map((x) => x.id).sort()).toEqual(['p0', 'p2'])
+    expect(dealt.hand!.seats[dealt.hand!.button].id).toBe(s.seatDraw!.button)
+  })
+
+  it('кнопка «Перемешать места» активна, если таких двое; в игре с блайндами ждущий — не в счёт, как раньше', () => {
+    expect(tableView(table('own-stud'), 'p0', 0).canShuffle).toBe(true)
+    expect(tableView(table('holdem'), 'p0', 0).canShuffle).toBe(false)
+    expect(send(table('holdem'), 'p0', { type: 'shuffleSeats' }, deck)).toEqual({ ok: false, error: 'Нужно хотя бы двое с фишками' })
   })
 })
 

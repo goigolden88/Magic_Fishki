@@ -1121,6 +1121,58 @@ describe('время на ход и раздача «сама» — будиль
   })
 })
 
+describe('«Программа вечера» (#421): колода — по игре, которую сдадут', () => {
+  const program: Settings['program'] = { games: [{ game: 'holdem' }, { game: 'shortdeck' }], change: 'hands', every: 1, order: 'list' }
+  // Все карты идущей раздачи: сколько в колоде и есть ли двойки — пятёрки
+  const deckOf = async (r: ReturnType<typeof fakeRoom>) => {
+    const cards = (await stored(r))!.table.hand!.cards!
+    const all = [...cards.deck, ...Object.values(cards.hole).flat()] as Card[]
+    return [cards.game.id, all.length, all.some((c) => '2345'.includes(c[0]))]
+  }
+  // На троих первой ходит кнопка: раздача 1 — ведущий, раздача 2 — первый гость
+  const foldTwo = async (t: Awaited<ReturnType<typeof cardsRoom>>, from: number, now: number) => {
+    const peers = [t.host, ...t.guests.map((g) => g.peer)]
+    for (const k of [from, from + 1]) await send(t.r, peers[k % 3], foldBody, now)
+  }
+
+  it('по кнопке ведущего: холдем → шорт-дек → холдем; программа — у всех телефонов, и после переподключения', async () => {
+    const t = await cardsRoom({ program })
+    for (const [i, expected] of [['holdem', 52, true], ['shortdeck', 36, false], ['holdem', 52, true]].entries()) {
+      await send(t.r, t.host, { type: 'start' }, 1000 * i)
+      expect(await deckOf(t.r)).toEqual(expected)
+      await foldTwo(t, i, 1000 * i)
+    }
+    const state = (await stored(t.r))!.table.program
+    expect(state).toMatchObject({ pass: 2, at: 1, step: 4 })
+    const [g] = t.guests
+    expect(tableOf(g.peer).program).toEqual(state)
+    const back = await connect(t.r)
+    await send(t.r, back, { type: 'join', playerId: g.id, token: g.token }, 9000)
+    expect(tableOf(back).program).toEqual(state)
+  })
+
+  it('раздача «сама» по будильнику — тоже', async () => {
+    const t = await cardsRoom({ program, autoStart: 'fast' })
+    await send(t.r, t.host, { type: 'start' }, 1000)
+    await foldTwo(t, 0, 2000)
+    for (const [k, expected] of [['shortdeck', 36, false], ['holdem', 52, true]].entries()) {
+      const at = (await stored(t.r))!.table.nextHandAt!
+      await alarm(t.r.env, at)
+      expect(await deckOf(t.r)).toEqual(expected)
+      await foldTwo(t, k + 1, at + 1000)
+    }
+  })
+
+  it('ведущий пропустил игру на отсчёте — будильник сдаёт уже следующую', async () => {
+    const t = await cardsRoom({ program: { ...program, every: 5 }, autoStart: 'fast' })
+    await send(t.r, t.host, { type: 'start' }, 1000)
+    await foldTwo(t, 0, 2000)
+    await send(t.r, t.host, { type: 'programSkip', step: 1, on: true }, 3000)
+    await alarm(t.r.env, 2000 + AUTO_START_MS.fast)
+    expect(await deckOf(t.r)).toEqual(['shortdeck', 36, false])
+  })
+})
+
 describe('обмен карт (дро, #392)', () => {
   const DRAW: OwnGame = { id: 'own-d', name: 'Дро', hole: 5, fromHand: 'any', deck: 52, order: 'standard', board: [0], limit: 'nolimit', draw: 1 }
 

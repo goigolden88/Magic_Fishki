@@ -395,6 +395,9 @@ describe('своя игра: места за столом', () => {
     // И когда эта игра — не текущая, а одна из своих для «Микса»
     expect(createTable('h', 'H', { cards: 'phones', mix: true, maxSeats: 7, games: [OWN_HOLDEM, omaha7] }, 0)).toMatchObject({ ok: false })
     expect(ownGamesError([OWN_HOLDEM, omaha7], 6)).toBeNull()
+    // «Программа вечера» (#421) — места не проверяются, остальное — да
+    expect(ownGamesError([OWN_HOLDEM, omaha7], null)).toBeNull()
+    expect(ownGamesError([omaha7, omaha7], null)).toMatch(/дважды$/)
   })
 })
 
