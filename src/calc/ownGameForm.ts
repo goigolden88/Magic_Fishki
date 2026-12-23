@@ -255,10 +255,11 @@ export function withStud(form: OwnGameForm, stud: OwnStud): OwnGameForm {
   return { ...form, ...studFields(stud) }
 }
 
-// «Кто начинает» у стада (#403, Р-152): от кнопки (поля нет) или младшая открытая карта — bring-in, как в казино
+// «Кто начинает» у стада (#403, Р-152): от кнопки (поля нет) или bring-in, как в казино. Чья карта начинает, говорит
+// подпись под кнопками (startHint): в лоуболле — старшая, поэтому в самой кнопке карты нет (#428, Р-157)
 export const OWN_START_LABELS: [boolean, string][] = [
   [false, 'От кнопки, с блайндами'],
-  [true, 'Младшая карта (bring-in)'],
+  [true, 'Bring-in, как в казино'],
 ]
 
 // Подписи под «Кто начинает»; «от кнопки» — и строкой правил за столом
@@ -278,8 +279,8 @@ export function bringInCard(lowball?: Lowball): string {
 }
 
 // Bring-in — только с фикс-лимитом (та же граница у ownGameError); пояснения — с обеих сторон, само ничего не сбрасывается
-export const BRING_IN_NOT_WITH_LIMIT = '«Младшая карта (bring-in)» — только с фикс-лимитом: выберите его в «Лимите»'
-export const LIMIT_NOT_WITH_BRING_IN = 'Другой лимит не выбрать: начинает младшая карта (bring-in), а она — только с фикс-лимитом'
+export const BRING_IN_NOT_WITH_LIMIT = '«Bring-in, как в казино» — только с фикс-лимитом: выберите его в «Лимите»'
+export const LIMIT_NOT_WITH_BRING_IN = 'Другой лимит не выбрать: в «Кто начинает» — bring-in, а он — только с фикс-лимитом'
 
 export function bringInOff(form: Pick<OwnGameForm, 'limit'>): string | null {
   return form.limit === 'fixed' ? null : BRING_IN_NOT_WITH_LIMIT
@@ -863,9 +864,10 @@ export function ownGameLine(form: OwnGameForm): string {
   ].join(' · ')
 }
 
-// Своих игр на телефоне — до стольких (#393, Р-145); за одним столом — до OWN_GAMES_MAX (его проверяет и сервер).
-// Предел — только у «Добавить игру»: восстановление из копии и чтение памяти игр не выбрасывают
-export const OWN_GAMES_SAVED_MAX = 16
+// Своих игр на телефоне — до стольких (#393, Р-145; #428, Р-157): все готовые и место для своих; за одним столом — до
+// OWN_GAMES_MAX (его проверяет и сервер). Предел — только у «Добавить игру»: восстановление из копии и чтение памяти игр
+// не выбрасывают
+export const OWN_GAMES_SAVED_MAX = 32
 
 export function canAddOwnGame(games: OwnGame[]): boolean {
   return games.length < OWN_GAMES_SAVED_MAX

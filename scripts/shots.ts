@@ -56,7 +56,7 @@
 // Без общих карт и пятый круг торгов (#391): комната своей игры — стол, «Ход раздачи», вскрытие (09w), с замером центра
 // стола; npm run shots -- bezstola. «Какая игра» в редакторе (#399): без общих карт и с ними, готовая «Пять карт» (05y) и её
 // правила за столом (09v-pyat-kart-pravila); npm run shots -- vid.
-// Дро в редакторе и шестнадцать своих игр (#393): готовые игры двумя группами, редактор дро, список (05z), форма комнаты
+// Дро в редакторе и 32 своих игры (#393, #428): готовые игры двумя группами, редактор дро, список (05z), форма комнаты
 // со строкой, кто за стол не войдёт (03i), правила за столом (09v-dro-pravila); npm run shots -- vid-dro.
 // Стад (#395): семь мест по семь и пять карт — первая и последняя улица, вскрытие (09z), с замером мест и карт, ещё и на
 // 360 × 640; npm run shots -- stad. В редакторе (#396): готовые игры, раскладки, список (05zs), форма комнаты (03s), правила
@@ -1380,7 +1380,7 @@ async function ownGamesStep(d: Device): Promise<void> {
   await screen('Свои игры: дро', d.size, () => ownDrawEditor(d))
   await screen('Свои игры: бадуги', d.size, () => ownBadugiEditor(d))
   await screen('Свои игры: стад', d.size, () => ownStudEditor(d))
-  await screen('Шестнадцать своих игр', d.size, () => ownManyGames(d))
+  await screen('32 своих игры', d.size, () => ownManyGames(d))
   await screen('Новая комната: своя игра', d.size, async () => {
     await d.goto('#/poker')
     await d.waitText('Войти по ссылке')
@@ -1812,9 +1812,10 @@ async function ownStudKindOnly(cdp: Cdp): Promise<void> {
   }
 }
 
-// Шестнадцать своих игр (#393): список с неактивной «Добавить игру» (05z-16-igr); форма комнаты — кнопки всех
-// (03i-komnata-16-igr), с «Миксом» — кто за стол не войдёт (03i-ne-voidut), выбрана последняя — входит она, а не
-// другая (03i-vybrana-poslednyaya). Список телефона потом — прежний
+// 32 своих игры (#393, #428): список с неактивной «Добавить игру» — начало (05z-32-igry-nachalo) и конец (05z-32-igry);
+// форма комнаты — кнопки всех (03i-komnata-32-igry), с «Миксом» — кто за стол не войдёт (03i-ne-voidut), выбрана
+// последняя — входит она, а не другая (03i-vybrana-poslednyaya); подпись «Времени на ход» (03i-vremya-na-hod). Список
+// телефона потом — прежний
 async function ownManyGames(d: Device): Promise<void> {
   const KEY = 'fishki.poker.ownGames'
   const before = await d.eval<string | null>(`localStorage.getItem('${KEY}')`)
@@ -1822,23 +1823,31 @@ async function ownManyGames(d: Device): Promise<void> {
     await runnerImport<Record<string, any>>(join(process.cwd(), 'src/calc/ownGameForm.ts'), { configFile: false, logLevel: 'silent' })
   ).module
   const forms = [
-    // Готовых больше шестнадцати (#396) — первые четырнадцать и две свои
-    ...form.OWN_PRESETS.slice(0, 14).map((p: { form: Record<string, unknown> }) => p.form),
-    { ...form.OWN_GAME_NEW, name: 'Холдем друзей' },
+    // Все двадцать готовых и двенадцать своих. Название в 24 знака на 320 px — в две строки, кнопка на 2 px выше прочих;
+    // choicesFit сверяет высоту всех строк .amounts разом, поэтому самое длинное здесь — в одну
+    ...form.OWN_PRESETS.map((p: { form: Record<string, unknown> }) => p.form),
+    ...['Холдем друзей', 'Дачная', 'Новогодняя', 'Пятничная у Бориса', 'Быстрая', 'Ночная', 'Семейная', 'Для троих', 'Без спешки', 'Юбилейная', 'Последний круг'].map(
+      (name) => ({ ...form.OWN_GAME_NEW, name }),
+    ),
     { ...form.OWN_GAME_NEW, name: 'Пятничная с тремя', hole: 3 },
   ]
   const games = forms.map((f: Record<string, unknown>, i: number) => form.ownGameOf(f, `own-many${i}`))
-  if (games.length !== 16) throw new Error(`своих игр в сценарии ${games.length}, а не 16`)
+  if (games.length !== form.OWN_GAMES_SAVED_MAX) throw new Error(`своих игр в сценарии ${games.length}, а не ${form.OWN_GAMES_SAVED_MAX}`)
   await d.eval(`(localStorage.setItem('${KEY}', ${JSON.stringify(JSON.stringify(games))}), true)`)
 
   await openSettings(d, 'Покер онлайн и стол')
-  await d.waitText('Не больше 16 своих игр')
+  await d.waitText('Не больше 32 своих игр')
   const off = await d.eval<boolean>(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Добавить игру').disabled`)
-  if (!off) throw new Error('с шестнадцатью играми «Добавить игру» активна')
+  if (!off) throw new Error('с 32 играми «Добавить игру» активна')
+  const rows = await d.eval<number>(`document.querySelectorAll('.own-games li').length`)
+  if (rows !== 32) throw new Error(`в списке игр ${rows}, а не 32`)
   await noSideScroll(d, '.own-games')
+  await d.eval(`(document.querySelector('.own-games').closest('section').scrollIntoView({ block: 'start' }), true)`)
+  await sleep(300)
+  await d.shot('05z-32-igry-nachalo', false)
   await d.eval(`([...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Добавить игру').scrollIntoView({ block: 'center' }), true)`)
   await sleep(300)
-  await d.shot('05z-16-igr', false)
+  await d.shot('05z-32-igry', false)
 
   const line = () =>
     d.eval<string>(`[...document.querySelectorAll('p.muted')].map((p) => p.innerText.trim()).find((t) => t.startsWith('За стол — ')) ?? '—'`)
@@ -1855,23 +1864,30 @@ async function ownManyGames(d: Device): Promise<void> {
   await d.waitText('Пятничная с тремя')
   if ((await line()) !== '—') throw new Error('без «Микса» — строка, кто не войдёт')
   await d.click('Батон предлагает игру перед раздачей')
-  await d.waitText('За стол — 8 своих игр из 16. Не войдут: ')
+  await d.waitText('За стол — 8 своих игр из 32. Не войдут: ')
   if (!(await line()).includes('„Пятничная с тремя“')) throw new Error(`последняя игра без выбора вошла: ${await line()}`)
-  await choicesFit(d, 'Новая комната: шестнадцать своих игр')
+  await choicesFit(d, 'Новая комната: 32 своих игры')
   await noSideScroll(d, 'main')
-  await d.shot('03i-komnata-16-igr')
+  await d.shot('03i-komnata-32-igry')
   await lineShot('03i-ne-voidut')
   await d.click('Пятничная с тремя')
   await sleep(200)
   const last = await line()
   if (last.includes('„Пятничная с тремя“') || !last.includes('„Crazy Pineapple“')) throw new Error(`выбрана последняя, а строка — ${last}`)
   await lineShot('03i-vybrana-poslednyaya')
+  await d.click('20 с')
+  await d.waitText('в стаде с bring-in за того, кто обязан начать, ставится bring-in')
+  await choicesFit(d, 'Новая комната: время на ход')
+  await noSideScroll(d, 'main')
+  await d.eval(`([...document.querySelectorAll('legend')].find((l) => l.innerText.trim() === 'Время на ход').parentElement.scrollIntoView({ block: 'center' }), true)`)
+  await sleep(300)
+  await d.shot('03i-vremya-na-hod', false)
   await d.click('Отмена')
   await d.waitText('Сесть за стол')
   await d.eval(`(${before === null ? `localStorage.removeItem('${KEY}')` : `localStorage.setItem('${KEY}', ${JSON.stringify(before)})`}, true)`)
 }
 
-// npm run shots -- vid-dro (#393): дро в редакторе, шестнадцать своих игр и карточка «Правила: 2-7 Triple Draw»
+// npm run shots -- vid-dro (#393): дро в редакторе, 32 своих игры (#428) и карточка «Правила: 2-7 Triple Draw»
 // (09v-dro-pravila)
 async function ownDrawKindOnly(cdp: Cdp): Promise<void> {
   for (const size of SIZES) {
@@ -1882,7 +1898,7 @@ async function ownDrawKindOnly(cdp: Cdp): Promise<void> {
       await openSettings(d, 'Покер онлайн и стол')
       await ownDrawEditor(d)
     })
-    await screen('Шестнадцать своих игр', size, () => ownManyGames(d))
+    await screen('32 своих игры', size, () => ownManyGames(d))
     await screen('Стол: правила дро', size, async () => {
       const text = await rulesTable({ name: '2-7 Triple Draw', hole: 5, fromHand: 'any', limit: 'fixed', lowball: '2-7', board: [0, 0, 0], draw: 3 })
       await d.goto('#/poker')
@@ -4659,7 +4675,7 @@ async function studTable(cards: 5 | 7, phase: StudPhase, folds = false): Promise
 }
 
 // npm run shots -- bringin (#403): стад с bring-in. Редактор — «Кто начинает» включено (05zt-vklyuchen, целиком —
-// 05zt-redaktor) и недоступно без фикс-лимита (05zt-nedostupen), строка в списке; комната на семерых: я обязан начать —
+// 05zt-redaktor), у Razz (05zt-razz) и недоступно без фикс-лимита (05zt-nedostupen), строка в списке; комната на семерых: я обязан начать —
 // «Bring-in 5» и «Ставка 10» (09zt-plata), 7 фишек (09zt-7), 3 фишки (09zt-3); сосед после bring-in (09zt-sosed); платит
 // кнопка, идёт отсчёт (09zt-knopka), и верхнее место, до которого ход дошёл снова, со ставкой (09zt-snova); «Мои фишки» пропускающего (09zt-fishki); раздача в истории
 // (09zt-istoriya); правила (09zt-pravila) и справка (14zt-spravka). Замеры — studFit, bringInFit, choicesFit
@@ -4772,16 +4788,25 @@ async function bringInEditor(d: Device): Promise<void> {
   await d.click('Добавить игру')
   await d.waitFor('.own-editor input')
   await ownFieldClick(d, 'Готовые игры', '5-Card Stud')
-  await same('Кто начинает', '+От кнопки, с блайндами / ×Младшая карта (bring-in)')
-  await d.waitText('«Младшая карта (bring-in)» — только с фикс-лимитом')
+  await same('Кто начинает', '+От кнопки, с блайндами / ×Bring-in, как в казино')
+  await d.waitText('«Bring-in, как в казино» — только с фикс-лимитом')
   await choicesFit(d, 'Кто начинает: недоступно')
   await ownFieldShot(d, 'Кто начинает', '05zt-nedostupen')
 
+  // Razz (#428): в лоуболле начинает старшая карта — кнопка та же, карту называет подпись
+  await ownFieldClick(d, 'Готовые игры', 'Razz')
+  await ownFieldClick(d, 'Кто начинает', 'Bring-in, как в казино')
+  await d.waitText('старшая открытая карта обязана начать')
+  await d.waitText('Другой лимит не выбрать: в «Кто начинает» — bring-in')
+  await choicesFit(d, 'Кто начинает: Razz')
+  await noSideScroll(d, '.own-editor')
+  await ownFieldShot(d, 'Кто начинает', '05zt-razz')
+
   await ownFieldClick(d, 'Готовые игры', '7-Card Stud')
-  await same('Кто начинает', '+От кнопки, с блайндами / Младшая карта (bring-in)')
-  await ownFieldClick(d, 'Кто начинает', 'Младшая карта (bring-in)')
+  await same('Кто начинает', '+От кнопки, с блайндами / Bring-in, как в казино')
+  await ownFieldClick(d, 'Кто начинает', 'Bring-in, как в казино')
   await d.waitText('младшая открытая карта обязана начать')
-  await same('Кто начинает', 'От кнопки, с блайндами / +Младшая карта (bring-in)')
+  await same('Кто начинает', 'От кнопки, с блайндами / +Bring-in, как в казино')
   await same('Лимит', '×Без лимита / ×Пот-лимит / +Фикс-лимит')
   await choicesFit(d, 'Кто начинает: bring-in')
   await noSideScroll(d, '.own-editor')
@@ -7170,7 +7195,7 @@ async function main(): Promise<void> {
     const onlyLowball = process.argv.includes('louboll') // npm run shots -- louboll: лоуболл — вскрытие (#390), редактор и правила (#398)
     const onlyNoBoard = process.argv.includes('bezstola') // npm run shots -- bezstola: без общих карт и пятый круг (#391)
     const onlyKind = process.argv.includes('vid') // npm run shots -- vid: «Какая игра» в редакторе и правила «Пяти карт» (#399)
-    const onlyDrawKind = process.argv.includes('vid-dro') // npm run shots -- vid-dro: дро в редакторе, шестнадцать своих игр (#393)
+    const onlyDrawKind = process.argv.includes('vid-dro') // npm run shots -- vid-dro: дро в редакторе, 32 своих игры (#393, #428)
     const onlyBadugiKind = process.argv.includes('vid-badugi') // npm run shots -- vid-badugi: бадуги в редакторе, правила, справка (#401)
     const onlyStudKind = process.argv.includes('vid-stad') // npm run shots -- vid-stad: стад в редакторе, форма комнаты, правила, справка (#396)
     const onlyStud = process.argv.includes('stad')// npm run shots -- stad: стад на семь мест (#395)

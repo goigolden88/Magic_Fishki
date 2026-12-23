@@ -970,19 +970,22 @@ describe('форма своей игры (#225)', () => {
     )
   })
 
-  it('список: та же игра — на своём месте, новая — в конец; на телефоне — не больше шестнадцати (#393)', () => {
+  it('список: та же игра — на своём месте, новая — в конец; на телефоне — не больше 32 (#428), все готовые помещаются', () => {
     const a: OwnGame = { id: 'own-a', ...OMAHA6 }
     const b: OwnGame = { id: 'own-b', ...OMAHA6, name: 'Б' }
     expect(putOwnGame([a], b)).toEqual([a, b])
     expect(putOwnGame([a, b], { ...a, name: 'А2' })).toEqual([{ ...a, name: 'А2' }, b])
     expect(removeOwnGame([a, b], 'own-a')).toEqual([b])
-    expect(OWN_GAMES_SAVED_MAX).toBe(16)
-    expect(canAddOwnGame(Array(8).fill(a))).toBe(true)
-    expect(canAddOwnGame(Array(15).fill(a))).toBe(true)
-    expect(canAddOwnGame(Array(16).fill(a))).toBe(false)
+    expect(OWN_GAMES_SAVED_MAX).toBe(32)
+    expect(OWN_PRESETS.length).toBeLessThan(OWN_GAMES_SAVED_MAX)
+    expect(canAddOwnGame(Array(16).fill(a))).toBe(true)
+    expect(canAddOwnGame(Array(31).fill(a))).toBe(true)
+    expect(canAddOwnGame(Array(32).fill(a))).toBe(false)
     // Из копии вышло больше — все на месте и правятся, новую не добавить
-    const many = Array.from({ length: 20 }, (_, i): OwnGame => ({ ...a, id: `own-${i}` }))
+    const many = Array.from({ length: 40 }, (_, i): OwnGame => ({ ...a, id: `own-${i}` }))
     expect(canAddOwnGame(many)).toBe(false)
-    expect(putOwnGame(many, { ...many[19], name: 'Последняя' })).toHaveLength(20)
+    const edited = putOwnGame(many, { ...many[39], name: 'Последняя' })
+    expect(edited).toHaveLength(40)
+    expect(edited[39].name).toBe('Последняя')
   })
 })
