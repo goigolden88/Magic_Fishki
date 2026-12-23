@@ -5,6 +5,7 @@ import type { CardsMode, GameId, Limit } from '../poker/game'
 import { isMixShare, type MixShare } from '../poker/mix'
 import { boardsOfOwn, isOwnGameId, OWN_GAMES_MAX, seatsFor, type OwnGame, type TableGameId } from '../poker/ownGame'
 import { isMaxRuns, type MaxRuns } from '../poker/runs'
+import type { Program } from '../poker/program'
 import { limitText } from './ownGameForm'
 import {
   CARD_BACKS,
@@ -24,6 +25,7 @@ import { tournamentError, type TournamentSettings } from '../poker/tournament'
 import { formatNumber } from './format'
 import { lookOf, type Look } from './pokerLook'
 import { AUTO_START_LABELS } from './pokerTimer'
+import { liveLines, parseProgram, programLineText, programSettings } from './programForm'
 import { formSettings, tournamentForm, type FormatSettings } from './tournamentForm'
 
 // «Покер» — игра и лимит стола (#80): шорт-дек (#81) — без лимита; у омахи — пот-лимит (по умолчанию), без лимита
@@ -112,6 +114,9 @@ export type RoomChoice = {
   muck?: MuckMode
   // Бомб-пот (#339, Р-126): нет поля — нет. Только кэш с картами на телефонах: иначе не уходит
   bombPot?: BombPot
+  // «Программа вечера» (#423, Р-157): нет поля — нет. Набор — ссылками (programForm.ts); вместо variant, пока включена.
+  // Только с картами на телефонах и без «Микса»: иначе не уходит
+  program?: Program
 }
 
 // «Вскрытие: Все открывают · Мак сам · Мак по выбору» (#279, #286) — выбор ведущего; сначала — все открывают
@@ -207,7 +212,10 @@ export function ownSeatsNote(games: OwnGame[]): string | null {
   return tight ? `За столом не больше ${seats} — из-за „${tight.name}“` : null
 }
 
+// Программа (#423) — вместо игры выбора; от набора осталось меньше двух игр (свои удалены) — обычная игра
 function ownSettings(c: RoomChoice, own: OwnGame[]): Partial<Settings> {
+  const program = c.program && c.cards === 'phones' && !c.mix ? programSettings(c.program, own) : null
+  if (program) return program
   const variant = roomGameChoice(c.cards, c.variant, own)
   const games = roomOwnGames(c, own)
   if (games.length === 0) return gameSettings(variant)
@@ -252,6 +260,15 @@ export function quickRoomChoice(room: QuickRoom | null, defaultBuyin: number): R
 // own — свои игры телефона (#224): выбранной там нет — холдем
 export function quickRoomSettings(defaultBuyin: number, room: QuickRoom | null = null, own: OwnGame[] = []): Partial<Settings> {
   return roomSettings(quickRoomChoice(room, defaultBuyin), own)
+}
+
+// Строка под «Быстрой комнатой»: с чем она создастся (quickRoomLine). Программа сохранена, а от набора осталось меньше
+// двух игр (#423) — комната будет с обычной игрой, и строка говорит об этом до касания
+export function quickRoomText(defaultBuyin: number, room: QuickRoom | null, own: OwnGame[]): string {
+  const s = quickRoomSettings(defaultBuyin, room, own)
+  const line = quickRoomLine(s)
+  if (!room?.program || room.cards !== 'phones' || s.program) return line
+  return `${line}. Программы вечера не будет: игр в наборе осталось ${liveLines(room.program.games, own).length}, а нужно хотя бы две`
 }
 
 // Сохранить в «Настройках» нельзя: блайнды — как проверяет форма, стек — не меньше большого блайнда
@@ -313,6 +330,8 @@ export function parseQuickRoom(raw: unknown): QuickRoom | null {
   // Бомб-пот (#339): у выбора до него поля нет — без бомб-пота; поле — те же пределы, что у формы
   const bomb = bombPot === undefined ? null : isRecord(bombPot) ? parseBombPot(bombPot) : undefined
   if (bomb === undefined) return null
+  // «Программа вечера» (#423): у выбора до неё поля нет; битая или вместе с «Миксом» — программы нет, комната цела
+  const program = mix ? null : parseProgram(raw.program)
   return {
     sb,
     bb,
@@ -330,6 +349,7 @@ export function parseQuickRoom(raw: unknown): QuickRoom | null {
     maxRuns: maxRuns ?? 1,
     ...(muck !== undefined ? { muck: muck as MuckMode } : {}),
     ...(bomb ? { bombPot: bomb } : {}),
+    ...(program ? { program } : {}),
   }
 }
 
@@ -348,13 +368,13 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 
 // Подпись под кнопкой: «Холдем · кэш · карты на телефонах · блайнды 5/10 · стек 1 000»;
 // у омахи — с лимитом, у холдема — с фикс-лимитом (#334): «Холдем фикс-лимит»; с таймером — «ход 30 с», с запасом
-// (#223) — ещё «запас 30 с»; своя игра (#224) — названием и лимитом
+// (#223) — ещё «запас 30 с»; своя игра (#224) — названием и лимитом; с программой (#423) вместо игры — «HORSE, по кругу»
 export function quickRoomLine(s: Partial<Settings>): string {
   const own = isOwnGameId(s.game) ? s.games?.find((g) => g.id === s.game) : undefined
   const name = own?.name ?? GAME_CHOICES.find(([id]) => id === (s.game ?? 'holdem'))?.[1] ?? 'Холдем'
   const holdemFixed = (s.game ?? 'holdem') === 'holdem' && s.limit === 'fixed'
   const limit = own ? own.limit : s.game === 'omaha' ? (s.limit ?? 'pot') : holdemFixed ? 'fixed' : null
-  const game = limit ? `${name} ${limitText(limit)}` : name
+  const game = s.program ? programLineText(s.program) : limit ? `${name} ${limitText(limit)}` : name
   return [
     game,
     s.format === 'tournament' ? 'турнир' : 'кэш',

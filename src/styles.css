@@ -1689,6 +1689,72 @@ button.table-info.rules-line {
   margin-bottom: 0.4rem;
 }
 
+/* Набор «Программы вечера» в форме комнаты (#423): название с лимитом и кнопки правки — строкой; не входят — кнопки под
+   названием, поровну. Длинное название переносится по слову */
+.program-games {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.program-games li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.program-game {
+  display: flex;
+  flex: 1 1 12rem;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.program-game > :first-child {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.program-moves {
+  display: flex;
+  flex: 1 1 min(100%, 15rem);
+  gap: 0.5rem;
+  max-width: 24rem;
+}
+
+.program-moves button {
+  flex: 1 1 auto;
+  min-height: 2.75rem;
+  padding: 0 0.4rem;
+}
+
+.players-pick .program-set {
+  font-weight: 600;
+}
+
+.program-fields .field {
+  margin: 0.6rem 0 0;
+}
+
+/* Название своей игры — до 24 знаков и бывает одним словом: на самом узком телефоне шире строки. min-width — у fieldset
+   свой, по содержимому: без нуля длинное слово раздвигало бы экран */
+.program-fields {
+  min-width: 0;
+}
+
+/* «Каждые N раздач» и длинное название — не больше двух строк и на 320 px: ряд одной высоты */
+.program-fields :is(.row, .amounts) > button.big {
+  padding: 0.2rem 0.5rem;
+}
+
+.program-fields :is(p, .program-add button) {
+  overflow-wrap: break-word;
+}
+
 /* Поля бомб-пота (#339): подпись «Сам каждые N раздач» на узком телефоне — в две строки; поля ряда — на одной линии */
 .bomb-fields .draft-grid {
   align-items: end;
@@ -2213,8 +2279,11 @@ textarea.note-input {
   list-style: none;
 }
 
+/* minmax(0, …) и перенос (#423): название одним словом на 24 знака не раздвигает «Настройки» на узком телефоне */
 .own-games button {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: break-word;
   gap: 0.2rem;
   width: 100%;
   min-height: 3.5rem;

@@ -27,7 +27,8 @@ import {
   QUICK_BETS_MAX,
   type QuickBets,
 } from '../calc/quickBets'
-import { QUICK_ROOM_DEFAULT, quickRoomError, quickRoomLine, quickRoomSettings, type QuickRoom } from '../calc/quickRoom'
+import { liveLines } from '../calc/programForm'
+import { QUICK_ROOM_DEFAULT, quickRoomError, quickRoomText, type QuickRoom } from '../calc/quickRoom'
 import { RoomFields, roomChoiceOf, roomFormOf, type RoomForm } from './RoomFields'
 import {
   betRoundsChoices,
@@ -992,6 +993,8 @@ function QuickRoomCard({ defaultBuyin, players, ownGames }: { defaultBuyin: numb
     const room: QuickRoom = { ...choice, startingStack: choice.startingStack === defaultBuyin ? null : choice.startingStack }
     saveQuickRoom(room)
     setOwn(room)
+    // Выпавшие из набора «Программы вечера» игры (#423) не сохранены — и в форме их больше нет
+    setForm({ ...form, program: { ...form.program, games: liveLines(form.program.games, ownGames) } })
     setSaved(true)
   }
 
@@ -1009,7 +1012,7 @@ function QuickRoomCard({ defaultBuyin, players, ownGames }: { defaultBuyin: numb
         По умолчанию для кнопки «Быстрая комната» на «Играть»: с какой игрой, блайндами, стеком и таймером она создаёт
         стол одним касанием. Для одного стола — «Настроить…» там же. Только на этом телефоне; есть в копии.
       </p>
-      <p>{quickRoomLine(quickRoomSettings(defaultBuyin, own, ownGames))}</p>
+      <p>{quickRoomText(defaultBuyin, own, ownGames)}</p>
       <button type="button" className="big wide" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? 'Свернуть быструю комнату' : 'Настроить быструю комнату'}
       </button>

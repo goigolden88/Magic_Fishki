@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   BOMB_BOARDS_CHOICES,
   bombPotForm,
@@ -11,7 +12,30 @@ import {
 import { parseChips } from '../calc/format'
 import type { Look } from '../calc/pokerLook'
 import { timeBankOf, turnSecondsOf } from '../calc/pokerTimer'
-import { ownGameLine } from '../calc/ownGameForm'
+import { limitText, ownGameLine } from '../calc/ownGameForm'
+import {
+  liveLines,
+  MIX_NOT_WITH_PROGRAM,
+  moveLine,
+  PROGRAM_CHANGE_CHOICES,
+  PROGRAM_NOT_WITH_MIX,
+  PROGRAM_ORDER_CHOICES,
+  PROGRAM_SETS,
+  programChangeHint,
+  programFormOf,
+  programFullNote,
+  programGoneNote,
+  programHasBoards,
+  programName,
+  programOf,
+  programOptions,
+  programOrderHint,
+  programRows,
+  programRowText,
+  programSeatsNotes,
+  removeLine,
+  type ProgramForm,
+} from '../calc/programForm'
 import {
   choiceLimit,
   GAME_CHOICES,
@@ -33,6 +57,7 @@ import {
   type RoomChoice,
 } from '../calc/quickRoom'
 import type { OwnGame } from '../poker/ownGame'
+import type { ProgramLine } from '../poker/program'
 import { formSettings, tournamentFormOf, type TournamentForm } from '../calc/tournamentForm'
 import type { CardsMode } from '../poker/game'
 import { MIX_SHARE_DEFAULT, MIX_VOTE_MS, type MixShare } from '../poker/mix'
@@ -60,6 +85,7 @@ export type RoomForm = {
   maxRuns: MaxRuns
   muck: MuckMode | null // вскрытие (#279): null — все открывают
   bombPot: BombPotForm // бомб-пот (#339): только кэш с картами на телефонах
+  program: ProgramForm // «Программа вечера» (#423): только с картами на телефонах; включена — variant ждёт
 }
 
 // Форма из уже разобранного выбора; stack — строкой (пусто — пока не прочитан закуп по умолчанию).
@@ -80,6 +106,7 @@ export function roomFormOf(room: QuickRoom, stack: string, players: number, own:
     maxRuns: room.maxRuns ?? 1,
     muck: room.muck ?? null,
     bombPot: bombPotForm(room.bombPot),
+    program: programFormOf(room.program),
   }
 }
 
@@ -107,7 +134,9 @@ function choiceOf(form: RoomForm, own: OwnGame[]): RoomChoice | null {
   const turn = turnSecondsOf(form.timer.choice, form.timer.text)
   const game = formSettings(form.format)
   const bomb = roomBombPot(form.bombPot, form.cards, form.format.format)
-  if (sb === null || bb === null || sb > bb || stack === null || !turn.ok || !game.ok) return null
+  // Программа (#423): карты живые — полей нет, набор ждёт в форме
+  const program = programOf({ ...form.program, on: form.program.on && form.cards === 'phones' }, own)
+  if (sb === null || bb === null || sb > bb || stack === null || !turn.ok || !game.ok || !program.ok) return null
   return {
     sb,
     bb,
@@ -125,6 +154,7 @@ function choiceOf(form: RoomForm, own: OwnGame[]): RoomChoice | null {
     maxRuns: form.maxRuns,
     ...(form.muck ? { muck: form.muck } : {}),
     ...(bomb.ok && bomb.bombPot ? { bombPot: bomb.bombPot } : {}),
+    ...(program.program ? { program: program.program } : {}),
   }
 }
 
@@ -139,6 +169,8 @@ export function RoomFields(props: { form: RoomForm; players: number; own: OwnGam
   const table = { cards, variant, mix: form.mix }
   const seatsNote = ownSeatsNote(roomOwnGames(table, own))
   const leftOutNote = ownLeftOutNote(table, own)
+  // #423: включена программа — игру задаёт набор: «Покера» и строк о его своих играх нет
+  const program = cards === 'phones' && form.program.on
   return (
     <>
       <TableFields
@@ -174,22 +206,28 @@ export function RoomFields(props: { form: RoomForm; players: number; own: OwnGam
         </p>
       </fieldset>
 
+      {/* #423: «Программа вечера» — только карты на телефонах */}
+      {cards === 'phones' && (
+        <ProgramFields form={form.program} own={own} mixed={form.mix !== null} onChange={(program) => set({ program })} />
+      )}
       {/* #225: свои игры — только с картами на телефонах */}
-      <GameFields
-        choice={variant}
-        phones={cards === 'phones'}
-        own={cards === 'phones' ? own : undefined}
-        onChange={(variant) => set({ variant })}
-      />
+      {!program && (
+        <GameFields
+          choice={variant}
+          phones={cards === 'phones'}
+          own={cards === 'phones' ? own : undefined}
+          onChange={(variant) => set({ variant })}
+        />
+      )}
       {/* #166: «Микс» — только карты на телефонах */}
-      {cards === 'phones' && <MixFields mix={form.mix} onChange={(mix) => set({ mix })} />}
-      {leftOutNote && <p className="muted">{leftOutNote}</p>}
-      {seatsNote && <p className="muted">{seatsNote}</p>}
+      {cards === 'phones' && <MixFields mix={form.mix} program={program} onChange={(mix) => set({ mix })} />}
+      {!program && leftOutNote && <p className="muted">{leftOutNote}</p>}
+      {!program && seatsNote && <p className="muted">{seatsNote}</p>}
       {/* #167: «Прогнать несколько раз» — только карты на телефонах, кэш и турнир */}
       {cards === 'phones' && (
         <RunsFields
           max={form.maxRuns}
-          boards={gameHasBoards(variant.game, own)}
+          boards={program ? programHasBoards(programRows(form.program.games, own)) : gameHasBoards(variant.game, own)}
           onChange={(maxRuns) => set({ maxRuns })}
         />
       )}
@@ -391,16 +429,165 @@ export function GameFields(props: { choice: GameChoice; phones: boolean; own?: O
   )
 }
 
+// «Программа вечера» (#423, Р-157): галочка, под ней — готовые наборы, список игр с «Выше», «Ниже», «Убрать»,
+// «Добавить игру», когда менять и порядок. own — свои игры телефона; mixed — включён «Микс»: программу не включить
+function ProgramFields(props: { form: ProgramForm; own: OwnGame[]; mixed: boolean; onChange: (f: ProgramForm) => void }) {
+  const { form, own, mixed, onChange } = props
+  const [adding, setAdding] = useState(false)
+  const set = (change: Partial<ProgramForm>) => onChange({ ...form, ...change })
+  const rows = programRows(form.games, own)
+  // Правят то, что видно: выпавшие игры с первой правкой уходят из набора
+  const lines = liveLines(form.games, own)
+  const edit = (games: ProgramLine[]) => set({ games })
+  const name = programName(form.games)
+  const parsed = programOf(form, own)
+  const gone = programGoneNote(form.games, own)
+  const full = programFullNote(lines)
+  return (
+    <fieldset className="players-pick program-fields">
+      <legend className="muted">Программа вечера</legend>
+      <label className="check">
+        <input type="checkbox" checked={form.on} disabled={mixed && !form.on} onChange={(e) => set({ on: e.target.checked })} />
+        Программа вечера: игры сменяются сами
+      </label>
+      {mixed && !form.on && <p className="muted">{PROGRAM_NOT_WITH_MIX}</p>}
+      {form.on && (
+        <>
+          <p className="muted">Готовые наборы</p>
+          <div className="amounts">
+            {PROGRAM_SETS.map((s) => (
+              <button
+                key={s.name}
+                type="button"
+                className={name === s.name ? 'big primary' : 'big'}
+                aria-pressed={name === s.name}
+                onClick={() => edit(s.games)}
+              >
+                {s.name}
+              </button>
+            ))}
+          </div>
+          <p className="program-set">Набор: {name}</p>
+          <ol className="program-games">
+            {rows.map((r, i) => (
+              <li key={`${r.line.game} ${r.limit}`}>
+                <div className="program-game">
+                  <span>{r.name}</span>
+                  <span className="muted">{programRowText(r)}</span>
+                </div>
+                <div className="program-moves">
+                  <button type="button" aria-label={`Выше: ${r.name}`} disabled={i === 0} onClick={() => edit(moveLine(lines, i, -1))}>
+                    Выше
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Ниже: ${r.name}`}
+                    disabled={i === rows.length - 1}
+                    onClick={() => edit(moveLine(lines, i, 1))}
+                  >
+                    Ниже
+                  </button>
+                  <button type="button" aria-label={`Убрать: ${r.name}`} onClick={() => edit(removeLine(lines, i))}>
+                    Убрать
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {gone && <p className="warn">{gone}</p>}
+          {programSeatsNotes(rows).map((note) => (
+            <p key={note} className="muted">
+              {note}
+            </p>
+          ))}
+          <button type="button" className="big wide" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+            {adding ? 'Свернуть список игр' : 'Добавить игру'}
+          </button>
+          {full && <p className="muted">{full}</p>}
+          {adding &&
+            programOptions(lines, own).map(([title, options]) => (
+              <div key={title} className="program-add">
+                <p className="muted">{title}</p>
+                <div className="amounts">
+                  {options.map(({ row, off }) => (
+                    <button
+                      key={`${row.line.game} ${row.limit}`}
+                      type="button"
+                      className="big"
+                      disabled={off}
+                      onClick={() => edit([...lines, row.line])}
+                    >
+                      {row.game ? row.name : `${row.name}, ${limitText(row.limit)}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          <p className="muted">Менять игру</p>
+          <div className="row">
+            {PROGRAM_CHANGE_CHOICES.map(([change, label]) => (
+              <button
+                key={change}
+                type="button"
+                className={form.change === change ? 'big primary grow' : 'big grow'}
+                aria-pressed={form.change === change}
+                onClick={() => set({ change })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {form.change === 'hands' && (
+            <label className="field">
+              Раздач на игру
+              <input inputMode="numeric" pattern="[0-9 ]*" value={form.hands} onChange={(e) => set({ hands: e.target.value })} />
+            </label>
+          )}
+          {form.change === 'minutes' && (
+            <label className="field">
+              Минут на игру
+              <input inputMode="numeric" pattern="[0-9 ]*" value={form.minutes} onChange={(e) => set({ minutes: e.target.value })} />
+            </label>
+          )}
+          <p className="muted">{programChangeHint(form.change)}</p>
+          <p className="muted">Порядок</p>
+          <div className="row">
+            {PROGRAM_ORDER_CHOICES.map(([order, label]) => (
+              <button
+                key={order}
+                type="button"
+                className={form.order === order ? 'big primary grow' : 'big grow'}
+                aria-pressed={form.order === order}
+                onClick={() => set({ order })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="muted">{programOrderHint(form.order)}</p>
+          {!parsed.ok && <p className="warn">{parsed.error}</p>}
+        </>
+      )}
+    </fieldset>
+  )
+}
+
 // «Микс» (#166, Р-57): батон предлагает игру перед раздачей, остальные голосуют; смена — если «против»
-// не больше выбранной доли. mix — доля или null (выкл)
-function MixFields({ mix, onChange }: { mix: MixShare | null; onChange: (m: MixShare | null) => void }) {
+// не больше выбранной доли. mix — доля или null (выкл); program — включена «Программа вечера» (#423): «Микс» не включить
+function MixFields({ mix, program, onChange }: { mix: MixShare | null; program: boolean; onChange: (m: MixShare | null) => void }) {
   return (
     <fieldset className="players-pick">
       <legend className="muted">Микс</legend>
       <label className="check">
-        <input type="checkbox" checked={mix !== null} onChange={(e) => onChange(e.target.checked ? MIX_SHARE_DEFAULT : null)} />
+        <input
+          type="checkbox"
+          checked={mix !== null}
+          disabled={program && mix === null}
+          onChange={(e) => onChange(e.target.checked ? MIX_SHARE_DEFAULT : null)}
+        />
         Батон предлагает игру перед раздачей
       </label>
+      {program && <p className="muted">{MIX_NOT_WITH_PROGRAM}</p>}
       {mix !== null && (
         <>
           <p className="muted">Сменить игру, если против не больше …</p>
