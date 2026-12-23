@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '../poker/table'
-import { autoStartNote, timeBankNote, timeBankOf, timerSettings, turnChoiceOf, turnSecondsOf } from './pokerTimer'
+import { autoStartNote, timeBankNote, timeBankOf, timerSettings, TURN_OUT_NOTE, turnChoiceOf, turnSecondsOf } from './pokerTimer'
 
 describe('форма времени на ход', () => {
   it('выкл, готовое число и своё', () => {
@@ -39,6 +39,12 @@ describe('форма времени на ход', () => {
     expect(timeBankNote(30)).toBe(
       'Время на ход вышло — идёт свой запас, 30 с на вечер; каждые 10 раздач +5 с, не больше 60 с. Вне сети запас не тратится',
     )
-    expect(timeBankNote(null)).toContain('ход 20 с и запас 30 с')
+    expect(timeBankNote(null)).toBe('Без запаса: время вышло — ход за игрока сразу. Совет для вечера — ход 20 с и запас 30 с')
+  })
+
+  it('время вышло (#428): чек или пас, а обязанному начать стад — bring-in', () => {
+    expect(TURN_OUT_NOTE).toBe(
+      'Время вышло — за игрока чек, если можно, иначе пас; в стаде с bring-in за того, кто обязан начать, ставится bring-in. Два раза подряд — игрок пропускает раздачи.',
+    )
   })
 })

@@ -1,4 +1,13 @@
-import { AUTO_START_LABELS, autoStartNote, timeBankNote, TURN_PRESETS, turnChoiceOf, turnSecondsOf, type TurnChoice } from '../calc/pokerTimer'
+import {
+  AUTO_START_LABELS,
+  autoStartNote,
+  timeBankNote,
+  TURN_OUT_NOTE,
+  TURN_PRESETS,
+  turnChoiceOf,
+  turnSecondsOf,
+  type TurnChoice,
+} from '../calc/pokerTimer'
 import { TIME_BANK_PRESETS, TURN_MAX_S, TURN_MIN_S, type AutoStart } from '../poker/table'
 
 // «Время на ход», «Запас времени» (#223) и «Следующая раздача сама» (#75) — у новой комнаты и в настройках стола ведущего.
@@ -51,7 +60,7 @@ export function TimerFields({ form, onChange }: { form: TimerForm; onChange: (fo
         <p className="muted">
           {form.choice === 'off'
             ? 'Без таймера: ход за отошедшего пропускает ведущий.'
-            : 'Время вышло — за игрока чек, если можно, иначе пас; два раза подряд — он пропускает раздачи.'}
+            : TURN_OUT_NOTE}
         </p>
       </fieldset>
       {form.choice !== 'off' && (

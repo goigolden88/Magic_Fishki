@@ -41,7 +41,7 @@ import { loadClock, saveClock, updateClock } from './pokerStorage'
 import { GearPop } from './TableGear'
 import { PrizeFields } from './Tournament'
 
-// «Часы турнира»: игроки и деньги (#426, Р-157) — блок настройки, «Игроки» поверх часов и места с призами в конце.
+// «Часы турнира»: игроки и деньги (#426, Р-158) — блок настройки, «Игроки» поверх часов и места с призами в конце.
 // Счёт — calc/clockGame.ts, форма — calc/clockGameForm.ts
 
 // Перемена — поверх часов из памяти устройства: они бывают открыты и в соседней вкладке
