@@ -347,6 +347,19 @@ describe('бомб-пот за столом и в истории (#339, Р-126)'
   })
 })
 
+describe('лимит в шапке раздачи из «Истории» (#422)', () => {
+  const s = play(newTable(['p0', 'p1'], { cards: 'phones', limit: 'fixed' }), [start('p0', deckFor(HOLDEM_GAME))], false)
+  const saved = savedOf(finishedHand(s, play(s, [fold('p0')], false))!)
+  // Стол к концу вечера играет уже другую: омаха, пот-лимит
+  const table = { me: 'p0', game: 'omaha' as const, limit: 'pot' as const, sb: 5, bb: 10, ante: 0, maxSeats: 9, tournament: false }
+
+  it('из записи раздачи, а не стола; в старой записи поля нет — стола, как раньше', () => {
+    expect(historyHandView({ ...saved, table }).head).toBe('Холдем, фикс-лимит · блайнды 5/10')
+    const { limit: _limit, ...old } = saved.hand.record!
+    expect(historyHandView({ ...saved, table, hand: { ...saved.hand, record: old } }).head).toBe('Холдем, пот-лимит · блайнды 5/10')
+  })
+})
+
 describe('панель ставок при фикс-лимите (#333)', () => {
   const game: OwnGame = { id: 'own-fix', name: 'Холдем фикс', hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'fixed' }
   const t = newTable(['p0', 'p1', 'p2'], { cards: 'phones', games: [game], game: game.id })
