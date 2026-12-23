@@ -10,7 +10,7 @@ type Reply = {
   headers?: Record<string, string>
 }
 
-type Call = { url: string; method: string; body: unknown; headers: Record<string, string> }
+type Call = { url: string; method: string; body: unknown; headers: Record<string, string>; cache: RequestCache | undefined }
 
 // Подставной fetch: отвечает по совпадению куска адреса и записывает, с чем его позвали
 function stub(replies: Record<string, Reply | Reply[]>) {
@@ -26,6 +26,7 @@ function stub(replies: Record<string, Reply | Reply[]>) {
       method: init.method ?? 'GET',
       body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
       headers,
+      cache: init.cache,
     })
 
     const key = [...queues.keys()].find((pattern) => url.includes(pattern))
@@ -222,6 +223,29 @@ describe('чтение репозитория', () => {
     const wrapped = toBase64(text).split('').join('\n')
     const { api } = client({ '/git/blobs/': { body: { content: wrapped, encoding: 'base64' } } })
     expect(await api.blob('b1')).toBe(text)
+  })
+})
+
+// #431: GitHub разрешает браузеру минуту отдавать прежний ответ — голова ветки оказывалась старой
+describe('кеш браузера', () => {
+  it('голова ветки и сведения о репозитории читаются мимо кеша', async () => {
+    const { api, calls } = client({
+      '/git/ref/heads/main': { body: { object: { sha: 'c0ffee' } } },
+      '/repos/': { body: { full_name: 'a/b', private: true, default_branch: 'main', permissions: {} } },
+    })
+    await api.head()
+    await api.info()
+    expect(calls.map((call) => call.cache)).toEqual(['no-store', 'no-store'])
+  })
+
+  it('дерево и файл — по отпечатку, не меняются: кеш по умолчанию', async () => {
+    const { api, calls } = client({
+      '/git/trees/': { body: { tree: [] } },
+      '/git/blobs/': { body: { content: '', encoding: 'base64' } },
+    })
+    await api.tree('c0ffee')
+    await api.blob('b1')
+    expect(calls.map((call) => call.cache)).toEqual([undefined, undefined])
   })
 })
 
