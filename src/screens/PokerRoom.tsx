@@ -81,6 +81,7 @@ import {
 import { RANGE_EXAMPLE } from '../calc/rangeText'
 import { ALL_STREETS, HOLDEM_STREETS, type Street } from '../poker/hand'
 import { mixView, type MixView } from '../calc/pokerMix'
+import { keepSkipped, programView, type ProgramView, type SkippedNote } from '../calc/pokerProgram'
 import { boardTag, runView, type RunView } from '../calc/pokerRuns'
 import { muckView, type MuckView } from '../calc/pokerMuck'
 import { markPick, pickButton, pickReady, pickView, type PickView } from '../calc/pokerPick'
@@ -419,6 +420,10 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
 
   const v = tableView(table, me, room.serverNow(), loadQuickBets()) // свои быстрые ставки (Р-62)
   const mix = mixView(table, me, room.serverNow()) // «Микс» (#166) — между раздачами, над кнопками ведущего
+  // «Программа вечера» (#422): кого пропустили, стол с началом раздачи забывает — до конца первой помнит экран
+  const skipped = useRef<SkippedNote | null>(null)
+  skipped.current = keepSkipped(skipped.current, table)
+  const program = programView(table, me, room.serverNow(), skipped.current)
   const runs = runView(table, me, room.serverNow()) // «Сколько раз прогнать» (#167) — вместо полосы «Ждём хода»
   const muck = muckView(table, me, room.serverNow()) // «Мак по выбору» (#286) — пауза после раздачи, над кнопками ведущего
   const pick = pickView(table, me, room.serverNow()) // шаг выбора карт (#340) — пауза между кругами, вместо «Ждём хода»
@@ -450,6 +455,7 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
             {blindsLine(table, v)} · {v.handNumber > 0 ? `раздача ${v.handNumber} · ` : ''}
             {v.stageLabel} · ведущий — {v.hostName}
           </TableInfo>
+          {program && <ProgramLines program={program} />}
           {host && <p className="muted server-line">Сервер: {host}</p>}
           {/* Бомб-пот (#339): плашка всю раздачу; следующая — бомб-пот — строка у всех */}
           {v.bomb ? (
@@ -517,7 +523,9 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
             </button>
           )}
 
-          {v.isHost && <HostCard room={room} table={table} view={v} code={code} gameId={gameId} onFinish={onFinish} />}
+          {v.isHost && (
+            <HostCard room={room} table={table} view={v} program={program?.host ?? null} code={code} gameId={gameId} onFinish={onFinish} />
+          )}
 
           <MyCard room={room} table={table} view={v} amounts={amounts} />
         </div>
@@ -586,9 +594,49 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
             onShuffle={() => room.send({ type: 'shuffleSeats' })}
             onBomb={() => room.send({ type: 'bombNext', on: !v.bombMark })}
             onMore={() => room.send({ type: 'breakMore' })}
+            program={program?.host && <ProgramButtons host={program.host} online={room.online} className="dock-row" onSend={(body) => room.send(body)} />}
           />
         )}
       </div>
+    </div>
+  )
+}
+
+// «Программа вечера» (#422, Р-153) — под строкой блайндов, у всех: во что играем, сколько осталось и что дальше; перед
+// новой игрой и всю её первую раздачу — выделена. Ниже — какие игры пропущены из-за числа игроков
+function ProgramLines({ program }: { program: ProgramView }) {
+  return (
+    <div className="program">
+      <p className={program.isNew ? 'program-line new' : 'program-line'}>{program.line}</p>
+      {program.skipped && <p className="muted program-skipped">{program.skipped}</p>}
+    </div>
+  )
+}
+
+// «Пропустить игру» и «Остаться на этой игре» (#422) — ведущему: между раздачами — внизу экрана (HostDock), во время
+// раздачи — в карточке «Ведущий»; там «Пропустить» — отметка на конец раздачи, второе касание снимает
+function ProgramButtons(props: {
+  host: NonNullable<ProgramView['host']>
+  online: boolean
+  className: string
+  onSend: (body: ClientBody) => void
+}) {
+  const { host, online, className, onSend } = props
+  const { step, skip, hold } = host
+  return (
+    <div className={`${className} program-row`}>
+      <button
+        type="button"
+        className={skip ? 'big primary grow' : 'big grow'}
+        aria-pressed={skip ?? undefined}
+        disabled={!online}
+        onClick={() => onSend({ type: 'programSkip', step, on: !skip })}
+      >
+        {skip ? 'Пропустить игру ✓' : 'Пропустить игру'}
+      </button>
+      <button type="button" className="big grow" disabled={!online} onClick={() => onSend({ type: 'programHold', step, on: !hold })}>
+        {hold ? 'Продолжить программу' : 'Остаться на этой игре'}
+      </button>
     </div>
   )
 }
@@ -614,7 +662,8 @@ function OpenCards({ open, onOpen }: { open: boolean; onOpen: (on: boolean) => v
 // voting — идёт голосование «Микса» (#166): раздача ждёт его итога.
 // onShuffle — «Перемешать места» (#316): до первой раздачи — здесь, рядом с «Начать раздачу»; потом — в «Настройках стола».
 // onBomb — «Бомб-пот в следующей раздаче» (#339): когда бомб-пот у стола включён; во время раздачи — у ведущего под столом.
-// onMore — «+5 минут» (#357): рядом с «Продолжить», пока идёт перерыв по расписанию
+// onMore — «+5 минут» (#357): рядом с «Продолжить», пока идёт перерыв по расписанию.
+// program — ряд «Пропустить игру» / «Остаться на этой игре» (#422): у стола с программой вечера
 export function HostDock(props: {
   view: TableView
   pause: boolean
@@ -624,8 +673,9 @@ export function HostDock(props: {
   onShuffle?: () => void
   onBomb?: () => void
   onMore?: () => void
+  program?: ReactNode
 }) {
-  const { view: v, pause, voting = false, onStart, onPause, onShuffle, onBomb, onMore } = props
+  const { view: v, pause, voting = false, onStart, onPause, onShuffle, onBomb, onMore, program } = props
   const t = v.tournament
   return (
     <section className="dock">
@@ -641,6 +691,7 @@ export function HostDock(props: {
           <BombNextButton marked={v.bombMark} className="grow" onToggle={onBomb} />
         </div>
       )}
+      {program}
       <div className="dock-row">
         {!v.paused && (
           <button type="button" className="big primary grow" disabled={!v.canStart || voting} onClick={onStart}>
@@ -1868,11 +1919,12 @@ export function PokerTable(props: {
   // Широкое окно (#210): панель хода — у правого нижнего угла стола, точки мест — свои, справа внизу мест нет
   const wide = useWide(WIDE_TABLE_QUERY)
   const spots = spotsBySeat(v.maxSeats, mySeat, wide, v.stud !== null)
-  // Стад (#395) на низком телефоне: в мой ход панель высокая, стол под ней листается — показать моё место целиком
-  const studTurn = v.stud !== null && !wide && v.actions?.myTurn === true
+  // Стад (#395) на низком телефоне и стол со строкой программы вечера (#422): в мой ход панель высокая, стол под ней
+  // листается — показать моё место целиком
+  const tallTurn = (v.stud !== null || table?.program !== undefined) && !wide && v.actions?.myTurn === true
   useLayoutEffect(() => {
-    if (studTurn) wrap.current?.querySelector('.seat.me')?.scrollIntoView({ block: 'nearest' })
-  }, [studTurn])
+    if (tallTurn) wrap.current?.querySelector('.seat.me')?.scrollIntoView({ block: 'nearest' })
+  }, [tallTurn])
   const hudSeat = v.seats.find((s) => s.id === hudOf && s.hud !== null)
   const showNote = (name: string, edit: boolean) => {
     setHudOf(null)
@@ -2856,11 +2908,12 @@ function HostCard(props: {
   room: Room
   table: TableState
   view: TableView
+  program: ProgramView['host']
   code: string
   gameId: string | null
   onFinish: Finish
 }) {
-  const { room, table, view: v, code, gameId, onFinish } = props
+  const { room, table, view: v, program, code, gameId, onFinish } = props
   const [open, setOpen] = useState<string | null>(null) // игрок, чьи кнопки раскрыты
   const [stackText, setStackText] = useState('')
   const [note, setNote] = useState<string | null>(null)
@@ -2947,6 +3000,8 @@ function HostCard(props: {
       {hand && v.bombMark !== null && (
         <BombNextButton marked={v.bombMark} className="wide" onToggle={() => room.send({ type: 'bombNext', on: !v.bombMark })} />
       )}
+      {/* «Программа вечера» (#422): как бомб-пот — между раздачами кнопки внизу экрана */}
+      {hand && program && <ProgramButtons host={program} online={room.online} className="row" onSend={(body) => room.send(body)} />}
 
       {/* «Стол закрыт» (#313) — в любой момент, остальные настройки — между раздачами */}
       <TableSettingsCard

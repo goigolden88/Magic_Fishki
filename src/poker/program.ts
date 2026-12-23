@@ -222,7 +222,7 @@ export function holdGame(table: TableState, step: unknown, on: unknown, now: num
 
 // Кого могут сдать в следующей раздаче, какая бы игра ни выпала: с фишками и не пропускают, и «ждущие свой BB» — любому из
 // них BB может выпасть, а в игре без блайндов они в раздаче сразу; турнир — все с фишками
-function mayBeDealt(table: TableState): number {
+export function mayBeDealt(table: TableState): number {
   const tournament = table.settings.format === 'tournament'
   return table.players.filter((p) => p.chips > 0 && (tournament || !p.sittingOut || p.waitBB === true)).length
 }
