@@ -233,6 +233,25 @@ describe('создание комнаты', () => {
     }
   })
 
+  it('«Программа вечера» (#421): доходит до стола, стол — на первой игре; неверная — отказ 400, комнаты нет', async () => {
+    const room = fakeRoom()
+    const { d } = deps('p', { init: (code, name, settings, roster, regularId) => initRoom(room.env, code, name, settings, 0, roster, regularId) })
+    const program = { games: [{ game: 'omaha', limit: 'fixed' }, { game: 'shortdeck' }], change: 'minutes', every: 20, order: 'list' }
+    expect(await createRoom(body('p', { settings: { cards: 'phones', program } }), d)).toMatchObject({ status: 200, body: { code: 'KQ7MZP' } })
+    const table = (await room.storage.get<RoomRecord>('room'))?.table
+    expect(table?.settings).toMatchObject({ program, game: 'omaha', limit: 'fixed' })
+    expect(table?.program).toMatchObject({ at: 0, next: 1, played: 0 })
+
+    const badRoom = fakeRoom()
+    const bad = deps('p', { init: (code, name, settings, roster, regularId) => initRoom(badRoom.env, code, name, settings, 0, roster, regularId) })
+    expect(await createRoom(body('p', { settings: { cards: 'phones', mix: true, program } }), bad.d)).toEqual({
+      status: 400,
+      body: { v: PROTOCOL_VERSION, error: 'Программа вечера и «Микс» — что-то одно' },
+    })
+    expect(await badRoom.storage.get<RoomRecord>('room')).toBeUndefined()
+    expect(bad.calls.released).toEqual(['KQ7MZP'])
+  })
+
   it('стол не создался (нет имени) — место в реестре освобождается', async () => {
     const { d, calls } = deps('p', { init: async () => ({ ok: false, error: 'Нужно имя' }) })
     expect(await createRoom(body('p', { name: ' ' }), d)).toEqual({ status: 400, body: { v: PROTOCOL_VERSION, error: 'Нужно имя' } })

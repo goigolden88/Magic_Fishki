@@ -28,6 +28,7 @@ import {
   blindsNow,
   bombDue,
   dealProposeError,
+  buttonDrawers,
   dealtNext,
   hiddenOf,
   HOST_TAKEOVER_MS,
@@ -398,9 +399,9 @@ export function tableView(table: TableState, meId: string, now: number, bets: Qu
   // Обмен (#400): место того, чей черёд, — как при ходе, с его отсчётом
   const pick = table.cardPick
   const swap = hand && pick?.kind === 'draw' && pick.hand === hand.number ? pick : null
-  // Кого сдадут (#323): в турнире — и отошедших; «Перемешать места» — только играющих
+  // Кого сдадут (#323): в турнире — и отошедших; «Перемешать места» — кому карта розыгрыша (buttonDrawers)
   const dealt = dealtNext(table).length
-  const playing = table.players.filter((p) => p.chips > 0 && !p.sittingOut).length
+  const playing = buttonDrawers(table).length
   // Стад с bring-in (#403): блайндов нет — свои слова вместо них
   const noBlinds = isBringIn(ownGameOf(table.settings))
   const blinds = hand ?? tournament?.blinds ?? table.settings

@@ -396,8 +396,9 @@ function seatsCap(game: OwnGame): number {
   return SEATS_MAX
 }
 
-// Свои игры стола: список до OWN_GAMES_MAX верных описаний без повторов id, и каждой хватает карт на maxSeats
-export function ownGamesError(games: unknown, maxSeats: number): string | null {
+// Свои игры стола: список до OWN_GAMES_MAX верных описаний без повторов id, и каждой хватает карт на maxSeats. null —
+// места не проверяются: за столом «Программа вечера» (#421), она неподходящую игру пропускает (programError)
+export function ownGamesError(games: unknown, maxSeats: number | null): string | null {
   if (!Array.isArray(games)) return 'Свои игры — списком'
   if (games.length > OWN_GAMES_MAX) return `Своих игр за столом — не больше ${OWN_GAMES_MAX}`
   const ids = new Set<unknown>()
@@ -410,7 +411,7 @@ export function ownGamesError(games: unknown, maxSeats: number): string | null {
     const seats = seatsFor(own)
     // У обмена (#392) и стада (#395) предел — не от нехватки карт
     const short = own.draw === undefined && own.stud === undefined
-    if (maxSeats > seats) return `„${own.name}“: за столом не больше ${seats}${short ? ' — карт на всех не хватит' : ''}`
+    if (maxSeats !== null && maxSeats > seats) return `„${own.name}“: за столом не больше ${seats}${short ? ' — карт на всех не хватит' : ''}`
   }
   return null
 }
