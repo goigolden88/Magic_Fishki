@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startBotTable } from '../calc/botTable'
-import { startLocalTable, type LocalTable } from '../calc/localTable'
+import { newDraft } from '../calc/clockForm'
+import { pauseClock, startClock } from '../calc/eveningClock'
+import { startLocalTable,type LocalTable } from '../calc/localTable'
 import type { OwnGame } from '../poker/ownGame'
 
 // Память браузера: обычная или та, что не принимает записей (приватный режим)
@@ -102,7 +104,43 @@ describe('стол на этом телефоне в памяти устройс
     expect(s.loadBotTable()).toEqual(r.bots)
   })
 
-  it('«Карты всегда открыты»: сначала выключено, включённое помнится, выключенное следов не оставляет', async () => {
+  it('часы турнира (#425): переживают перезапуск; перемена ложится на записанное соседней вкладкой', async () => {
+    const storage = fakeStorage()
+    vi.stubGlobal('localStorage', storage)
+    const step = { kind: 'level' as const, sb: 25, bb: 50, ante: 0, minutes: 20 }
+    const started = startClock([step, { ...step, sb: 50, bb: 100 }], 1_800_000_000_000)
+    if (!started.ok) throw new Error(started.error)
+    const first = await reload()
+    expect(first.loadClock()).toBeNull()
+    first.saveClock(started.clock)
+    expect(first.loadClock()).toBe(started.clock) // тот же объект — экран зря не перерисуется
+    const second = await reload()
+    expect(second.loadClock()).toEqual(started.clock)
+
+    second.updateClock((c) => pauseClock(c, c.startedAt + 1000))
+    first.updateClock((c) => ({ ...c, signaled: { step: 0, kind: 'level' } }))
+    expect(second.loadClock()).toMatchObject({ pausedAt: started.clock.startedAt + 1000, signaled: { step: 0, kind: 'level' } })
+
+    first.saveClock(null)
+    second.updateClock(() => started.clock) // удалённые соседней вкладкой не воскресают
+    expect(second.loadClock()).toBeNull()
+    expect(storage.data.size).toBe(0)
+  })
+
+  it('часы турнира и их настройка: память браузера недоступна — живут в странице', async () => {
+    vi.stubGlobal('localStorage', fakeStorage(true))
+    const s = await reload()
+    const draft = newDraft(6, 1000)
+    s.saveClockDraft(draft)
+    expect(s.loadClockDraft()).toEqual(draft)
+    const started = startClock(draft.steps, 1_800_000_000_000)
+    if (!started.ok) throw new Error(started.error)
+    s.saveClock(started.clock)
+    s.updateClock((c) => pauseClock(c, c.startedAt + 1000))
+    expect(s.loadClock()?.pausedAt).toBe(started.clock.startedAt + 1000)
+  })
+
+  it('«Карты всегда открыты»: сначала выключено,включённое помнится, выключенное следов не оставляет', async () => {
     const storage = fakeStorage()
     vi.stubGlobal('localStorage', storage)
     let s = await reload()

@@ -11,6 +11,7 @@ import { PokerHomeScreen } from './screens/PokerHome'
 import { PokerBadLinkScreen, PokerRoomScreen } from './screens/PokerRoom'
 import { PokerLocalScreen } from './screens/PokerLocal'
 import { PokerBotsScreen } from './screens/PokerBots'
+import { TournamentClockScreen } from './screens/TournamentClock'
 import { TrainerScreen } from './screens/Trainer'
 import { parseRoomLink, roomHash, type RoomTarget } from './calc/pokerLink'
 import { parseTrainerPath, TRAINER_PATH, type TrainerStart } from './calc/trainerFromHand'
@@ -22,9 +23,9 @@ import { CHANGES } from './changes'
 // #/players/:id — карточка постоянного игрока, #/help — справка, #/help/:раздел — раздел справки (Р-131), #/poker — покер онлайн,
 // #/poker/:код — стол, #/poker/:код/:игрок/:токен — стол с местом («пересадить»); у обоих в конце может быть
 // ?server=адрес — комната на своём сервере (#83), кривой адрес — экран «ссылка не открывается»,
-// #/poker/local — стол на этом телефоне, #/poker/bots — против ботов, #/poker/trainer — тренажёр,
-// #/poker/trainer?side=AsKs&side=&board=… — тренажёр со сторонами раздачи из истории (#221)
-// (все три под код из 6 знаков не подходят)
+// #/poker/local — стол на этом телефоне, #/poker/bots — против ботов, #/poker/clock — часы турнира (#425),
+// #/poker/trainer — тренажёр, #/poker/trainer?side=AsKs&side=&board=… — он же со сторонами раздачи из истории (#221)
+// (все четыре под код из 6 знаков не подходят)
 type Route =
   | { screen: 'games' }
   | { screen: 'game'; id: string }
@@ -39,12 +40,14 @@ type Route =
   | { screen: 'pokerBadLink'; error: string }
   | { screen: 'pokerLocal' }
   | { screen: 'pokerBots' }
+  | { screen: 'pokerClock' }
   | { screen: 'trainer'; start: TrainerStart | null }
 
 function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, '')
   if (path === '/poker/local') return { screen: 'pokerLocal' }
   if (path === '/poker/bots') return { screen: 'pokerBots' }
+  if (path === '/poker/clock') return { screen: 'pokerClock' }
   // Тренажёр; ?side=…&board=… — раздача из истории (#221), кривой адрес — с чистого листа. Раньше ссылки на комнату
   if (path === TRAINER_PATH || path.startsWith(`${TRAINER_PATH}?`)) return { screen: 'trainer', start: parseTrainerPath(path) }
   const game = path.match(/^\/game\/([^/]+)$/)
@@ -99,10 +102,10 @@ export function App() {
   )
 }
 
-// Идёт игра за столом: комната, стол на этом телефоне, против ботов, казино-стол игры
-function atTable(route: Route): boolean {
-  return route.screen === 'pokerRoom' || route.screen === 'pokerLocal' || route.screen === 'pokerBots' || route.screen === 'casinoDeal'
-}
+// Идёт игра за столом: комната, стол на этом телефоне, против ботов, казино-стол игры; часы турнира лежат на столе
+const TABLES: readonly Route['screen'][] = ['pokerRoom', 'pokerLocal', 'pokerBots', 'pokerClock', 'casinoDeal']
+
+const atTable = (route: Route): boolean => TABLES.includes(route.screen)
 
 function Screen({ route }: { route: Route }) {
   switch (route.screen) {
@@ -130,6 +133,8 @@ function Screen({ route }: { route: Route }) {
       return <PokerLocalScreen />
     case 'pokerBots':
       return <PokerBotsScreen />
+    case 'pokerClock':
+      return <TournamentClockScreen />
     case 'trainer':
       return <TrainerScreen key={JSON.stringify(route.start)} start={route.start} />
     default:
