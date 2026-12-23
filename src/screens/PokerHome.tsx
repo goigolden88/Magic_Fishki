@@ -24,8 +24,8 @@ import {
   gameSettings,
   QUICK_ROOM_DEFAULT,
   quickRoomHost,
-  quickRoomLine,
   quickRoomSettings,
+  quickRoomText,
   roomSettings,
   type GameChoice,
   type QuickRoom,
@@ -216,7 +216,7 @@ export function PokerHomeScreen() {
         // Режимы карточками (#209): телефон — колонкой, от 600 px — по два, от 1024 px — по три (с «Часами турнира» — шесть)
         <div className="modes">
           <ModeCard suit="♠" title="Комната по ссылке" text="У каждого карты на своём телефоне">
-            {quick && <p className="mode-note">{quickRoomLine(quickRoomSettings(quick.buyin, quick.room, loadOwnGames()))}</p>}
+            {quick && <p className="mode-note">{quickRoomText(quick.buyin, quick.room, loadOwnGames())}</p>}
             {quickError && <p className="warn">{quickError}</p>}
             <div className="mode-buttons">
               <button type="button" className="big primary" disabled={!quick || quickBusy} onClick={() => void quickRoom()}>

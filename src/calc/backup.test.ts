@@ -488,6 +488,22 @@ describe('файл-копия формата 6: покер-рум', () => {
     expect(parse(text)).toEqual({ ok: true, backup })
   })
 
+  it('«Быстрая комната» с «Программой вечера» (#423) — в копии и обратно; без неё и с битой — программы нет, комната цела', () => {
+    const program = { games: [{ game: 'holdem' as const }, { game: 'own-set-razz' as const }], change: 'hands' as const, every: 8, order: 'random' as const }
+    const backup = makeBackup([], SETTINGS, NOW, [], {}, {}, undefined, { ...POKER, quickRoom: { ...ROOM, program } })
+    const text = backupText(backup)
+    expect(JSON.parse(text).poker.quickRoom.program).toEqual(program)
+    expect(parse(text)).toEqual({ ok: true, backup })
+    const plain = makeBackup([], SETTINGS, NOW, [], {}, {}, undefined, POKER)
+    // Формат копии прежний: старое приложение незнакомое поле комнаты не читает
+    expect(backup.format).toBe(plain.format)
+    expect(parse(backupText(plain))).toEqual({ ok: true, backup: plain })
+    const raw = JSON.parse(text)
+    raw.poker.quickRoom.program.change = 'day'
+    const broken = parse(JSON.stringify(raw))
+    expect(broken.ok && broken.backup.poker.quickRoom).toEqual(ROOM)
+  })
+
   it('копия формата 5 (без покер-рума) читается — ничего не задано', () => {
     const { poker: _p, ...old } = makeBackup([game('g1')], SETTINGS, NOW, [], {}, {}, undefined, POKER)
     const parsed = parse(JSON.stringify({ ...old, format: 5 }))

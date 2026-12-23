@@ -63,7 +63,8 @@
 // (09v-stad-pravila), справка; npm run shots -- vid-stad. Карты стада по улицам (#402): «Ход раздачи», история и «Текстом» (09z); npm run shots -- stad-ulitsy.
 // Стад с bring-in (#403): редактор (05zt), полоса плательщика и соседа, метка, «Мои фишки», история, правила (09zt), справка
 // (14zt); npm run shots -- bringin.
-// «Программа вечера» за столом (#422): строка, смена игры, пропуск, кнопки ведущего (09zu); npm run shots -- programma.
+// «Программа вечера» за столом (#422): строка, смена игры, пропуск, кнопки ведущего (09zu); npm run shots -- programma. Набор в форме
+// комнаты и в «Быстрой комнате» (#423): 03t, 05ze, 02h, справка (14zp); npm run shots -- nabor.
 // Обмен карт (#400): шесть мест, мой и чужой черёд, ва-банк, «Ход раздачи» и история (09x); npm run shots -- dro.
 // «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
 // закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
@@ -2883,6 +2884,119 @@ async function programOnly(cdp: Cdp): Promise<void> {
     }
   }
   if (bad.length > 0) throw new Error(`программа вечера не помещается:\n${bad.join('\n')}`)
+}
+
+// npm run shots -- nabor (#423): «Программа вечера» в форме «Новая комната» — HORSE сразу (03t-programma-horse), свой набор с
+// подписями, списком «Добавить игру» и названием своей игры одним словом на 24 знака (03t-programma-svoy); своя «Быстрая
+// комната» с набором (05ze-bystraya-programma) и «Играть» со строкой под кнопкой (02h-igrat-programma), она же после
+// удаления своих игр (02h-igrat-bez-programmy); раздел справки (14zp-spravka-programma). Замеры — choicesFit, noSideScroll
+const SET_LONG_NAME = 'Безлимитнаяомахавосьмёрк'
+async function programSetOnly(cdp: Cdp): Promise<void> {
+  const own = (id: string, name: string, extra: Record<string, unknown>) =>
+    ({ id, name, hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit', ...extra })
+  const games = [own('own-long', SET_LONG_NAME, { hole: 7, fromHand: 2, limit: 'pot' }), own('own-friday', 'Пятничная', { hole: 3 })]
+  // Галочка label с текстом: стоит ли и можно ли нажать
+  const check = (d: Device, text: string) =>
+    d.eval<{ on: boolean; off: boolean }>(`(() => {
+      const input = [...document.querySelectorAll('label.check')].find((l) => l.innerText.trim() === ${JSON.stringify(text)}).querySelector('input')
+      return { on: input.checked, off: input.disabled }
+    })()`)
+  // Кнопка строки набора — по подписи для чтения с экрана: «Выше: Razz»
+  const row = (d: Device, label: string) => d.eval(`(document.querySelector('[aria-label=${JSON.stringify(label)}]').click(), true)`)
+  const fits = async (d: Device, where: string) => {
+    await choicesFit(d, where)
+    await choicesFit(d, `${where}, строки набора`, '.program-moves')
+    await noSideScroll(d, '.program-fields')
+  }
+  const PROGRAM = 'Программа вечера: игры сменяются сами'
+  const MIX = 'Батон предлагает игру перед раздачей'
+  for (const size of SIZES) {
+    console.log(`Набор «Программы вечера», ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Новая комната: программа вечера', size, async () => {
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.eval(`(localStorage.setItem('fishki.poker.ownGames', ${JSON.stringify(JSON.stringify(games))}), true)`)
+      await d.click('Настроить…')
+      await d.waitText('Новая комната')
+      await d.click(MIX)
+      if (!(await check(d, PROGRAM)).off) throw new Error('с «Миксом» программа включается')
+      await d.waitText('Вместе с «Миксом» нельзя')
+      await d.click(MIX)
+      await d.click(PROGRAM)
+      await d.waitText('Набор: HORSE')
+      await d.waitText('Razz, 7-Card Stud, Stud хай/лоу — до 7 игроков: сядет больше — пропустятся')
+      if (!(await check(d, MIX)).off) throw new Error('с программой «Микс» включается')
+      const poker = () => d.eval<boolean>(`[...document.querySelectorAll('legend')].some((l) => l.innerText.trim() === 'Покер')`)
+      if (await poker()) throw new Error('с программой поле «Покер» на экране')
+      await fits(d, 'Новая комната: HORSE')
+      await d.shot('03t-programma-horse')
+
+      await row(d, 'Ниже: Холдем')
+      await d.waitText('Набор: Свой')
+      await row(d, 'Убрать: Stud хай/лоу')
+      await d.click('Добавить игру')
+      await d.waitText('Из готовых наборов')
+      await d.click(SET_LONG_NAME)
+      await d.click('Пятничная')
+      await d.click('Омаха, пот-лимит')
+      await d.click('Каждые N минут')
+      await d.click('Случайный')
+      await d.waitText('без лимита · до 10 игроков · своя игра')
+      await d.waitText(`${SET_LONG_NAME} — до 6 игроков: сядет больше — пропустится`)
+      await fits(d, 'Новая комната: свой набор')
+      await noSideScroll(d, 'main')
+      await d.shot('03t-programma-svoy')
+
+      await d.click('HORSE')
+      await d.waitText('Набор: HORSE')
+      await d.click(PROGRAM)
+      await sleep(200)
+      if (!(await poker())) throw new Error('программу сняли, а поля «Покер» нет')
+      await d.click('Отмена')
+      await d.waitText('Сесть за стол')
+    })
+    await screen('Быстрая комната: программа вечера', size, async () => {
+      await openSettings(d, 'Покер онлайн и стол')
+      await d.click('Настроить быструю комнату')
+      await d.click(PROGRAM)
+      await d.waitText('Набор: HORSE')
+      for (const name of ['Razz', '7-Card Stud', 'Stud хай/лоу', 'Омаха хай/лоу (фикс)']) await row(d, `Убрать: ${name}`)
+      await d.waitText('В программе — от 2 до 10 игр: добавьте ещё')
+      await d.click('Добавить игру')
+      await d.waitText('Из готовых наборов')
+      await d.click(SET_LONG_NAME)
+      await d.click('Пятничная')
+      await d.click('Свернуть список игр')
+      await d.click('Каждые N минут')
+      await d.eval(`(document.querySelector('.program-fields').closest('form').requestSubmit(), true)`)
+      await d.waitText('Сохранено')
+      await d.waitText('Свой набор: 3 игры, каждые 20 мин')
+      await fits(d, 'Быстрая комната: свой набор')
+      await d.eval(`(document.querySelector('.program-fields').closest('form').scrollIntoView({ block: 'start' }), true)`)
+      await d.shot('05ze-bystraya-programma')
+      await d.goto('#/poker')
+      await d.waitText('Свой набор: 3 игры, каждые 20 мин')
+      await noSideScroll(d, 'main')
+      await d.shot('02h-igrat-programma', false)
+      // Своих игр на телефоне больше нет — в наборе остался холдем
+      await d.eval(`(localStorage.removeItem('fishki.poker.ownGames'), true)`)
+      await d.reload()
+      await d.waitText('Программы вечера не будет: игр в наборе осталось 1, а нужно хотя бы две')
+      await noSideScroll(d, 'main')
+      await d.shot('02h-igrat-bez-programmy', false)
+      await openSettings(d, 'Покер онлайн и стол')
+      await d.click('Настроить быструю комнату')
+      await d.waitText('Из набора выпали 2 игры — их больше нет в «Своих играх» этого телефона')
+    })
+    await screen('Справка: программа вечера', size, async () => {
+      await d.goto('#/help/program')
+      await d.waitText('Почему игра пропущена')
+      await noSideScroll(d, 'main')
+      await d.shot('14zp-spravka-programma', false)
+    })
+  }
 }
 
 // Строки программы (#422): надписи внутри и в окне, прокрутки вбок нет, строка — не выше двух (с 360 px), стол под ней не
@@ -7202,9 +7316,11 @@ async function main(): Promise<void> {
     const onlyStudStreets = process.argv.includes('stad-ulitsy') // npm run shots -- stad-ulitsy: карты стада по улицам (#402)
     const onlyBringIn = process.argv.includes('bringin') // npm run shots -- bringin: стад с bring-in (#403)
     const onlyProgram = process.argv.includes('programma') // npm run shots -- programma: «Программа вечера» за столом (#422)
+    const onlyProgramSet = process.argv.includes('nabor') // npm run shots -- nabor: «Программа вечера» в форме комнаты (#423)
     const onlyClock = process.argv.includes('chasy') // npm run shots -- chasy: «Часы турнира» (#425)
     const part =
       onlyClock ||
+      onlyProgramSet ||
       onlyProgram ||
       onlyBringIn ||
       onlyStudStreets ||
@@ -7257,6 +7373,7 @@ async function main(): Promise<void> {
       onlyStraddle ||
       onlyOwnGames
     if (onlyProgram) await programOnly(cdp)
+    if (onlyProgramSet) await programSetOnly(cdp)
     if (onlyClock) await clockOnly(cdp)
     if (onlyStud) await studOnly(cdp)
     if (onlyStudKind) await ownStudKindOnly(cdp)
@@ -7346,6 +7463,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await studStreetsOnly(cdp)
     if (!onlyTable && !uchet && !part) await bringInOnly(cdp)
     if (!onlyTable && !uchet && !part) await programOnly(cdp)
+    if (!onlyTable && !uchet && !part) await programSetOnly(cdp)
     if (!onlyTable && !uchet && !part) await breakOnly(cdp)
     if (!onlyTable && !uchet && !part) await addonOnly(cdp)
     if (!onlyTable && !uchet && !part) await dealOnly(cdp)
