@@ -13,6 +13,7 @@ import { historyRows, NO_PICK, pickHistory } from './historyFilter'
 import {
   BRING_IN_NOT_WITH_LIMIT,
   bringInOff,
+  LIMIT_NOT_WITH_BRING_IN,
   OWN_PRESETS,
   OWN_START_LABELS,
   ownFormError,
@@ -316,7 +317,7 @@ describe('редактор: «Кто начинает»', () => {
   const seven = preset('7-Card Stud').form
 
   it('две кнопки; включили — строка игры и подпись другие, игра уже не готовая, форма верна', () => {
-    expect(OWN_START_LABELS.map(([, label]) => label)).toEqual(['От кнопки, с блайндами', 'Младшая карта (bring-in)'])
+    expect(OWN_START_LABELS.map(([, label]) => label)).toEqual(['От кнопки, с блайндами', 'Bring-in, как в казино'])
     for (const p of OWN_PRESETS) expect(p.form).not.toHaveProperty('bringIn')
     const on = withBringIn(seven, true)
     expect(on).toEqual({ ...seven, bringIn: true })
@@ -333,6 +334,15 @@ describe('редактор: «Кто начинает»', () => {
 
   it('лоуболл — «старшая открытая карта»', () => {
     for (const win of ['A-5', '2-7'] as const) expect(startHint(withLowball(withBringIn(seven, true), win))).toContain('старшая открытая карта обязана начать')
+    expect(startHint(withBringIn(preset('Razz').form, true))).toContain('старшая открытая карта обязана начать')
+  })
+
+  it('слова кнопки и пояснений о лимите (#428): чья карта начинает — только в подписи', () => {
+    expect(BRING_IN_NOT_WITH_LIMIT).toBe('«Bring-in, как в казино» — только с фикс-лимитом: выберите его в «Лимите»')
+    expect(LIMIT_NOT_WITH_BRING_IN).toBe('Другой лимит не выбрать: в «Кто начинает» — bring-in, а он — только с фикс-лимитом')
+    for (const text of [...OWN_START_LABELS.map(([, label]) => label), BRING_IN_NOT_WITH_LIMIT, LIMIT_NOT_WITH_BRING_IN]) {
+      expect(text).not.toMatch(/младш|старш/i)
+    }
   })
 
   it('лимит не фикс — не включить; включён — другой лимит не выбрать; само ничего не сбрасывается', () => {

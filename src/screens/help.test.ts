@@ -610,7 +610,7 @@ describe('справка', () => {
       ownSeatsMax: '10',
       roomSeats: '9',
       // Своих игр — на телефоне и за столом (#393, Р-145); дро
-      ownGamesMax: '16',
+      ownGamesMax: '32',
       ownTableGamesMax: '8',
       ownLeftOutExample: '«За стол — 8 своих игр из 10. Не войдут: „Irish“, „Холдем 2-7“»',
       ownDrawChoices: '«1», «2» или «3»',
@@ -645,7 +645,7 @@ describe('справка', () => {
       ownStudLineExample: '«стад, 7 карт · фикс-лимит · хай/лоу · до 7 игроков»',
       ownStudStreet: '«3-я улица»',
       // Bring-in (#403)
-      ownStartChoices: '«От кнопки, с блайндами» или «Младшая карта (bring-in)»',
+      ownStartChoices: '«От кнопки, с блайндами» или «Bring-in, как в казино»',
       ownBringInLineExample: '«стад, 7 карт · bring-in · фикс-лимит · до 7 игроков»',
       ownBringInBlinds: '5/10',
       ownBringInAnte: '2',

@@ -429,7 +429,7 @@ export function GameFields(props: { choice: GameChoice; phones: boolean; own?: O
   )
 }
 
-// «Программа вечера» (#423, Р-157): галочка, под ней — готовые наборы, список игр с «Выше», «Ниже», «Убрать»,
+// «Программа вечера» (#423, Р-158): галочка, под ней — готовые наборы, список игр с «Выше», «Ниже», «Убрать»,
 // «Добавить игру», когда менять и порядок. own — свои игры телефона; mixed — включён «Микс»: программу не включить
 function ProgramFields(props: { form: ProgramForm; own: OwnGame[]; mixed: boolean; onChange: (f: ProgramForm) => void }) {
   const { form, own, mixed, onChange } = props

@@ -54,10 +54,15 @@ export function timeBankOf(turnSeconds: number | null, bank: number | null): num
   return turnSeconds === null ? null : bank
 }
 
-// Подпись под «Запасом времени»
+// Подпись под «Временем на ход», когда оно есть: что программа делает за игрока. Обязанный начать стад с bring-in ни
+// чекнуть, ни спасовать не может — bring-in ставится за него (#428; skip в src/poker/table.ts)
+export const TURN_OUT_NOTE =
+  'Время вышло — за игрока чек, если можно, иначе пас; в стаде с bring-in за того, кто обязан начать, ставится bring-in. Два раза подряд — игрок пропускает раздачи.'
+
+// Подпись под «Запасом времени»; что за ход, говорит TURN_OUT_NOTE — она на экране строкой выше
 export function timeBankNote(bank: number | null): string {
   if (bank === null) {
-    return `Без запаса: время вышло — сразу чек или пас. Совет для вечера — ход ${TIMER_TIP.turnSeconds} с и запас ${TIMER_TIP.timeBank} с`
+    return `Без запаса: время вышло — ход за игрока сразу. Совет для вечера — ход ${TIMER_TIP.turnSeconds} с и запас ${TIMER_TIP.timeBank} с`
   }
   return (
     `Время на ход вышло — идёт свой запас, ${bank} с на вечер; каждые ${TIME_BANK_EVERY} раздач +${TIME_BANK_ADD_S} с, ` +

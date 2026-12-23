@@ -833,16 +833,19 @@ describe('файл-копия формата 8: свои игры', () => {
     expect(games.map(ownKindOf)).toEqual(['stud', 'stud', 'stud', 'stud'])
   })
 
-  it('шестнадцать своих игр (#393) — в копии и обратно все; слияние 16 + 16 ничего не выбрасывает', () => {
-    const many = (prefix: string) => Array.from({ length: 16 }, (_, i) => ownGame(`${prefix}${i}`, `${prefix}-${i}`))
+  it('32 своих игры (#428) — в копии и обратно все; слияние 32 + 32 ничего не выбрасывает', () => {
+    const many = (prefix: string, length = 32) => Array.from({ length }, (_, i) => ownGame(`${prefix}${i}`, `${prefix}-${i}`))
     const backup = withGames(many('a'))
     const parsed = parse(backupText(backup))
     expect(parsed).toEqual({ ok: true, backup })
-    expect(parsed.ok && parsed.backup.ownGames).toHaveLength(16)
+    expect(parsed.ok && parsed.backup.ownGames).toHaveLength(32)
+    // Неполные списки: 15 + 16 — ещё одну добавить можно, 16 + 16 — уже нет
+    expect(canAddOwnGame(mergeOwnGames(many('b', 15), many('a', 16)))).toBe(true)
+    expect(canAddOwnGame(mergeOwnGames(many('b', 16), many('a', 16)))).toBe(false)
     const merged = mergeOwnGames(many('b'), many('a'))
     expect(merged).toEqual([...many('b'), ...many('a')])
     expect(canAddOwnGame(merged)).toBe(false)
-    // И новая копия с 32 играми — тоже целиком
+    // И новая копия с 64 играми — тоже целиком
     expect(parse(backupText(withGames(merged)))).toEqual({ ok: true, backup: withGames(merged) })
   })
 
