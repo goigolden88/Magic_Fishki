@@ -2,7 +2,7 @@
 // подставной GitHub в памяти и «устройства» с базой в памяти по правилам src/store/db.ts (их — store/syncMerge.test.ts)
 import { describe, expect, it } from 'vitest'
 import type { DirtyMark } from '../store/db'
-import { GitHubError, blobSha, type Client, type FileToWrite } from './github'
+import { GitHubError, blobSha, createClient, type Client, type FileToWrite } from './github'
 import { buildFiles, expiredMark, parseFile, recordKey, type PrefRecord, type SyncData, type SyncRecord, type SyncStore } from './layout'
 import { dirtyKey, planDownload, planUpload, runSync, type Memory, type Ports } from './sync'
 
@@ -423,6 +423,100 @@ describe('проход', () => {
     }
     await run(repo, a, clock)
     expect([...a.dirty.keys()]).toEqual(['games:g2'])
+  })
+})
+
+// ─── Отправки подряд через кеш браузера (#431) ─────────────────────────────
+
+// GitHub на уровне HTTP за кешем браузера: ответ на GET живёт минуту, как разрешает `max-age=60`;
+// `no-store` идёт мимо кеша. Ветка двигается, только если родитель коммита — её нынешняя голова
+function cachedGitHub(clock: { now: number }) {
+  type Files = Record<string, string>
+  const commits = new Map<string, { parent: string; files: Files }>([['commit0', { parent: '', files: { 'README.md': 'r' } }]])
+  const trees = new Map<string, Files>()
+  const blobs = new Map<string, string>()
+  const cache = new Map<string, { text: string; until: number }>()
+  let head = 'commit0'
+  let refused = 0
+
+  async function answer(path: string, method: string, body: string): Promise<{ status: number; data: unknown }> {
+    if (method === 'GET' && path.startsWith('/git/ref/heads/')) return { status: 200, data: { object: { sha: head } } }
+    if (method === 'GET' && path.startsWith('/git/trees/')) {
+      const sha = path.slice('/git/trees/'.length).split('?')[0] ?? ''
+      const tree = []
+      for (const [file, content] of Object.entries(commits.get(sha)?.files ?? {})) {
+        const blob = await blobSha(content)
+        blobs.set(blob, content)
+        tree.push({ path: file, sha: blob, type: 'blob' })
+      }
+      return { status: 200, data: { tree } }
+    }
+    if (method === 'GET' && path.startsWith('/git/blobs/')) {
+      const bytes = new TextEncoder().encode(blobs.get(path.slice('/git/blobs/'.length)) ?? '')
+      return { status: 200, data: { encoding: 'base64', content: btoa(String.fromCharCode(...bytes)) } }
+    }
+    if (method === 'POST' && path === '/git/trees') {
+      const { base_tree, tree } = JSON.parse(body) as { base_tree: string; tree: { path: string; content?: string }[] }
+      const files = { ...commits.get(base_tree)?.files }
+      for (const entry of tree) {
+        if (entry.content === undefined) delete files[entry.path]
+        else files[entry.path] = entry.content
+      }
+      const sha = `tree${trees.size + 1}`
+      trees.set(sha, files)
+      return { status: 201, data: { sha } }
+    }
+    if (method === 'POST' && path === '/git/commits') {
+      const { tree, parents } = JSON.parse(body) as { tree: string; parents: string[] }
+      const sha = `commit${commits.size}`
+      commits.set(sha, { parent: parents[0] ?? '', files: trees.get(tree) ?? {} })
+      return { status: 201, data: { sha } }
+    }
+    if (method === 'PATCH' && path.startsWith('/git/refs/heads/')) {
+      const { sha } = JSON.parse(body) as { sha: string }
+      if (commits.get(sha)?.parent !== head) {
+        refused += 1
+        return { status: 422, data: { message: 'Update is not a fast forward' } }
+      }
+      head = sha
+      return { status: 200, data: {} }
+    }
+    throw new Error(`Тест не готовил ответа на ${method} ${path}`)
+  }
+
+  const fetch = (async (url: string, init: RequestInit = {}) => {
+    const method = init.method ?? 'GET'
+    const cacheable = method === 'GET' && init.cache !== 'no-store'
+    const hit = cache.get(url)
+    if (cacheable && hit && hit.until > clock.now) return new Response(hit.text)
+
+    const path = url.replace('https://api.github.com/repos/vasya-test/fishki-data', '')
+    const { status, data } = await answer(path, method, typeof init.body === 'string' ? init.body : '')
+    const text = JSON.stringify(data)
+    if (cacheable) cache.set(url, { text, until: clock.now + 60_000 })
+    return new Response(text, { status })
+  }) as unknown as typeof globalThis.fetch
+
+  return {
+    api: createClient({ repo: { owner: 'vasya-test', name: 'fishki-data', branch: 'main' }, token: 't', fetch }),
+    files: () => commits.get(head)?.files ?? {},
+    refused: () => refused,
+  }
+}
+
+describe('отправки подряд', () => {
+  it('три записи с паузой в несколько секунд уходят сразу, без ложной гонки', async () => {
+    const clock = { now: T0 }
+    const github = cachedGitHub(clock)
+    const a = device(clock)
+    for (const id of ['g1', 'g2', 'g3']) {
+      a.put('games', game(id, '2026-10-30'))
+      await runSync(github.api, a.ports, { repo: REPO, pause: () => Promise.resolve(), now: () => clock.now })
+      expect(github.files()['games/2026.json']).toContain(`"${id}"`)
+      expect(a.dirty.size).toBe(0)
+      clock.now += 7000
+    }
+    expect(github.refused()).toBe(0)
   })
 })
 

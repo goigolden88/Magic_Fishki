@@ -1,7 +1,8 @@
 /**
  * Копия из FamilyCore@d9e5ec6 (core/github.ts), правится здесь.
  * Отступление от ядра: коммит умеет удалять файлы (`deletes`) — раздачи вечера,
- * у которого не осталось ни одной записи, уходят из репозитория данных (#265).
+ * у которого не осталось ни одной записи, уходят из репозитория данных (#265);
+ * голова ветки и сведения о репозитории читаются мимо кеша браузера (#431, Р-156).
  *
  * Тонкий клиент GitHub API.
  *
@@ -25,6 +26,14 @@ const API = 'https://api.github.com'
  * и дату придётся вписать руками в настройках.
  */
 const EXPIRY_HEADER = 'github-authentication-token-expiration'
+
+/**
+ * Мимо кеша браузера — для того, что меняется по одному адресу. GitHub отвечает с `max-age=60`: минуту
+ * после отправки браузер отдавал бы прежнюю голову ветки, и следующий коммит выглядел бы гонкой устройств.
+ * Не `no-cache`: Last-Modified у головы ставится не по самой ветке, условный запрос может вернуть старое.
+ * Дерево и файлы читаются по отпечатку и не меняются — им кеш не мешает.
+ */
+const FRESH: RequestInit = { cache: 'no-store' }
 
 /** Файл в дереве. Обычный блоб, ничего исполняемого. */
 const BLOB_MODE = '100644'
@@ -220,7 +229,7 @@ export function createClient({ repo, token, fetch = globalThis.fetch }: ClientOp
         private: boolean
         default_branch: string
         permissions?: { push?: boolean }
-      }>('')
+      }>('', FRESH)
       return {
         fullName: raw.full_name,
         private: raw.private,
@@ -236,7 +245,7 @@ export function createClient({ repo, token, fetch = globalThis.fetch }: ClientOp
      */
     async head(): Promise<string | null> {
       try {
-        const raw = await call<{ object: { sha: string } }>(`/git/ref/heads/${encodeURIComponent(repo.branch)}`)
+        const raw = await call<{ object: { sha: string } }>(`/git/ref/heads/${encodeURIComponent(repo.branch)}`, FRESH)
         return raw.object.sha
       } catch (error) {
         if (!(error instanceof GitHubError)) throw error
