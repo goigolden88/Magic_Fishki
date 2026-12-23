@@ -139,12 +139,13 @@ export function handText(saved: SavedHand): string {
 
   const rawGame = record?.game.id ?? t?.game ?? 'holdem'
   const game: GameId = isGameId(rawGame) ? rawGame : 'holdem'
-  // Своя игра (#224) — её названием; лимит — стола, если игра та же, иначе без лимита
+  // Своя игра (#224) — её названием. Лимит — из записи раздачи (#421); записи до неё — стола, если игра та же, иначе без лимита
   const ownName = isOwnGameId(rawGame) ? record?.game.name : undefined
   // Стад с bring-in (#403): блайндов нет, лимит — всегда фикс; full — дополнение, первая полная ставка первого круга
   const bringIn = isBringIn(record?.game)
   const full = record && bringIn ? completionOf(log, record.bb) : null
-  const limit: Limit = bringIn ? 'fixed' : ownName !== undefined && t?.game !== rawGame ? 'nolimit' : (t?.limit ?? (game === 'omaha' ? 'pot' : 'nolimit'))
+  const oldLimit: Limit = ownName !== undefined && t?.game !== rawGame ? 'nolimit' : (t?.limit ?? (game === 'omaha' ? 'pot' : 'nolimit'))
+  const limit: Limit = bringIn ? 'fixed' : (record?.limit ?? oldLimit)
   // Улицы и карт стола к каждой — по описанию игры раздачи; у живых карт — как в холдеме
   const rounds = Array.isArray(record?.game.rounds) && record.game.rounds.length > 0 ? record.game.rounds : null
   const streets: Street[] = rounds ? rounds.map((r) => r.street) : HOLDEM_STREETS
