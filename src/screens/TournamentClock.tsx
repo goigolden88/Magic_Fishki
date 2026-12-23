@@ -577,7 +577,7 @@ function RunningClock({ clock, onRecorded }: ClockProps) {
               )}
             </p>
           </div>
-          <p className="clock-facts">
+          <p className={game ? 'clock-facts clock-many' : 'clock-facts'}>
             {[...gameFacts(clock, now), ...face.facts].map((fact) => (
               <span key={fact}>{fact}</span>
             ))}
