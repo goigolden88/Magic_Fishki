@@ -55,6 +55,7 @@ export type StepChange =
   | { type: 'edit' | 'add'; index: number; step: ClockStep }
   | { type: 'remove'; index: number }
 
+export const MINUTE_BUTTONS = ['−1 мин', '+1 мин'] as const // кнопки за «⚙», ими же говорит справка
 export const CLOCK_HOURS_DEFAULT = 3
 export const CLOCK_CHIP_DEFAULT = 5
 const LEVEL_MINUTES_DEFAULT = 15

@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties, type FormEvent } from 'react'
-import { DEFAULT_CLOCK_BREAKS, HOURS_MAX, HOURS_MIN, LEVEL_MAX, LEVEL_STEP, PLAYERS_MAX, PLAYERS_MIN } from '../calc/clockBlinds'
+import { DEFAULT_CLOCK_BREAKS, LEVEL_MAX, LEVEL_STEP } from '../calc/clockBlinds'
 import {
   asksRecount,
   changeClock,
@@ -11,6 +11,7 @@ import {
   formPlan,
   keepEdits,
   levelNumber,
+  MINUTE_BUTTONS,
   newDraft,
   plannedMs,
   recount,
@@ -57,7 +58,9 @@ export const CLOCK_HASH = '#/poker/clock'
 
 const NO_CLOCK_STORAGE = 'Память браузера недоступна (например, приватный режим) — часы идут, но после закрытия приложения пропадут'
 
-export const useClock = () => useSyncExternalStore(subscribeClock, loadClock)
+const LONG_BLINDS = 9 // знаков: «500/1 000» — ещё в строку
+
+export const useClock =() => useSyncExternalStore(subscribeClock, loadClock)
 
 // Перерисовка раз в секунду, сразу после смены цифры, и при возврате на страницу; само время экран берёт из Date.now()
 export function useClockTick(clock: EveningClock | null) {
@@ -168,8 +171,8 @@ function ClockSetup() {
 
       <section className="card">
         <div className="draft-grid clock-fields">
-          {field('hours', `Играем часов (${HOURS_MIN}–${HOURS_MAX})`, true)}
-          {field('players', `Игроков (${PLAYERS_MIN}–${PLAYERS_MAX})`)}
+          {field('hours', 'Сколько часов играем', true)}
+          {field('players', 'Игроков')}
           {field('stack', 'Стартовый стек, фишек')}
           {field('smallChip', 'Самая мелкая фишка')}
         </div>
@@ -215,11 +218,11 @@ function ClockSetup() {
         {asks && (
           <div role="status">
             <p className="warn">Пересчитать? Правки пропадут</p>
-            <div className="row">
-              <button type="button" className="big primary grow" disabled={!plan.ok} onClick={() => change(recount)}>
+            <div className="amounts">
+              <button type="button" className="big primary" disabled={!plan.ok} onClick={() => change(recount)}>
                 Пересчитать
               </button>
-              <button type="button" className="big grow" onClick={() => change(keepEdits)}>
+              <button type="button" className="big"onClick={() => change(keepEdits)}>
                 Оставить правки
               </button>
             </div>
@@ -464,6 +467,7 @@ function RunningClock({ clock }: { clock: EveningClock }) {
   }
 
   const face = clockFace(clock, now)
+  const [smallBlind, bigBlind] = face.blinds.split('/')
   const paused = clock.pausedAt !== null
   // Перемена ничего не даст (край расписания, шаг уже почти прошёл) — кнопка недоступна
   const idle = (change: (clock: EveningClock, now: number) => EveningClock) => change(clock, now) === clock
@@ -487,11 +491,21 @@ function RunningClock({ clock }: { clock: EveningClock }) {
           <p className="clock-time" role="timer" style={chars(face.time)}>
             {face.time}
           </p>
-          <p className="clock-label">{face.blindsLabel}</p>
-          <p className="clock-blinds" style={chars(face.blinds + (face.ante ? ` ${face.ante}` : ''))}>
-            <strong style={chars(face.blinds)}>{face.blinds}</strong>
-            {face.ante && <span>{face.ante}</span>}
-          </p>
+          <div>
+            <p className="clock-label">{face.blindsLabel}</p>
+            {/* Длинные блайнды у стоящего телефона — в две строки: в одну цифры были бы мелкими */}
+            <p className={face.blinds.length > LONG_BLINDS ? 'clock-blinds clock-long' : 'clock-blinds'}>
+              <strong style={{ ...chars(face.blinds), '--half': bigBlind.length + 1 } as CSSProperties}>
+                <span>{smallBlind}/</span>
+                <span>{bigBlind}</span>
+              </strong>
+              {face.ante && (
+                <span className="clock-ante" style={chars(face.ante)}>
+                  {face.ante}
+                </span>
+              )}
+            </p>
+          </div>
           <p className="clock-facts">
             {face.facts.map((fact) => (
               <span key={fact}>{fact}</span>
@@ -520,10 +534,10 @@ function RunningClock({ clock }: { clock: EveningClock }) {
           <p className="muted clock-gear-line">{clockLine(clock, now)}</p>
           <div className="clock-gear">
             <button type="button" className="big" disabled={idle(minute(-1))} onClick={() => act(minute(-1))}>
-              −1 мин
+              {MINUTE_BUTTONS[0]}
             </button>
             <button type="button" className="big" disabled={idle(minute(1))} onClick={() => act(minute(1))}>
-              +1 мин
+              {MINUTE_BUTTONS[1]}
             </button>
             <button type="button" className="big" disabled={idle(jump(-1))} onClick={() => act(jump(-1))}>
               Предыдущий

@@ -1147,7 +1147,7 @@ button.clock-back {
   align-items: center;
   justify-content: center;
   gap: 0.2em 0.6em;
-  font-size: clamp(1.1rem, min(7.5cqw, 9cqh), 4rem);
+  font-size: clamp(1.1rem, min(6cqw, 8cqh), 4rem);
   line-height: 1.2;
 }
 
@@ -1162,7 +1162,13 @@ button.clock-back {
 .clock-paused {
   background: var(--text);
   color: var(--bg);
+  font-size: 1.4em;
   font-weight: 700;
+}
+
+/* Пауза видна сразу: крупная метка, а время приглушено */
+.clock-head:has(.clock-paused) + .clock-time {
+  opacity: 0.55;
 }
 
 .clock-time,
@@ -1174,11 +1180,11 @@ button.clock-back {
 }
 
 .clock-time {
-  font-size: min(100cqw / (var(--chars) * 0.6), 36cqh);
+  font-size: min(100cqw / (var(--chars) * 0.6), 32cqh);
 }
 
 .clock-label {
-  font-size: clamp(0.9rem, min(4.5cqw, 5.5cqh), 2rem);
+  font-size: clamp(0.9rem, min(4.5cqw, 5cqh), 2rem);
   line-height: 1.2;
 }
 
@@ -1187,12 +1193,24 @@ button.clock-back {
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: center;
-  gap: 0 0.25em;
-  font-size: min(100cqw / (var(--chars) * 0.62), 24cqh);
+  gap: 0 1.5rem;
 }
 
 .clock-blinds strong {
-  font-size: min(100cqw / (var(--chars) * 0.62), 24cqh);
+  font-size: min(100cqw / (var(--chars) * 0.62), 20cqh);
+  line-height: 1.1;
+}
+
+.clock-ante {
+  font-size: min(100cqw / (var(--chars) * 0.62), 10cqh);
+}
+
+@container (max-aspect-ratio: 1/1) {
+  .clock-long strong {
+    display: flex;
+    flex-direction: column;
+    font-size: min(100cqw / (var(--half) * 0.62), 12cqh);
+  }
 }
 
 /* Мельче — но с другого конца стола прочесть можно */
@@ -1201,8 +1219,8 @@ button.clock-back {
   flex-wrap: wrap;
   justify-content: center;
   gap: 0 1.5em;
-  font-size: clamp(0.95rem, min(5cqw, 6.5cqh), 2.2rem);
-  line-height: 1.3;
+  font-size: clamp(0.85rem, min(5cqw, 6cqh), 2.2rem);
+  line-height: 1.25;
 }
 
 .clock-caption {
@@ -1210,6 +1228,7 @@ button.clock-back {
   font-size: 0.85rem;
   line-height: 1.3;
   text-align: center;
+  text-wrap: balance;
 }
 
 .clock-tap {
@@ -1236,7 +1255,7 @@ button.clock-back {
 
 .clock-gear {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); /* 8 rem — «Предыдущий» целиком */
   gap: 0.5rem;
 }
 

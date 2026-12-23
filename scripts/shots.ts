@@ -3841,7 +3841,7 @@ async function clockFits(d: Device, where: string): Promise<void> {
       if (page.scrollHeight > innerHeight) bad.push('прокрутка вниз: ' + (page.scrollHeight - innerHeight) + ' px')
       const room = face.getBoundingClientRect()
       let above = room.top - 1
-      for (const line of face.querySelectorAll('.clock-lines > p')) {
+      for (const line of face.querySelectorAll('.clock-lines p')) {
         const range = document.createRange()
         range.selectNodeContents(line)
         const text = range.getBoundingClientRect()
