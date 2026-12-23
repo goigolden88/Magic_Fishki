@@ -5,34 +5,40 @@ import type { Card } from '../poker/cards'
 import { publicCards, studOf, type GameRound, type HandCards } from '../poker/game'
 import { hiddenOf, type HandRecord } from '../poker/table'
 
-// Что пришло игроку на улице, по порядку сдачи; закрытая чужая — null; mine — это я
-export type StreetDealt = { id: string; name: string; cards: (Card | null)[]; mine?: true }
+// Что пришло игроку на улице, по порядку сдачи; закрытая чужая — null; mine — это я. closed (#427) — номера моих карт
+// среди cards, которых соседи не видят: «Ход раздачи» кладёт их рубашкой; таких на улице нет — поля нет
+export type StreetDealt = { id: string; name: string; cards: (Card | null)[]; mine?: true; closed?: number[] }
 
 type Seat = { id: string; name: string }
 type Game = { rounds?: GameRound[] } | null | undefined
+type CardsOf = (id: string) => (Card | null)[]
 
-// По улицам описания, на каждой — по местам, кому на ней сдали; не дошла раздача до улицы — на ней пусто
-function byStreets(game: Game, seats: Seat[], me: string | null, cardsOf: (id: string) => (Card | null)[]): StreetDealt[][] | null {
+// По улицам описания, на каждой — по местам, кому на ней сдали; не дошла раздача до улицы — на ней пусто.
+// publicOf — карты игрока, как их видят все; own — мои карты, все
+function byStreets(game: Game, seats: Seat[], me: string | null, publicOf: CardsOf, own: (Card | null)[] | undefined): StreetDealt[][] | null {
   const stud = studOf(game)
   if (!stud) return null
   return stud.counts.map((to, k) => {
     const from = k === 0 ? 0 : stud.counts[k - 1]
-    return seats.flatMap(({ id, name }) => {
-      const cards = cardsOf(id).slice(from, to)
-      return cards.length > 0 ? [{ id, name, cards, ...(id === me ? { mine: true as const } : {}) }] : []
+    return seats.flatMap(({ id, name }): StreetDealt[] => {
+      const seen = publicOf(id)
+      const cards = ((id === me ? own : undefined) ?? seen).slice(from, to)
+      if (cards.length === 0) return []
+      if (id !== me) return [{ id, name, cards }]
+      const closed = cards.flatMap((c, i) => (c !== null && !seen[from + i] ? [i] : []))
+      return [{ id, name, cards, mine: true, ...(closed.length > 0 ? { closed } : {}) }]
     })
   })
 }
 
 // Идущая раздача: мои карты — все, у остальных — только открытые, и в полном столе (стол с ботами)
 export function handDealt(cards: HandCards | undefined, seats: Seat[], me: string | null): StreetDealt[][] | null {
-  return byStreets(cards?.game, seats, me, (id) => (id === me ? cards?.hole[id] : cards && publicCards(cards, id)) ?? [])
+  return byStreets(cards?.game, seats, me, (id) => (cards ? publicCards(cards, id) : []), me === null ? undefined : cards?.hole[me])
 }
 
 // Запись раздачи: видные всем (открытые, вскрытие, «Показать»); мои — все, и закрытые
 export function recordDealt(record: HandRecord | undefined, me: string | null): StreetDealt[][] | null {
-  const mine = me === null ? undefined : hiddenOf(record)[me]
-  return byStreets(record?.game, record?.seats ?? [], me, (id) => (id === me ? mine : undefined) ?? record?.shown[id] ?? [])
+  return byStreets(record?.game, record?.seats ?? [], me, (id) => record?.shown[id] ?? [], me === null ? undefined : hiddenOf(record)[me])
 }
 
 // Показал ли игрок свои карты — на вскрытии или «Показать»: в shown записи стада лежат и карты, что пришли открытыми,

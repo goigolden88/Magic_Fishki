@@ -156,6 +156,22 @@ describe('строка обмена', () => {
     expect(live(s, 'watcher')[1].moves[0]).toBe('Обмен: P1 3, P2 1, P0 не менял')
   })
 
+  it('мои карты рубашкой (#427): «вы» и число, без карт, — и когда раздача кончилась; история — с картами', () => {
+    const closed = (s: TableState, me: string) => liveHandView(viewFor(s, me), false, me, false)!.streets
+    const s = deal(ONE, [...PRE, ...SWAPS, raise('p1', 20)])
+    expect(closed(s, 'p1')[1].moves).toEqual(['Обмен: вы 3, P2 1, P0 не менял', 'P1: рейз до 20'])
+    expect(closed(s, 'p2')[1].moves[0]).toBe('Обмен: P1 3, вы 1, P0 не менял')
+    expect(closed(s, 'p0')[1].moves[0]).toBe('Обмен: P1 3, P2 1, вы не меняли')
+    const steps = [...PRE, ...SWAPS, ...CHECKS]
+    const end = deal(ONE, steps)
+    expect(end.hand).toBeNull()
+    expect(closed(end, 'p1')[1].moves[0]).toBe('Обмен: вы 3, P2 1, P0 не менял')
+    const full = 'Обмен: вы 3 (2♣ 7♦ 9♥ → 5♠ 5♥ 5♦), P2 1, P0 не менял'
+    expect(live(end, 'p1')[1].moves[0]).toBe(full)
+    expect(lastHandRecord(viewFor(end, 'p1'), 'p1')!.rounds[1].moves[0]).toBe(full)
+    expect(historyHandView(saved('p1', ONE, steps)).streets[1].moves[0]).toBe(full)
+  })
+
   it('ва-банк до первого обмена: видны только круги, до которых дошло; в конце — все, со строками обменов', () => {
     const labels = (steps: Step[]) => live(deal(THREE, [...ALLIN, ...steps]), 'p0').map((x) => x.label)
     expect(labels([])).toEqual(['До обмена'])
