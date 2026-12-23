@@ -11,6 +11,7 @@ import {
   startBotTable,
   type BotGame,
 } from '../calc/botTable'
+import { clockLine } from '../calc/clockForm'
 import { eveningBalanceText, eveningDay, eveningLine, eveningResult, type EveningSummary, type SavedHand } from '../calc/evenings'
 import { formatChips, formatNumber, formatTenths, parseChips } from '../calc/format'
 import { lastGameText } from '../calc/lastGame'
@@ -45,6 +46,7 @@ import { loadLastCasino } from './casinoStake'
 import { casinoLine, type LastCasino } from '../calc/savedCasino'
 import { BOTS_HASH, FINISH_BOTS } from './PokerBots'
 import { LOCAL_HASH, NO_STORAGE } from './PokerLocal'
+import { CLOCK_HASH, removeClock, useClock, useClockTick } from './TournamentClock'
 import { TRAINER_HASH } from './Trainer'
 import { TRAINER_SIDES_MAX } from '../calc/trainerView'
 import { trainerHashOf } from '../calc/trainerFromHand'
@@ -200,7 +202,7 @@ export function PokerHomeScreen() {
         </section>
       )}
 
-      <p className="muted lead">Комната по ссылке для всех телефонов, стол на одном телефоне, игра против ботов, казино или тренажёр.</p>
+      <p className="muted lead">Комната по ссылке для всех телефонов, стол на одном телефоне, игра против ботов, казино, тренажёр или часы для живых фишек.</p>
 
       {creating === 'room' ? (
         <NewRoomCard first={firstTime} onCancel={() => setCreating(null)} />
@@ -211,7 +213,7 @@ export function PokerHomeScreen() {
       ) : creating === 'casino' ? (
         <CasinoPickCard onCancel={() => setCreating(null)} />
       ) : (
-        // Режимы карточками (#209): телефон — колонкой, от 600 px — по два, от 1024 px — в ряд (с «Тренажёром» — пять)
+        // Режимы карточками (#209): телефон — колонкой, от 600 px — по два, от 1024 px — по три (с «Часами турнира» — шесть)
         <div className="modes">
           <ModeCard suit="♠" title="Комната по ссылке" text="У каждого карты на своём телефоне">
             {quick && <p className="mode-note">{quickRoomLine(quickRoomSettings(quick.buyin, quick.room, loadOwnGames()))}</p>}
@@ -298,6 +300,8 @@ export function PokerHomeScreen() {
               </a>
             </div>
           </ModeCard>
+
+          <ClockCard />
         </div>
       )}
 
@@ -343,6 +347,27 @@ function ModeCard({ suit, red = false, title, text, children }: { suit: string; 
       <p className="mode-text">{text}</p>
       {children}
     </section>
+  )
+}
+
+// «Часы турнира» (#425): часы на телефоне одни. Идут — видно здесь, а не в полосе «Последняя игра»
+function ClockCard() {
+  const clock = useClock()
+  useClockTick(clock)
+  return (
+    <ModeCard suit="◷" title="Часы турнира" text="Живые карты и фишки, телефон ведёт время">
+      <p className="mode-note">{clock ? clockLine(clock, Date.now()) : 'Уровни, блайнды и перерывы'}</p>
+      <div className="mode-buttons">
+        <a className="big primary button-link" href={CLOCK_HASH}>
+          {!clock ? 'Поставить часы' : clock.endedAt === null ? 'Продолжить' : 'Открыть итог'}
+        </a>
+        {clock && (
+          <button type="button" className="big danger-text" onClick={removeClock}>
+            Удалить часы
+          </button>
+        )}
+      </div>
+    </ModeCard>
   )
 }
 

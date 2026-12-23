@@ -1,7 +1,7 @@
 // «Часы турнира» для настоящих фишек (#424, Р-154): уровни и перерывы одним списком шагов, без ставок и без сервера.
 // Чистые функции, время — параметром now; часы не меняются на месте — каждая правка отдаёт новые. Где мы сейчас,
 // считается от момента старта и пауз, а не тиками: телефон спал или страницу перезагрузили — ответ тот же.
-// Предложение блайндов — clockBlinds.ts
+// Предложение блайндов — clockBlinds.ts, настройка и слова экрана — clockForm.ts
 import type { Level } from '../poker/tournament'
 
 export type ClockStep = ({ kind: 'level'; minutes: number } & Level) | { kind: 'break'; minutes: number }
@@ -157,9 +157,9 @@ export function parseEveningClock(text: string | null): EveningClock | null {
   } catch {
     return null
   }
-  if (!isRecord(x) || x.v !== 1 || !Array.isArray(x.steps)) return null
-  const steps = x.steps.map(parseStep)
-  if (!steps.every((s) => s !== null) || stepsError(steps) !== null) return null
+  if (!isRecord(x) || x.v !== 1) return null
+  const steps = parseSteps(x.steps)
+  if (steps === null) return null
   const { startedAt, pausedAt, pausedMs, shiftMs, endedAt } = x
   if (!isIntIn(startedAt, 0) || !isIntIn(pausedMs, 0) || !isIntIn(shiftMs, -Number.MAX_SAFE_INTEGER)) return null
   if (pausedAt !== null && !isIntIn(pausedAt, startedAt)) return null
@@ -167,6 +167,13 @@ export function parseEveningClock(text: string | null): EveningClock | null {
   const signaled = x.signaled === null ? null : parseSignal(x.signaled)
   if (signaled === undefined) return null
   return { v: 1, steps, startedAt, pausedAt, pausedMs, shiftMs, endedAt, signaled }
+}
+
+// Расписание из памяти устройства — часов и черновика настройки (clockForm.ts); неверное — null
+export function parseSteps(x: unknown): ClockStep[] | null {
+  if (!Array.isArray(x)) return null
+  const steps = x.map(parseStep)
+  return steps.every((s) => s !== null) && stepsError(steps) === null ? steps : null
 }
 
 function parseStep(x: unknown): ClockStep | null {

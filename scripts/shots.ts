@@ -67,6 +67,9 @@
 // «Сообщить об ошибке или идее» (#363): окно из «Настроек» с раскрытым «Что приложится» (19), ответ 503 и текст после
 // закрытия и открытия (19b), «Справка» с кнопкой внизу (19c), с подменённым на странице Воркером отзывов: вызов —
 // один на двойное касание, тело — с видом и ловушкой; на 390 и 1366; npm run shots -- otzyv — только они.
+// «Часы турнира» (#425): карточка на «Играть», настройка, расписание, экран часов (уровень, последняя минута, перерыв,
+// пауза, подписи), «⚙» и итог (20…) — на 390 × 844, 844 × 390 (телефон лёжа — только здесь), 1366 и 1920, с замером;
+// npm run shots -- chasy — только они.
 // Chrome — google-chrome, google-chrome-stable или chromium; свой путь — переменная CHROME
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -437,6 +440,13 @@ class Device {
       return true
     })()`)
     if (!done) throw new Error(`нет поля ${selector}`)
+  }
+
+  // Настоящее касание точки окна (#425): нажатие из скрипта (click) браузер касанием не считает и звук не открывает
+  async touch(x: number, y: number): Promise<void> {
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await this.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, this.session)
+    }
   }
 
   private metrics(height: number, width = this.size.width): Promise<unknown> {
@@ -3805,6 +3815,189 @@ async function whatsNewOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+// Замер «Часов турнира» (#425): страница без прокрутки вбок, кнопки — от 44 px, надписи внутри и не за краем окна;
+// на экране часов — ещё и без прокрутки вниз, строки крупного — внутри своего места и не друг на друге. На телефоне —
+// ещё на 320, 360 и 768 px
+async function clockFits(d: Device, where: string): Promise<void> {
+  const widths = d.size.width < 600 ? CHOICE_WIDTHS : [d.size.width]
+  const bad: string[] = []
+  await d.eval('document.fonts.ready.then(() => true)')
+  for (const width of widths) {
+    if (widths.length > 1) await d.setWidth(width)
+    const lines = await d.eval<string[]>(`(() => {
+      const bad = []
+      const page = document.documentElement
+      if (page.scrollWidth > page.clientWidth) bad.push('прокрутка вбок: ' + (page.scrollWidth - page.clientWidth) + ' px')
+      for (const b of document.querySelectorAll('button, a.button-link')) {
+        if (b.offsetParent === null) continue
+        const label = b.innerText.trim().replace(/\\s+/g, ' ')
+        const box = b.getBoundingClientRect()
+        if (b.scrollWidth > b.clientWidth) bad.push('«' + label + '» вылезает: ' + b.scrollWidth + ' из ' + b.clientWidth + ' px')
+        if (box.right > innerWidth + 0.5 || box.left < -0.5) bad.push('«' + label + '» за краем окна')
+        if (box.height < 44) bad.push('«' + label + '» ниже 44 px: ' + Math.round(box.height))
+      }
+      const face = document.querySelector('.clock-face')
+      if (!face) return bad
+      if (page.scrollHeight > innerHeight) bad.push('прокрутка вниз: ' + (page.scrollHeight - innerHeight) + ' px')
+      const room = face.getBoundingClientRect()
+      let above = room.top - 1
+      for (const line of face.querySelectorAll('.clock-lines > p')) {
+        const range = document.createRange()
+        range.selectNodeContents(line)
+        const text = range.getBoundingClientRect()
+        const box = line.getBoundingClientRect()
+        const name = '«' + line.innerText.trim().replace(/\\s+/g, ' ') + '»'
+        if (text.left < room.left - 1 || text.right > room.right + 1) bad.push(name + ' шире места: ' + Math.round(text.width) + ' из ' + Math.round(room.width) + ' px')
+        if (box.top < above - 1) bad.push(name + ' налезает на строку выше: ' + Math.round(above - box.top) + ' px')
+        if (box.bottom > room.bottom + 1) bad.push(name + ' ниже своего места: ' + Math.round(box.bottom - room.bottom) + ' px')
+        above = box.bottom
+      }
+      return bad
+    })()`)
+    bad.push(...lines.map((line) => `${width} px: ${line}`))
+  }
+  if (widths.length > 1) await d.setWidth()
+  console.log(`  часы турнира, ${where}: замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`часы турнира (${where}):\n${bad.join('\n')}`)
+}
+
+// Расписание с крупными числами: блайнды в шесть знаков и анте. Начала шагов, мин: 0, 20, 40, 50
+const CLOCK_STEPS = [
+  { kind: 'level', sb: 75000, bb: 150000, ante: 0, minutes: 20 },
+  { kind: 'level', sb: 100000, bb: 200000, ante: 25000, minutes: 20 },
+  { kind: 'break', minutes: 10 },
+  { kind: 'level', sb: 150000, bb: 300000, ante: 50000, minutes: 20 },
+]
+
+// Часы, идущие столько минут, — прямо в память браузера, и страница заново: как вернулся человек. Касание — по
+// заголовку: открывает звук (без него на экране подпись)
+async function putClock(d: Device, minutes: number, options: { paused?: boolean; touch?: boolean } = {}): Promise<void> {
+  await d.eval(`(() => {
+    const now = Date.now()
+    localStorage.setItem('fishki.poker.clock', JSON.stringify({
+      v: 1, steps: ${JSON.stringify(CLOCK_STEPS)}, startedAt: now - ${minutes * 60_000}, pausedAt: ${options.paused ? 'now' : 'null'},
+      pausedMs: 0, shiftMs: 0, endedAt: null, signaled: null,
+    }))
+    return true
+  })()`)
+  await d.goto('#/poker/clock')
+  await d.reload()
+  await d.waitFor('.clock-time')
+  if (options.touch === false) return
+  await d.touch(d.size.width / 2, 30)
+  await sleep(300)
+  const caption = await d.eval<boolean>(`document.body.innerText.includes('включится звук')`)
+  if (caption) throw new Error('коснулись экрана, а подпись о звуке осталась')
+}
+
+const CLOCK_SIZES: Size[] = [SIZES[0], { name: '844', width: 844, height: 390 }, SIZES[1], SIZES[2]]
+
+// npm run shots -- chasy (#425): «Часы турнира». Настройка руками человека: введённое на месте после ухода, правка
+// строки, «Пересчитать?»; «Начать» — часы идут; дальше — часы с блайндами в шесть знаков в нужной минуте. Проверки:
+// перезагрузка часов не сбивает, «Что нового» поверх не всплывает, в «Последней игре» часов нет
+async function clockOnly(cdp: Cdp): Promise<void> {
+  for (const size of CLOCK_SIZES) {
+    console.log(`Часы турнира, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    // Телефон, который не умеет держать экран, — по отметке в памяти
+    await d.beforeLoad(`try { if (localStorage.getItem('shots.noWake')) Object.defineProperty(navigator, 'wakeLock', { value: undefined }) } catch {}`)
+    await screen('Часы: настройка', size, async () => {
+      await themeOnly(d)
+      await d.goto('#/poker')
+      await d.waitText('Поставить часы')
+      await d.shot('20-igrat')
+      await clockFits(d, 'карточки «Играть»')
+      await d.click('Поставить часы')
+      await d.waitText('Конец примерно в')
+      await d.type('.clock-fields input', '4')
+      await d.goto('#/poker')
+      await d.waitText('Поставить часы')
+      await d.click('Поставить часы')
+      await d.waitText('Конец примерно в')
+      const hours = await d.eval<string>(`document.querySelector('.clock-fields input').value`)
+      if (hours !== '4') throw new Error(`вышли и вернулись — часов ${hours}, а вводили 4`)
+      await d.shot('20a-chasy-nastroyka')
+      await clockFits(d, 'настройка')
+    })
+    await screen('Часы: правка расписания', size, async () => {
+      await d.eval(`(document.querySelectorAll('.step-row')[1].click(), true)`)
+      await d.waitFor('.step-open')
+      await clockFits(d, 'правка строки')
+      await d.type('.step-open .field:last-child input', '1')
+      await d.click('Сохранить')
+      await sleep(200)
+      await d.type('.clock-fields input', '5')
+      await d.waitText('Пересчитать? Правки пропадут')
+      await d.eval(`(document.querySelectorAll('.step-row')[2].click(), true)`)
+      await d.waitFor('.step-open')
+      await d.shot('20b-chasy-pravka')
+      await clockFits(d, 'вопрос «Пересчитать?»')
+      await d.click('Оставить правки')
+    })
+    await screen('Часы: начало', size, async () => {
+      await d.click('Начать')
+      await d.waitFor('.clock-time')
+      await d.waitText('Уровень 1')
+      await d.reload()
+      await d.waitText('Уровень 1')
+      await d.waitText('Коснитесь экрана — включится звук')
+    })
+    for (const [minutes, name, wait, paused] of [
+      [25, '20c-chasy-uroven', 'Уровень 2', false],
+      [39.4, '20d-chasy-poslednyaya-minuta', 'Последняя минута', false],
+      [43, '20e-chasy-pereryv', 'Перерыв', false],
+      [25, '20f-chasy-pauza', 'Пауза', true],
+      [65, '20g-chasy-posledniy-uroven', 'Последний уровень', false],
+    ] as const) {
+      await screen(`Часы: ${wait}`, size, async () => {
+        await putClock(d, minutes, { paused })
+        await d.waitText(wait)
+        await clockFits(d, wait)
+        await d.shot(name, false)
+      })
+    }
+    await screen('Часы: подписи', size, async () => {
+      await d.eval(`(localStorage.setItem('shots.noWake', '1'), localStorage.setItem('fishki.whatsNew.seen', '0'), true)`)
+      await putClock(d, 25, { touch: false })
+      await d.waitText('Коснитесь экрана — включится звук')
+      await d.waitText('отключите автоблокировку')
+      await sleep(1000)
+      if (await d.eval<boolean>(`!!document.querySelector('[role="dialog"]')`)) throw new Error('поверх часов всплыло окно')
+      await d.shot('20h-chasy-podpisi', false)
+      await clockFits(d, 'подписи')
+      await d.eval(`(localStorage.removeItem('shots.noWake'), localStorage.setItem('fishki.whatsNew.seen', '999'), true)`)
+    })
+    await screen('Часы: ⚙ и расписание', size, async () => {
+      await putClock(d, 25)
+      await d.click('⚙')
+      await d.waitText('Следующий')
+      await d.shot('20i-chasy-knopki', false)
+      await clockFits(d, '«⚙»')
+      await d.click('Расписание')
+      await d.waitText('Прошедшее заперто')
+      await d.shot('20j-chasy-raspisanie')
+      await clockFits(d, 'расписание')
+      await d.click('← Часы')
+      await d.waitFor('.clock-time')
+    })
+    await screen('Часы: карточка и итог', size, async () => {
+      await d.goto('#/poker')
+      await d.waitText('Удалить часы')
+      if (await d.eval<boolean>(`document.body.innerText.includes('Последняя игра')`)) throw new Error('часы попали в «Последнюю игру»')
+      await d.shot('20k-igrat-chasy-idut')
+      await d.click('Продолжить')
+      await d.waitFor('.clock-time')
+      await d.eval('(window.confirm = () => true, true)')
+      await d.click('⚙')
+      await d.click('Закончить')
+      await d.waitText('Дошли до уровня 2')
+      await d.shot('20l-chasy-itog')
+      await d.click('Удалить часы')
+      await d.waitText('Поставить часы')
+    })
+  }
+}
+
 // Подставной Воркер отзывов (#363): до скриптов страницы fetch на его адрес не идёт в сеть — отвечает кодом из
 // window.__feedback.status (сначала 201) через 0,3 с, считает вызовы и хранит последнее тело; остальные адреса —
 // настоящим fetch
@@ -6760,7 +6953,9 @@ async function main(): Promise<void> {
     const onlyStud = process.argv.includes('stad')// npm run shots -- stad: стад на семь мест (#395)
     const onlyStudStreets = process.argv.includes('stad-ulitsy') // npm run shots -- stad-ulitsy: карты стада по улицам (#402)
     const onlyBringIn = process.argv.includes('bringin') // npm run shots -- bringin: стад с bring-in (#403)
+    const onlyClock = process.argv.includes('chasy') // npm run shots -- chasy: «Часы турнира» (#425)
     const part =
+      onlyClock ||
       onlyBringIn ||
       onlyStudStreets ||
       onlyStud ||
@@ -6811,6 +7006,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyClock) await clockOnly(cdp)
     if (onlyStud) await studOnly(cdp)
     if (onlyStudKind) await ownStudKindOnly(cdp)
     if (onlyStudStreets) await studStreetsOnly(cdp)
