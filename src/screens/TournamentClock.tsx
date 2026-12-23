@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { DEFAULT_CLOCK_BREAKS, LEVEL_MAX, LEVEL_STEP } from '../calc/clockBlinds'
 import {
   asksRecount,
@@ -9,6 +9,7 @@ import {
   draftError,
   endedText,
   formPlan,
+  gameFacts,
   keepEdits,
   levelNumber,
   MINUTE_BUTTONS,
@@ -16,12 +17,14 @@ import {
   plannedMs,
   recount,
   stepText,
-  wholeField,
   withForm,
+  withGame,
   type ClockDraft,
   type ClockForm,
   type StepChange,
 } from '../calc/clockForm'
+import { pool, winner } from '../calc/clockGame'
+import { gameOf, newGameForm } from '../calc/clockGameForm'
 import {
   changeMinutes,
   clockView,
@@ -35,8 +38,12 @@ import {
   type ClockStep,
   type EveningClock,
 } from '../calc/eveningClock'
+import { wholeField } from '../calc/format'
 import { dayTimeText } from '../calc/pokerView'
+import type { Regular } from '../model'
 import { getSettings } from '../store/db'
+import { ulid } from '../ulid'
+import { ClockGameFields, ClockGameSetup, ClockPlayersPop, ClockResults } from './ClockPlayers'
 import {
   loadClock,
   loadClockDraft,
@@ -88,17 +95,24 @@ export function useClockTick(clock: EveningClock | null) {
 
 // «Удалить часы» — с вопросом; true — удалены
 export function removeClock(): boolean {
-  if (!confirm('Удалить часы? Время и расписание сотрутся.')) return false
+  const game = loadClock()?.game
+  const lost = !game ? 'Время и расписание сотрутся.' : 'Время, расписание, места и деньги сотрутся.'
+  const unsaved = game && pool(game) > 0 ? ' Вечер в «Игры» не запишется.' : ''
+  if (!confirm(`Удалить часы? ${lost}${unsaved}`)) return false
   saveClock(null)
   return true
 }
 
-// «Часы турнира» (#425, Р-154): живые карты и фишки, телефон посреди стола ведёт только время и блайнды.
-// Без сервера и сети; часы на устройстве одни. Нет часов — настройка, идут — экран часов, окончены — итог
+// «Часы турнира» (#425, Р-154): живые карты и фишки, телефон посреди стола ведёт время и блайнды, а с «Игроками и
+// деньгами» (#426, Р-159) — ещё вылеты, фонд и призы. Без сервера и сети; часы на устройстве одни. Нет часов —
+// настройка, идут — экран часов, окончены — итог; записали вечер — часы стёрты, на экране ссылка на игру
 export function TournamentClockScreen() {
   const clock = useClock()
+  const [recorded, setRecorded] = useState<string | null>(null)
+  if (recorded !== null) return <Recorded gameId={recorded} />
   if (clock === null) return <ClockSetup />
-  return clock.endedAt === null ? <RunningClock clock={clock} /> : <EndedClock clock={clock} />
+  const Screen = clock.endedAt === null ? RunningClock : EndedClock
+  return <Screen clock={clock} onRecorded={setRecorded} />
 }
 
 function ClockBar({ title }: { title?: string }) {
@@ -120,18 +134,22 @@ function ClockBar({ title }: { title?: string }) {
 function ClockSetup() {
   const stored = useSyncExternalStore(subscribeClockDraft, loadClockDraft)
   const [fresh, setFresh] = useState<ClockDraft | null>(null) // ничего не тронуто — в память устройства не пишем
+  const [regulars, setRegulars] = useState<Regular[] | null>(null)
   const [, setTick] = useState(0)
 
   useEffect(() => {
-    void getSettings().then((s) => setFresh(newDraft(s.players.length, s.defaultBuyin)))
+    void getSettings().then((s) => {
+      setFresh(newDraft(s.players.length, s.defaultBuyin))
+      setRegulars(s.players)
+    })
     const id = setInterval(() => setTick((n) => n + 1), 30_000) // «Конец примерно в …» — от нынешней минуты
     return () => clearInterval(id)
   }, [])
 
   const draft = stored ?? fresh
-  if (!draft) return null
+  if (!draft || !regulars) return null
 
-  const { form } = draft
+  const { form, game } = draft
   const plan = formPlan(form)
   const asks = asksRecount(draft)
   const error = draftError(draft)
@@ -151,14 +169,22 @@ function ClockSetup() {
     openSound() // касание «Начать» открывает звук
     const r = startClock(draft!.steps, Date.now())
     if (!r.ok) return
-    if (loadClock() === null) saveClock(r.clock)
+    const stack = wholeField(form.stack)
+    const made = game?.on ? gameOf(game, stack, regulars!, () => ulid()) : null
+    if (made && !made.ok) return
+    if (loadClock() === null) saveClock({ ...r.clock, stack, ...(made ? { game: made.game } : {}) })
     saveClockDraft(null)
   }
 
-  const field = (key: Exclude<keyof ClockForm, 'levelOwn' | 'breaks'>, label: string, decimal = false) => (
+  const field = (key: Exclude<keyof ClockForm, 'levelOwn' | 'breaks'>, label: string, decimal = false, disabled = false) => (
     <label className="field">
       {label}
-      <input inputMode={decimal ? 'decimal' : 'numeric'} value={form[key]} onChange={(e) => setForm({ [key]: e.target.value })} />
+      <input
+        inputMode={decimal ? 'decimal' : 'numeric'}
+        value={form[key]}
+        disabled={disabled}
+        onChange={(e) => setForm({ [key]: e.target.value })}
+      />
     </label>
   )
 
@@ -172,7 +198,7 @@ function ClockSetup() {
       <section className="card">
         <div className="draft-grid clock-fields">
           {field('hours', 'Сколько часов играем', true)}
-          {field('players', 'Игроков')}
+          {field('players', game?.on ? 'Игроков — по списку ниже' : 'Игроков', false, game?.on)}
           {field('stack', 'Стартовый стек, фишек')}
           {field('smallChip', 'Самая мелкая фишка')}
         </div>
@@ -227,6 +253,23 @@ function ClockSetup() {
               </button>
             </div>
           </div>
+        )}
+      </section>
+
+      {/* #426: не обязательно — без него часы ведут только время */}
+      <section className="card">
+        <label className="check clock-game-on">
+          <input
+            type="checkbox"
+            checked={game?.on ?? false}
+            onChange={(e) => change((d) => withGame(d, { ...(d.game ?? newGameForm(regulars)), on: e.target.checked }))}
+          />
+          Игроки и деньги
+        </label>
+        {game?.on ? (
+          <ClockGameFields form={game} regulars={regulars} stack={form.stack} onChange={(next) => change((d) => withGame(d, next))} />
+        ) : (
+          <p className="muted">Не обязательно: вылеты, ребаи и призы — на часах, а вечер потом ляжет в «Игры» сам.</p>
         )}
       </section>
 
@@ -400,15 +443,26 @@ function StepForm(props: {
 
 const act = (change: (clock: EveningClock, now: number) => EveningClock) => updateClock((clock) => change(clock, Date.now()))
 
-function RunningClock({ clock }: { clock: EveningClock }) {
+type ClockProps = { clock: EveningClock; onRecorded: (gameId: string) => void }
+
+function RunningClock({ clock, onRecorded }: ClockProps) {
   const [sound, setSound] = useState(loadClockSound)
   const [gear, setGear] = useState(false)
-  const [schedule, setSchedule] = useState(false)
+  const [players, setPlayers] = useState(false)
+  const [page, setPage] = useState<'clock' | 'schedule' | 'players' | 'results'>('clock')
   const [memory] = useState(storageWorks)
   const mayDim = useWakeLock()
   const silent = useSyncExternalStore(subscribeSound, soundClosed) && sound
   useClockTick(clock)
   const now = Date.now()
+  const { game } = clock
+  const won = game ? winner(game) : null
+  const money = game !== undefined && pool(game) > 0
+
+  // Вернули ошибочно отмеченного — победителя нет: снова часы, и следующий победитель сам таблицу не откроет
+  useEffect(() => {
+    if (page === 'results' && !won) setPage('clock')
+  }, [page, won])
 
   // Звук открывает касание, а после блокировки телефона пробуем и сами
   useEffect(() => {
@@ -443,26 +497,43 @@ function RunningClock({ clock }: { clock: EveningClock }) {
   }
 
   function finish() {
-    if (confirm('Закончить игру? Часы остановятся насовсем.')) act(endClock)
+    if (confirm(`Закончить игру? Часы остановятся насовсем${clock.game ? ', дальше — места и призы' : ''}.`)) act(endClock)
   }
 
-  if (schedule) {
-    return (
-      <main className="screen poker clock-setup">
-        <header className="bar">
-          <button type="button" className="link clock-back" onClick={() => setSchedule(false)}>
-            ← Часы
-          </button>
-        </header>
-        <h1>Расписание</h1>
-        <p>
-          <strong>{clockLine(clock, now)}</strong>
-        </p>
+  // Страница вместо часов; часы за ней идут и подают сигналы
+  const instead = (title: string, body: ReactNode) => (
+    <main className="screen poker clock-setup">
+      <header className="bar">
+        <button type="button" className="link clock-back" onClick={() => setPage('clock')}>
+          ← Часы
+        </button>
+      </header>
+      <h1>{title}</h1>
+      <p>
+        <strong>{clockLine(clock, now)}</strong>
+      </p>
+      {body}
+    </main>
+  )
+
+  if (page === 'schedule') {
+    return instead(
+      'Расписание',
+      <>
         <p className="muted">Прошедшее заперто. Коснитесь строки — поправить, убрать или добавить ниже.</p>
         <section className="card">
           <Schedule steps={clock.steps} current={clockView(clock, now).index} onChange={changeStep} />
         </section>
-      </main>
+      </>,
+    )
+  }
+  if (page === 'players' && !game) return instead('Игроки и деньги', <ClockGameSetup clock={clock} onClose={() => setPage('clock')} />)
+  if (page === 'results' && game && won) {
+    return instead(
+      `Победитель — ${won.name}`,
+      <ClockResults clock={clock} game={game} onRecorded={onRecorded}>
+        {!money && <RemoveButton />}
+      </ClockResults>,
     )
   }
 
@@ -506,8 +577,8 @@ function RunningClock({ clock }: { clock: EveningClock }) {
               )}
             </p>
           </div>
-          <p className="clock-facts">
-            {face.facts.map((fact) => (
+          <p className={game ? 'clock-facts clock-many' : 'clock-facts'}>
+            {[...gameFacts(clock, now), ...face.facts].map((fact) => (
               <span key={fact}>{fact}</span>
             ))}
           </p>
@@ -520,15 +591,29 @@ function RunningClock({ clock }: { clock: EveningClock }) {
         </p>
       )}
       {!memory && <p className="clock-caption">{NO_CLOCK_STORAGE}</p>}
-      <div className="clock-dock">
-        <button type="button" className="big primary grow" onClick={() => act(paused ? resumeClock : pauseClock)}>
+      <div className={won ? 'clock-dock clock-won' : 'clock-dock'}>
+        {won && (
+          <>
+            <strong className="clock-winner">Победитель — {won.name}</strong>
+            <button type="button" className="big primary" onClick={() => setPage('results')}>
+              {money ? 'Записать вечер' : 'Таблица мест'}
+            </button>
+          </>
+        )}
+        <button type="button" className={won ? 'big grow' : 'big primary grow'} onClick={() => act(paused ? resumeClock : pauseClock)}>
           {paused ? 'Продолжить' : 'Пауза'}
         </button>
-        <button type="button" className="big" aria-label="Настройки часов" aria-haspopup="dialog" onClick={() => setGear(true)}>
+        {game && (
+          <button type="button" className="big" aria-haspopup="dialog" onClick={() => setPlayers(true)}>
+            Игроки
+          </button>
+        )}
+        <button type="button" className="big clock-gear-open" aria-label="Настройки часов" aria-haspopup="dialog" onClick={() => setGear(true)}>
           ⚙
         </button>
       </div>
 
+      {players && game && <ClockPlayersPop clock={clock} game={game} onClose={() => setPlayers(false)} />}
       {gear && (
         <GearPop title="Часы турнира" onClose={() => setGear(false)}>
           <p className="muted clock-gear-line">{clockLine(clock, now)}</p>
@@ -550,11 +635,23 @@ function RunningClock({ clock }: { clock: EveningClock }) {
               className="big"
               onClick={() => {
                 setGear(false)
-                setSchedule(true)
+                setPage('schedule')
               }}
             >
               Расписание
             </button>
+            {!game && (
+              <button
+                type="button"
+                className="big"
+                onClick={() => {
+                  setGear(false)
+                  setPage('players')
+                }}
+              >
+                Игроки и деньги
+              </button>
+            )}
             <button type="button" className="big" aria-pressed={sound} onClick={toggleSound}>
               {sound ? 'Звук: вкл' : 'Звук: выкл'}
             </button>
@@ -568,8 +665,55 @@ function RunningClock({ clock }: { clock: EveningClock }) {
   )
 }
 
-function EndedClock({ clock }: { clock: EveningClock }) {
+function RemoveButton() {
+  return (
+    <button
+      type="button"
+      className="big wide danger-text"
+      onClick={() => {
+        if (removeClock()) location.hash = '#/poker'
+      }}
+    >
+      Удалить часы
+    </button>
+  )
+}
+
+function Recorded({ gameId }: { gameId: string }) {
+  return (
+    <main className="screen poker">
+      <ClockBar />
+      <h1>Часы турнира</h1>
+      <section className="card">
+        <p className="ok">Вечер записан в «Игры», часы стёрты</p>
+        <a className="big primary wide button-link" href={`#/game/${gameId}`}>
+          Открыть игру
+        </a>
+        <a className="big wide button-link" href="#/poker">
+          К покеру
+        </a>
+      </section>
+    </main>
+  )
+}
+
+function EndedClock({ clock, onRecorded }: ClockProps) {
   const { played, reached } = endedText(clock)
+  const { game } = clock
+  if (game) {
+    return (
+      <main className="screen poker clock-setup">
+        <ClockBar />
+        <h1>Игра окончена</h1>
+        <p>
+          <strong>{played}</strong>, с перерывами. {reached}
+        </p>
+        <ClockResults clock={clock} game={game} onRecorded={onRecorded}>
+          <RemoveButton />
+        </ClockResults>
+      </main>
+    )
+  }
   return (
     <main className="screen poker">
       <ClockBar />
@@ -582,15 +726,7 @@ function EndedClock({ clock }: { clock: EveningClock }) {
         <p>
           <strong>{reached}</strong>
         </p>
-        <button
-          type="button"
-          className="big wide danger-text"
-          onClick={() => {
-            if (removeClock()) location.hash = '#/poker'
-          }}
-        >
-          Удалить часы
-        </button>
+        <RemoveButton />
         <a className="big wide button-link" href="#/poker">
           К покеру
         </a>

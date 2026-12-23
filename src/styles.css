@@ -1166,9 +1166,9 @@ button.clock-back {
   font-weight: 700;
 }
 
-/* Пауза видна сразу: крупная метка, а время приглушено */
+/* Пауза видна сразу: крупная метка, а время приглушено — не бледнее 3 : 1 к фону: «День», последняя минута — 3,3 */
 .clock-head:has(.clock-paused) + .clock-time {
-  opacity: 0.55;
+  opacity: 0.72;
 }
 
 .clock-time,
@@ -1223,6 +1223,11 @@ button.clock-back {
   line-height: 1.25;
 }
 
+/* С игроками (#426) строк вдвое больше: в низком окне мельче они, а не время и блайнды */
+.clock-facts.clock-many {
+  font-size: clamp(0.85rem, min(5cqw, 4cqh), 2.2rem);
+}
+
 .clock-caption {
   margin: 0.25rem 0 0;
   font-size: 0.85rem;
@@ -1244,9 +1249,49 @@ button.clock-back {
   margin: 0.5rem auto 0;
 }
 
-.clock-dock .big:not(.grow) {
-  min-width: 4rem;
+/* Кнопка — не уже своей надписи; на узком телефоне ужимаются поля вокруг неё: «Продолжить», «Игроки» и «⚙» — в ряд */
+.clock-dock .big {
+  min-width: auto;
+  padding: 0 clamp(0.3rem, 2vw, 1.25rem);
+}
+
+.clock-dock .big.grow {
+  flex: 1 1 auto;
+}
+
+.clock-dock .clock-gear-open {
+  min-width: 3.5rem;
   font-size: 1.5rem;
+}
+
+/* Победитель (#426): имя и «Записать вечер» — в том же ряду, на узком окне — строками выше */
+.clock-won {
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 56rem;
+}
+
+.clock-won .big:not(.clock-gear-open) {
+  flex: 1 1 auto;
+}
+
+.clock-won .big.primary {
+  flex-basis: 15rem; /* на телефоне — своей строкой, «Пауза», «Игроки» и «⚙» под ней */
+}
+
+@media (min-width: 600px) {
+  .clock-won .big.primary {
+    flex-basis: auto;
+  }
+}
+
+.clock-winner {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-size: 1.2rem;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: break-word;
 }
 
 .clock-gear-line {
@@ -1261,6 +1306,186 @@ button.clock-back {
 
 .clock-gear .big {
   padding: 0.3rem 0.5rem;
+}
+
+/* Подпись галочки в две строки её не сжимает */
+.clock-setup .check input {
+  flex: none;
+}
+
+/* «Игроки и деньги» (#426): галочки людей — колонками, сколько поместится */
+.clock-game-on {
+  border-top: 0;
+  font-weight: 600;
+}
+
+.clock-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  column-gap: 1rem;
+}
+
+.clock-people .check,
+.clock-who {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+/* «Игроки» поверх часов: время — рядом с заголовком, не листается. Телефон лёжа низкий — карточка во всю его высоту,
+   и место в ней — списку */
+.gear-pop:has(.clock-players) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 0.75rem;
+  max-height: calc(100dvh - 1rem);
+}
+
+.gear-pop:has(.clock-players) > :is(.gear-body, .wide) {
+  grid-column: 1 / -1;
+  align-self: stretch;
+  margin: 0;
+}
+
+.clock-players + .wide {
+  margin-bottom: 0;
+}
+
+.clock-pop-line {
+  margin: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Игрок и его кнопки — в строку, не входят — кнопки ниже, справа */
+.clock-player {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem 0.6rem;
+}
+
+.clock-who {
+  display: flex;
+  flex: 1 1 8rem;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+/* Имя — не уже своего длинного слова: не входит рядом с кнопками — кнопки уходят ниже */
+.clock-player .clock-who {
+  flex-basis: 6.5rem;
+  min-width: auto;
+  max-width: 100%;
+}
+
+.clock-who .muted {
+  font-size: 0.9rem;
+}
+
+.clock-acts {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.clock-acts .big {
+  min-height: 3rem;
+  padding: 0 0.75rem;
+  font-size: 1rem;
+}
+
+.clock-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+
+.clock-marks button {
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--muted);
+  background: none;
+  font-size: 0.9rem;
+}
+
+.clock-late {
+  margin-top: 0.75rem;
+}
+
+/* Места и призы: телефон — имя, под ним приз и итог, у того, кого переставляют, — ещё стрелки; широкое окно (от 1024 px) — в строку */
+.clock-results li {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  grid-template-areas: 'place who who' '. prize net';
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.clock-results li:has(.clock-move) {
+  grid-template-areas: 'place who who' '. prize net' '. move move';
+}
+
+.clock-results li.clock-bare {
+  grid-template-areas: 'place who move';
+}
+
+.clock-results .num:first-child {
+  grid-area: place;
+  font-weight: 700;
+}
+
+.clock-results .clock-who {
+  grid-area: who;
+}
+
+.clock-move {
+  display: flex;
+  grid-area: move;
+  gap: 0.4rem;
+}
+
+/* На телефоне подпись — над полем: рядом с ней шестизначный приз в поле не виден целиком */
+.clock-prize {
+  grid-area: prize;
+  font-size: 0.9rem;
+}
+
+.clock-prize input {
+  max-width: 9rem;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.4rem 0.5rem;
+}
+
+.clock-net {
+  display: flex;
+  grid-area: net;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.3;
+}
+
+.clock-net .muted {
+  font-size: 0.9rem;
+}
+
+@media (min-width: 1024px) {
+  .clock-results li:not(.clock-bare) {
+    grid-template-columns: 1.75rem minmax(0, 1fr) 6.5rem 13rem 7rem;
+    grid-template-areas: 'place who move prize net';
+  }
+
+  .clock-prize {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    white-space: nowrap;
+  }
 }
 
 /* «Тренажёр» (#213): борд, строка счёта, стороны; на широком окне стороны — по две в ряд (сами, по ширине) */

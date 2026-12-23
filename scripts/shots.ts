@@ -71,7 +71,8 @@
 // один на двойное касание, тело — с видом и ловушкой; на 390 и 1366; npm run shots -- otzyv — только они.
 // «Часы турнира» (#425): карточка на «Играть», настройка, расписание, экран часов (уровень, последняя минута, перерыв,
 // пауза, подписи), «⚙» и итог (20…) — на 390 × 844, 844 × 390 (телефон лёжа — только здесь), 1366 и 1920, с замером;
-// npm run shots -- chasy — только они.
+// npm run shots -- chasy — только они. С игроками и деньгами (#426): настройка, «Игроки», победитель, места и призы, запись,
+// двадцать длинных имён, пауза в «Дне» (21…) — на тех же размерах; npm run shots -- chasy-igroki.
 // Chrome — google-chrome, google-chrome-stable или chromium; свой путь — переменная CHROME
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -4189,6 +4190,24 @@ async function clockFits(d: Device, where: string): Promise<void> {
         if (box.right > innerWidth + 0.5 || box.left < -0.5) bad.push('«' + label + '» за краем окна')
         if (box.height < 44) bad.push('«' + label + '» ниже 44 px: ' + Math.round(box.height))
       }
+      // Игроки и деньги (#426): имена, суммы и поля — внутри своего места и окна
+      for (const el of document.querySelectorAll('.clock-who, .clock-net, .clock-prize, .clock-winner, .clock-pop-line, .clock-people .check')) {
+        if (el.offsetParent === null) continue
+        const label = '«' + el.innerText.trim().replace(/\\s+/g, ' ') + '»'
+        const box = el.getBoundingClientRect()
+        if (el.scrollWidth > el.clientWidth + 1) bad.push(label + ' вылезает: ' + el.scrollWidth + ' из ' + el.clientWidth + ' px')
+        if (box.right > innerWidth + 0.5 || box.left < -0.5) bad.push(label + ' за краем окна')
+        if (el.matches('.clock-who') && box.height > 130) bad.push(label + ' столбиком: места на имя ' + Math.round(box.width) + ' px')
+      }
+      for (const el of document.querySelectorAll('.clock-results input')) {
+        if (el.scrollWidth > el.clientWidth) bad.push('приз ' + el.value + ' не виден целиком: ' + el.scrollWidth + ' из ' + el.clientWidth + ' px')
+      }
+      for (const row of document.querySelectorAll('.clock-player, .clock-results li')) {
+        const parts = [...row.children].map((el) => el.getBoundingClientRect())
+        parts.forEach((a, i) => parts.slice(i + 1).forEach((b) => {
+          if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) bad.push('части строки налезают: «' + row.innerText.replace(/\\s+/g, ' ') + '»')
+        }))
+      }
       const face = document.querySelector('.clock-face')
       if (!face) return bad
       if (page.scrollHeight > innerHeight) bad.push('прокрутка вниз: ' + (page.scrollHeight - innerHeight) + ' px')
@@ -4224,17 +4243,18 @@ const CLOCK_STEPS = [
 
 // Часы, идущие столько минут, — прямо в память браузера, и страница заново: как вернулся человек. Касание — по
 // заголовку: открывает звук (без него на экране подпись)
-async function putClock(d: Device, minutes: number, options: { paused?: boolean; touch?: boolean } = {}): Promise<void> {
+async function putClock(d: Device, minutes: number, options: { paused?: boolean; touch?: boolean; game?: object; ended?: boolean } = {}): Promise<void> {
   await d.eval(`(() => {
     const now = Date.now()
     localStorage.setItem('fishki.poker.clock', JSON.stringify({
       v: 1, steps: ${JSON.stringify(CLOCK_STEPS)}, startedAt: now - ${minutes * 60_000}, pausedAt: ${options.paused ? 'now' : 'null'},
-      pausedMs: 0, shiftMs: 0, endedAt: null, signaled: null,
+      pausedMs: 0, shiftMs: 0, endedAt: ${options.ended ? 'now' : 'null'}, signaled: null, game: ${JSON.stringify(options.game)},
     }))
     return true
   })()`)
   await d.goto('#/poker/clock')
   await d.reload()
+  if (options.ended) return d.waitText('Игра окончена')
   await d.waitFor('.clock-time')
   if (options.touch === false) return
   await d.touch(d.size.width / 2, 30)
@@ -4347,6 +4367,231 @@ async function clockOnly(cdp: Cdp): Promise<void> {
       await d.shot('20l-chasy-itog')
       await d.click('Удалить часы')
       await d.waitText('Поставить часы')
+    })
+  }
+}
+
+// Полный стол часов (#426): двадцать игроков, длинные имена, крупные суммы; вылетели left…20, у двоих ребаи, аддон
+const CROWD_NAMES = ['Константин Константинопольский', 'Анна-Мария Преображенская', 'Тот самый Гриша со второго этажа']
+function crowd(left: number): object {
+  const players = Array.from({ length: 20 }, (_, i) => ({ id: `p${i}`, name: CROWD_NAMES[i] ?? `Игрок ${i + 1}` }))
+  const at = Date.now() - 600_000
+  const event = (kind: string, i: number, n: number) => ({ id: `${kind}${i}-${n}`, playerId: `p${i}`, kind, at: at + n * 1000 })
+  const events = [event('out', 1, 1), event('rebuy', 1, 2), event('out', 1, 3), event('rebuy', 1, 4), event('addon', 0, 5), event('addon', 1, 6)]
+  for (let i = 19; i >= left; i--) events.push(event('out', i, 30 - i))
+  return {
+    id: 'shots-crowd', players, events, buyIn: 25000, stack: 1000000, rebuyLevels: 3, addon: { price: 25000, chips: 1500000 }, prizes: [40, 25, 15, 12, 8],
+  }
+}
+
+// Записанные игры: сколько их и записи последней
+const SAVED_GAMES = `new Promise((resolve, reject) => {
+  const req = indexedDB.open('magic_fishki')
+  req.onerror = () => reject(req.error)
+  req.onsuccess = () => {
+    const db = req.result
+    const all = db.transaction('games').objectStore('games').getAll()
+    all.onsuccess = () => (db.close(), resolve(all.result.map((g) => ({
+      name: g.name, closed: !!g.closed, entries: g.entries.map((e) => g.players.find((p) => p.id === e.playerId).name + ' ' + e.kind + ' ' + e.chips).sort(),
+    }))))
+  }
+})`
+
+// Кнопка строки игрока — по подписи для чтения с экрана: «Вылетел: Боря». times — столько касаний подряд, без паузы
+async function tapPlayer(d: Device, label: string, times = 1): Promise<void> {
+  const done = await d.eval<boolean>(`(() => {
+    const el = document.querySelector('button[aria-label=' + ${JSON.stringify(JSON.stringify(label))} + ']')
+    for (let i = 0; el && i < ${times}; i++) el.click()
+    return !!el
+  })()`)
+  if (!done) throw new Error(`нет кнопки «${label}»`)
+  await sleep(200)
+}
+
+// Поле по началу подписи
+async function fillField(d: Device, label: string, text: string): Promise<void> {
+  await d.eval(`(document.querySelector('[data-shots]')?.removeAttribute('data-shots'),
+    [...document.querySelectorAll('label.field')].find((l) => l.innerText.startsWith(${JSON.stringify(label)}))?.querySelector('input').setAttribute('data-shots', ''), true)`)
+  await d.type('[data-shots]', text)
+}
+
+// npm run shots -- chasy-igroki (#426): «Часы турнира» с игроками и деньгами. Вечер целиком руками человека: блок
+// настройки, вылет (второе касание подряд не в счёт), ребай, «Вернуть», опоздавший, победитель, правка приза, запись
+// двойным касанием — игра одна, деньги верные, часы стёрты. Дальше — двадцать игроков с длинными именами: часы, «Игроки»,
+// таблица; блок у идущих часов; пауза во всех гаммах — время не бледнее 3 : 1
+async function clockGameOnly(cdp: Cdp): Promise<void> {
+  for (const size of CLOCK_SIZES) {
+    console.log(`Часы с игроками, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await d.beforeLoad(`window.confirm = (text) => (window.__asked = text, true)`)
+    await screen('Часы: игроки и деньги', size, async () => {
+      await themeOnly(d)
+      await d.goto('#/poker/clock')
+      await d.waitText('Конец примерно в')
+      await d.click('Игроки и деньги')
+      for (const name of ['Аня', 'Боря', CROWD_NAMES[0]]) {
+        await d.type('input[aria-label="Имя гостя"]', name)
+        await sleep(100)
+        await d.click('Добавить')
+        await sleep(100)
+      }
+      await d.waitText('Играют: 3')
+      await fillField(d, 'Бай-ин', '100')
+      await d.click('Ребай')
+      await d.click('Аддон')
+      await sleep(200)
+      await d.click('Свои')
+      await sleep(200)
+      await d.click('+ место')
+      await sleep(200)
+      await d.shot('21-chasy-igroki-nastroyka')
+      await clockFits(d, 'игроки и деньги')
+      const blocked = await d.eval<boolean>(`[...document.querySelectorAll('button')].find((b) => b.innerText === 'Начать').disabled`)
+      if (!blocked) throw new Error('сумма процентов не 100, а «Начать» доступна')
+      await d.click('По числу игроков')
+      await d.reload()
+      await d.waitText('Играют: 3')
+      await d.click('Начать')
+      await d.waitText('Играют 3 из 3')
+      await d.waitText('Ребаи — до конца уровня 4')
+    })
+    await screen('Часы: вылеты и ребай', size, async () => {
+      await d.click('Игроки')
+      await d.waitFor('.clock-players')
+      await tapPlayer(d, 'Вылетел: Боря', 2)
+      await d.eval(`(document.querySelector('button[aria-label="Вернуть: Боря"]')?.click(), true)`)
+      await d.waitText('3 место')
+      await sleep(600)
+      await tapPlayer(d, 'Ребай: Боря')
+      await tapPlayer(d, 'Аддон: Аня')
+      await sleep(600)
+      await tapPlayer(d, 'Вылетел: Аня')
+      await sleep(600)
+      await tapPlayer(d, 'Вернуть: Аня')
+      await sleep(600)
+      await tapPlayer(d, 'Вылетел: Боря')
+      await d.click('Добавить опоздавшего')
+      await d.waitText('Опоздавший')
+      await d.type('.clock-late input', 'Вика')
+      await sleep(100)
+      await clockFits(d, 'опоздавший')
+      await d.click('Добавить')
+      await sleep(200)
+      await tapPlayer(d, 'Вылетел: Вика')
+      await d.shot('21a-chasy-igroki', false)
+      await clockFits(d, '«Игроки»')
+      await d.reload()
+      await d.waitText('Играют 2 из 4')
+      await d.click('Игроки')
+      await d.waitFor('.clock-players')
+      await tapPlayer(d, `Вылетел: ${CROWD_NAMES[0]}`)
+      await d.click('Готово')
+    })
+    await screen('Часы: победитель и запись', size, async () => {
+      await d.waitText('Победитель — Аня')
+      await d.shot('21b-chasy-pobeditel', false)
+      await clockFits(d, 'победитель')
+      await d.click('Записать вечер')
+      await d.waitText('Места и призы')
+      await d.waitText('Призы сходятся с фондом')
+      await d.type('.clock-results li:nth-child(2) input', '50')
+      await d.waitText('Лишние 50')
+      const blocked = await d.eval<boolean>(`[...document.querySelectorAll('button')].find((b) => b.innerText === 'Записать вечер').disabled`)
+      if (!blocked) throw new Error('призы не сошлись с фондом, а записать можно')
+      await d.shot('21c-chasy-mesta')
+      await clockFits(d, 'места и призы')
+      await d.type('.clock-results li:nth-child(1) input', '550')
+      await d.waitText('Призы сходятся с фондом')
+      await d.eval(`(() => {
+        const b = [...document.querySelectorAll('button')].find((e) => e.innerText === 'Записать вечер')
+        b.click()
+        b.click()
+        return true
+      })()`)
+      await d.waitText('Вечер записан')
+      await d.shot('21d-chasy-zapisano')
+      const games = await d.eval<{ name: string; closed: boolean; entries: string[] }[]>(SAVED_GAMES)
+      const long = CROWD_NAMES[0]
+      const want = ['Аня buyin 100', 'Аня cashout 550', 'Аня rebuy 100', 'Боря buyin 100', 'Боря rebuy 100', 'Вика buyin 100', `${long} buyin 100`, `${long} cashout 50`]
+      if (games.length !== 1 || !games[0].closed || !games[0].name.startsWith('Турнир ') || games[0].entries.join() !== want.join()) {
+        throw new Error(`записано не то: ${JSON.stringify(games)}`)
+      }
+      if (await d.eval<boolean>(`localStorage.getItem('fishki.poker.clock') !== null`)) throw new Error('вечер записан, а часы остались')
+      await d.click('Открыть игру')
+      await d.waitText('Турнир ')
+      await sleep(500)
+      await d.shot('21e-igra-iz-chasov')
+    })
+    await screen('Часы: двадцать игроков', size, async () => {
+      for (const [minutes, name, wait, paused] of [
+        [25, '21f-chasy-dvadtsat', 'Играют 6 из 20', false],
+        [25, '21g-chasy-dvadtsat-pauza', 'Пауза', true],
+        [39.4, '21h-chasy-dvadtsat-minuta', 'Последняя минута', false],
+        [43, '', 'Перерыв', false],
+        [65, '', 'Последний уровень', false],
+      ] as const) {
+        await putClock(d, minutes, { paused, game: crowd(6) })
+        await d.waitText(wait)
+        await clockFits(d, `двадцать игроков, ${wait}`)
+        if (name) await d.shot(name, false)
+      }
+      await d.click('Игроки')
+      await d.waitFor('.clock-players')
+      await d.shot('21i-chasy-spisok-dvadtsat', false)
+      await clockFits(d, 'двадцать игроков, список')
+      await putClock(d, 65, { game: crowd(1) })
+      await d.waitText('Победитель — Константин')
+      await clockFits(d, 'победитель с длинным именем')
+    })
+    await screen('Часы: конец, когда играют несколько', size, async () => {
+      await putClock(d, 65, { game: crowd(3), ended: true })
+      await d.waitText('расставьте их стрелками')
+      await tapPlayer(d, `${CROWD_NAMES[1]} — выше`)
+      await d.click('Поделить поровну')
+      await d.waitText('Призы по процентам')
+      const first = await d.eval<string>(`document.querySelector('.clock-results .clock-who strong').innerText`)
+      if (first !== CROWD_NAMES[1]) throw new Error(`на первом месте ${first}`)
+      await d.shot('21j-chasy-konets-dvadtsat')
+      await clockFits(d, 'места двадцати')
+      await d.click('Удалить часы')
+      await d.waitText('Поставить часы')
+      const asked = await d.eval<string>('window.__asked')
+      if (!asked.includes('не запишется')) throw new Error(`вопрос перед удалением: ${asked}`)
+    })
+    await screen('Часы: без денег', size, async () => {
+      await putClock(d, 25, { game: { ...crowd(3), buyIn: 0, addon: null, events: [] }, ended: true })
+      await d.waitText('Места')
+      if (await d.eval<boolean>(`document.body.innerText.includes('Записать вечер')`)) throw new Error('денег не было, а записать предлагают')
+      await clockFits(d, 'места без денег')
+    })
+    await screen('Часы: игроки на ходу', size, async () => {
+      await putClock(d, 25)
+      await d.click('⚙')
+      await d.click('Игроки и деньги')
+      await d.waitText('Добавить к часам')
+      for (const name of ['Аня', 'Боря']) {
+        await d.type('input[aria-label="Имя гостя"]', name)
+        await sleep(100)
+        await d.click('Добавить')
+        await sleep(100)
+      }
+      await d.shot('21k-chasy-igroki-na-hodu')
+      await clockFits(d, 'игроки на ходу')
+      await d.click('Добавить к часам')
+      await d.waitText('Играют 2 из 2')
+    })
+    await screen('Часы: пауза в гаммах', size, async () => {
+      for (const theme of ['night', 'club', 'day'] as const) {
+        for (const minutes of [25, 39.4, 43]) {
+          await putClock(d, minutes, { paused: true })
+          await d.eval(`(document.documentElement.dataset.theme = ${JSON.stringify(theme)}, true)`)
+          await sleep(100)
+          const lows = await d.eval<Low[]>(`(${contrastProbe.toString()})()`)
+          const pale = lows.find((low) => low.where.includes('clock-time'))
+          if (pale) throw new Error(`пауза, ${theme}, ${minutes} мин: время ${pale.ratio.toFixed(2)} : 1`)
+          if (theme === 'day' && minutes !== 43) await d.shot(minutes === 25 ? '21l-pauza-den' : '21m-pauza-den-minuta', false)
+        }
+      }
     })
   }
 }
@@ -7318,7 +7563,9 @@ async function main(): Promise<void> {
     const onlyProgram = process.argv.includes('programma') // npm run shots -- programma: «Программа вечера» за столом (#422)
     const onlyProgramSet = process.argv.includes('nabor') // npm run shots -- nabor: «Программа вечера» в форме комнаты (#423)
     const onlyClock = process.argv.includes('chasy') // npm run shots -- chasy: «Часы турнира» (#425)
+    const onlyClockGame = process.argv.includes('chasy-igroki') // npm run shots -- chasy-igroki: часы с игроками и деньгами (#426)
     const part =
+      onlyClockGame ||
       onlyClock ||
       onlyProgramSet ||
       onlyProgram ||
@@ -7375,6 +7622,7 @@ async function main(): Promise<void> {
     if (onlyProgram) await programOnly(cdp)
     if (onlyProgramSet) await programSetOnly(cdp)
     if (onlyClock) await clockOnly(cdp)
+    if (onlyClockGame) await clockGameOnly(cdp)
     if (onlyStud) await studOnly(cdp)
     if (onlyStudKind) await ownStudKindOnly(cdp)
     if (onlyStudStreets) await studStreetsOnly(cdp)

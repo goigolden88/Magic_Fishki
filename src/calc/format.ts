@@ -110,6 +110,12 @@ export function parseRate(text: string): number | null {
   return text.trim() !== '' && Number.isFinite(n) && n > 0 ? n : null
 }
 
+// Число из поля: «1 000» → 1000, «0» → 0; пусто и не целое — NaN, словами ответит проверка того, куда оно идёт
+export function wholeField(text: string): number {
+  const clean = text.replace(/\s/g, '')
+  return /^\d+$/.test(clean) ? Number(clean) : NaN
+}
+
 // «1 000» → 1000; только целое больше нуля, иначе null
 export function parseChips(text: string): number | null {
   const clean = text.replace(/[\s ]/g, '')

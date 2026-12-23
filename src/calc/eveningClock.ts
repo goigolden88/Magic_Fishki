@@ -1,8 +1,9 @@
 // «Часы турнира» для настоящих фишек (#424, Р-154): уровни и перерывы одним списком шагов, без ставок и без сервера.
 // Чистые функции, время — параметром now; часы не меняются на месте — каждая правка отдаёт новые. Где мы сейчас,
 // считается от момента старта и пауз, а не тиками: телефон спал или страницу перезагрузили — ответ тот же.
-// Предложение блайндов — clockBlinds.ts, настройка и слова экрана — clockForm.ts
+// Предложение блайндов — clockBlinds.ts, настройка и слова экрана — clockForm.ts, игроки и деньги — clockGame.ts
 import type { Level } from '../poker/tournament'
+import { parseClockGame, type ClockGame } from './clockGame'
 
 export type ClockStep = ({ kind: 'level'; minutes: number } & Level) | { kind: 'break'; minutes: number }
 
@@ -19,6 +20,9 @@ export type EveningClock = {
   shiftMs: number
   endedAt: number | null // «Закончить»: часы стоят навсегда
   signaled: ClockSignal | null // последний поданный сигнал; null — ещё ни одного или после перехода кнопкой
+  // У часов, начатых до #426, этих полей нет
+  stack?: number // стартовый стек из настройки
+  game?: ClockGame // игроки и деньги; нет — часы ведут только время
 }
 
 export type ClockView = {
@@ -166,7 +170,11 @@ export function parseEveningClock(text: string | null): EveningClock | null {
   if (endedAt !== null && !isIntIn(endedAt, startedAt)) return null
   const signaled = x.signaled === null ? null : parseSignal(x.signaled)
   if (signaled === undefined) return null
-  return { v: 1, steps, startedAt, pausedAt, pausedMs, shiftMs, endedAt, signaled }
+  const clock: EveningClock = { v: 1, steps, startedAt, pausedAt, pausedMs, shiftMs, endedAt, signaled }
+  if (isIntIn(x.stack, 1)) clock.stack = x.stack
+  if (x.game === undefined) return clock
+  const game = parseClockGame(x.game)
+  return game && { ...clock, game }
 }
 
 // Расписание из памяти устройства — часов и черновика настройки (clockForm.ts); неверное — null
