@@ -102,6 +102,15 @@ describe('сброс на экране стола', () => {
     expect(last.odds).toBeNull()
     expect(last.rounds.find((r) => r.label === 'Флоп')!.moves).toEqual([line])
   })
+
+  it('«Ход раздачи», мои карты рубашкой (#427): свой сброс — «вы 1 карту», без карты, — и когда раздача кончилась', () => {
+    const line = 'После флопа сбросили: вы 1 карту, P2 1 карту, P0 1 карту'
+    const closed = (s: TableState) => liveHandView(viewFor(s, 'p1'), false, 'p1', false)!.streets[1].moves.at(-1)
+    expect(closed(deal(HOLES, BOARD, [...PREFLOP, ...FLOP, ...DROPS]))).toBe(line)
+    const end = deal(HOLES, BOARD, [...ALLIN, ...DROPS])
+    expect(end.hand).toBeNull()
+    expect(closed(end)).toBe(line)
+  })
 })
 
 describe('свои карты раздачи — оставшиеся, а не первые увиденные', () => {

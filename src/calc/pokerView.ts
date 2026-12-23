@@ -1317,13 +1317,19 @@ function timeOf(ms: number): string {
 
 // Улицы по порядку: префлоп — всегда, дальше — с ходами или открытые (ва-банк, карты без ходов).
 // Прогнали несколько раз (#167) — у улиц только общая часть бордов, остальное — в runs; борды игры (#337) — у улиц
-// карты каждого борда. dealt — карты стада по улицам (recordDealt), не стад — null
-function streetsOf(h: HistoryHand, blinds: { sb: number; bb: number } | null, bb: number | null, dealt: StreetDealt[][] | null): HistoryStreet[] {
+// карты каждого борда. dealt — карты стада по улицам (recordDealt), не стад — null. open: false (#427) — свои сброс и
+// обмен без карт (ownCardsIn)
+function streetsOf(h: HistoryHand, blinds: { sb: number; bb: number } | null, bb: number | null, dealt: StreetDealt[][] | null, open = true): HistoryStreet[] {
   const record = h.record
   const runs = record?.runs && record.runs.length > 1 ? record.runs.map((r) => r.board) : null
   const showdown = Object.keys(record?.hands ?? {}).length > 0
   const money = handMoney(h, blinds)
-  return streetsFrom(h, record?.board ?? [], runs, gameBoards(record), record?.game.rounds, money, bb, showdown ? 'showdown' : null, recordReveals(record), dealt, recordCompletion(record))
+  return streetsFrom(h, record?.board ?? [], runs, gameBoards(record), record?.game.rounds, money, bb, showdown ? 'showdown' : null, ownCardsIn(recordReveals(record), open), dealt, recordCompletion(record))
+}
+
+// Мои карты рубашкой (#427, open: false) — свои сброс и обмен в строках числом, без карт
+function ownCardsIn(source: RevealSource | null, open: boolean): RevealSource | null {
+  return source && !open ? { ...source, ownHidden: true } : source
 }
 
 // Дополнение раздачи с bring-in (#403) — «ставка 10», а не «рейз до 10»; другая игра или дополнения не было — null
@@ -1400,10 +1406,11 @@ function streetsFrom(
 // Прогнали несколько раз (#167) — у улиц общая часть, все борды — в boards; прогон один — null.
 // Борды игры (#337) — у улиц карты каждого борда (HistoryStreet.boards), все борды — тоже в boards.
 // Стад (#402) — у улиц ещё кому какие карты пришли (HistoryStreet.dealt); me — чей телефон: его карты — все, чужие
-// закрытые — null и в полном столе; не назван — только открытые
+// закрытые — null и в полном столе; не назван — только открытые. Мои закрытые помечены (StreetDealt.closed)
+// open (#427) — «Мои карты всегда открыты»: false — свои сброс и обмен без карт («вы 1», «вы 1 карту»)
 export type LiveHandView = { number: number; ended: boolean; bb: number; streets: HistoryStreet[]; boards: Card[][] | null }
 
-export function liveHandView(table: TableState, inBB = false, me: string | null = null): LiveHandView | null {
+export function liveHandView(table: TableState, inBB = false, me: string | null = null, open = true): LiveHandView | null {
   if (table.settings.liveHand === false) return null
   const hand = table.hand
   if (hand) {
@@ -1426,14 +1433,14 @@ export function liveHandView(table: TableState, inBB = false, me: string | null 
     // Ва-банк ждёт сброса (#388) или обмена (#400): торги закрыты, но сданы круги только до него — дальше раздача ещё не
     // дошла (#391: у кругов без карт стола это видно лишь по счёту сданных)
     const reached = cards && pickWaits(hand) ? cards.game.rounds[Math.max(0, cards.dealt - 1)].street : hand.stage
-    const streets = streetsFrom(h, cards?.board ?? [], boards, perBoard, cards?.game.rounds, money, inBB ? hand.bb : null, reached, handReveals(cards), handDealt(cards, seats, me), isBringIn(cards?.game) ? completionOf(hand.log, hand.bb) : null)
+    const streets = streetsFrom(h, cards?.board ?? [], boards, perBoard, cards?.game.rounds, money, inBB ? hand.bb : null, reached, ownCardsIn(handReveals(cards), open), handDealt(cards, seats, me), isBringIn(cards?.game) ? completionOf(hand.log, hand.bb) : null)
     return { number: hand.number, ended: false, bb: hand.bb, streets, boards }
   }
   const last = table.lastHand
   const record = last?.record
   if (!last || !record) return null
   const runs = record.runs && record.runs.length > 1 ? record.runs.map((r) => r.board) : null
-  return { number: last.number, ended: true, bb: record.bb, streets: streetsOf(last, null, inBB ? record.bb : null, recordDealt(record, me)), boards: runs }
+  return { number: last.number, ended: true, bb: record.bb, streets: streetsOf(last, null, inBB ? record.bb : null, recordDealt(record, me), open), boards: runs }
 }
 
 // Сколько первых карт у всех бордов общие

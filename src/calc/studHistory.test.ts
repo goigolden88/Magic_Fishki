@@ -122,6 +122,34 @@ describe('«Ход раздачи» стада', () => {
     expect(byPlayer(lastHandRecord(end, 'p1')!.rounds)).toEqual(byPlayer(ended.streets))
   })
 
+  // Мои закрытые (#427) — номера среди карт улицы: игрок → по улицам, где ему сдали
+  const closedOf = (streets: { dealt?: StreetDealt[] }[], id: string) =>
+    streets.flatMap((s) => (s.dealt ?? []).filter((p) => p.id === id).map((p) => p.closed))
+
+  it.each(GAMES)('%s: мои закрытые помечены на своей улице, открытые и карты соседей — нет', (_, game, stud) => {
+    const s = deal({ game, steps: to(PLAN[stud].counts.length - 1) })
+    const first = stud === 7 ? [0, 1] : [0]
+    const rest = PLAN[stud].counts.slice(1).map((_n, k) => (stud === 7 && k === 3 ? [0] : undefined))
+    for (const table of [s, viewFor(s, 'p0')]) {
+      for (const open of [true, false]) {
+        const { streets } = liveHandView(table, false, 'p0', open)!
+        expect(closedOf(streets, 'p0')).toEqual([first, ...rest])
+        for (const id of ['p1', 'p2']) expect(closedOf(streets, id).every((x) => x === undefined)).toBe(true)
+        // Сами карты приходят все и при выключенном: рубашкой их кладёт экран
+        expect(byPlayer(streets).p0).toEqual(came(stud, HANDS.p0, PLAN[stud].counts.length - 1, false))
+      }
+    }
+  })
+
+  it('раздача кончилась: без вскрытия мои закрытые помечены по-прежнему, вскрытые и показанные — их видят все — нет', () => {
+    const folded = deal({ game: SEVEN, steps: [...to(1), fold('p1'), fold('p2')] })
+    for (const me of ['p0', 'p1']) expect(closedOf(liveHandView(viewFor(folded, me), false, me, false)!.streets, me)).toEqual([[0, 1], undefined])
+    const showed = play(folded, [{ from: 'p1', msg: { type: 'show', cards: [1] } }], false)
+    expect(closedOf(liveHandView(viewFor(showed, 'p1'), false, 'p1', false)!.streets, 'p1')).toEqual([[0], undefined])
+    const shown = deal({ game: SEVEN, steps: all(7) })
+    expect(closedOf(liveHandView(viewFor(shown, 'p1'), false, 'p1', false)!.streets, 'p1').every((x) => x === undefined)).toBe(true)
+  })
+
   it('другие игры — без этого поля', () => {
     const { stud: _s, ...dry } = SEVEN
     const s = play(newTable(['p0', 'p1'], { cards: 'phones', maxSeats: 4, games: [dry], game: dry.id }), [start('p0', deck(7, HANDS))], false)

@@ -39,12 +39,14 @@ export function flipConfirm(card: Card): string {
 // Откуда брать открытия и их карты: список раздачи и карта игрока по номеру (открытые видны всем); discards — сбросы
 // раздачи (#388): сами карты — только у своих; noBoard — игра без общих карт (#391): «после второго круга», не «флопа»
 // draw — игра с обменом (#400): discards — обмены, они идут перед торгами следующего круга
+// ownHidden (#427) — мои карты сейчас рубашкой: свой сброс и обмен — «вы» и число, без карт
 export type RevealSource = {
   reveals: Reveal[]
   cardOf: (id: string, i: number) => Card | null
   discards?: Discard[]
   noBoard?: boolean
   draw?: boolean
+  ownHidden?: boolean
 }
 
 // Идущая раздача: карты на телефоне (viewFor) — открытые видны всем
@@ -72,13 +74,14 @@ export function recordReveals(record: HandRecord | undefined): RevealSource | nu
   }
 }
 
-// Обмен строкой (дро, #400): «Обмен: Аня 2, Боря не менял, вы 1 (7♣ → K♠)» — карты приходят только у своего, он и есть «вы»
-function drawLine(draws: Discard[], nameOf: (id: string) => string): string {
+// Обмен строкой (дро, #400): «Обмен: Аня 2, Боря не менял, вы 1 (7♣ → K♠)» — карты приходят только у своего, он и есть «вы»;
+// ownHidden (#427) — «вы 1», без карт
+function drawLine(draws: Discard[], nameOf: (id: string) => string, ownHidden: boolean): string {
   const text = (d: Discard) => {
     const who = d.cards ? 'вы' : nameOf(d.playerId)
     if (d.count === 0) return `${who} ${d.cards ? 'не меняли' : 'не менял'}`
     const cards = (list: Card[]) => list.map(cardText).join(' ')
-    return `${who} ${d.count}${d.cards && d.drawn ? ` (${cards(d.cards)} → ${cards(d.drawn)})` : ''}`
+    return `${who} ${d.count}${d.cards && d.drawn && !ownHidden ? ` (${cards(d.cards)} → ${cards(d.drawn)})` : ''}`
   }
   return `Обмен: ${draws.map(text).join(', ')}`
 }
@@ -86,8 +89,9 @@ function drawLine(draws: Discard[], nameOf: (id: string) => string): string {
 // Ходы круга street словами вперемешку с открытиями (#341): открывший по желанию — «Аня открыл K♠» на своём месте
 // среди ходов (перед ходом с номером at в журнале); обязательное открытие после круга — одной строкой в его конце:
 // «После префлопа открыли: Аня K♠, Боря 7♦». Сброс (#388) — так же: «После флопа сбросили: Аня 1 карту,
-// вы — 7♦» — сами карты приходят только у своего сброса, он и есть «вы» (#389). Обмен (дро, #400) — первой строкой
-// круга, перед торгами которого меняли (drawLine). moveLine — ход журнала словами
+// вы — 7♦» — сами карты приходят только у своего сброса, он и есть «вы» (#389); мои карты рубашкой (ownHidden, #427) —
+// «вы 1 карту». Обмен (дро, #400) — первой строкой круга, перед торгами которого меняли (drawLine). moveLine — ход
+// журнала словами
 export function streetMoves(
   log: HandLogEntry[],
   street: Street,
@@ -98,11 +102,12 @@ export function streetMoves(
   const reveals = (source?.reveals ?? []).filter((r) => r.street === street)
   const cardsOf = (r: Reveal) => r.cards.map((i) => source?.cardOf(r.playerId, i)).map((c) => (c ? cardText(c) : '?')).join(' ')
   const free = reveals.filter((r) => typeof r.at === 'number')
+  const ownHidden = source?.ownHidden === true
   const out: string[] = []
   if (source?.draw) {
     const before = ALL_STREETS[ALL_STREETS.indexOf(street) - 1]
     const draws = (source.discards ?? []).filter((d) => d.street === before)
-    if (draws.length > 0) out.push(drawLine(draws, nameOf))
+    if (draws.length > 0) out.push(drawLine(draws, nameOf, ownHidden))
   }
   let k = 0
   const flush = (upTo: number) => {
@@ -123,7 +128,8 @@ export function streetMoves(
   if (forced.length > 0) out.push(`${after} открыли: ${forced.map((r) => `${nameOf(r.playerId)} ${cardsOf(r)}`).join(', ')}`)
   const dropped = source?.draw ? [] : (source?.discards ?? []).filter((d) => d.street === street)
   if (dropped.length > 0) {
-    const text = (d: Discard) => (d.cards ? `вы — ${d.cards.map(cardText).join(' ')}` : `${nameOf(d.playerId)} ${cardsText(d.count)}`)
+    const text = (d: Discard) =>
+      d.cards && !ownHidden ? `вы — ${d.cards.map(cardText).join(' ')}` : `${d.cards ? 'вы' : nameOf(d.playerId)} ${cardsText(d.count)}`
     out.push(`${after} сбросили: ${dropped.map(text).join(', ')}`)
   }
   return out
