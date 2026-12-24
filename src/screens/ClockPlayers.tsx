@@ -73,13 +73,20 @@ function changeGame(make: (game: ClockGame, at: number) => ClockGame) {
   })
 }
 
-// Призы руками: что их сбросит — до, «Призы снова по процентам» — после
+// Призы руками: что их сбросит — до, «Призы снова по процентам» — после. Место — под первый текст: после сброса он
+// короче, а строки «Игроков» под ним не должны уехать из-под пальца
 function PayoutsNote({ game }: { game: ClockGame }) {
   const note = payoutsNote(game, resetIn)
+  const [first] = useState(note)
   return (
     note && (
       <p role="status" className="clock-payouts-note">
-        {note}
+        <span>{note}</span>
+        {first !== null && first !== note && (
+          <span className="clock-note-room" aria-hidden="true">
+            {first}
+          </span>
+        )}
       </p>
     )
   )

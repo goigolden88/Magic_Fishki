@@ -1421,10 +1421,21 @@ button.clock-back {
 
 /* Призы руками (#439): что их сбросит и что уже сброшены — полосой слева, а не только цветом */
 .clock-payouts-note {
+  display: grid;
+  align-items: center;
   margin: 0.5rem 0;
   padding: 0.4rem 0.75rem;
   border-left: 0.25rem solid var(--gold);
   font-weight: 600;
+}
+
+/* Прежний, длинный текст держит высоту: оба — в одной клетке */
+.clock-payouts-note span {
+  grid-area: 1 / 1;
+}
+
+.clock-note-room {
+  visibility: hidden;
 }
 
 /* Места и призы: телефон — имя, под ним приз и итог, у того, кого переставляют, — ещё стрелки; широкое окно (от 1024 px) — в строку */
