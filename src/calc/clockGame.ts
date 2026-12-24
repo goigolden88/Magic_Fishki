@@ -166,8 +166,37 @@ export function cancelEvent(game: ClockGame, eventId: string): ClockGame {
 }
 
 function withEvents(game: ClockGame, events: ClockEvent[]): ClockGame {
-  const { payouts: _, ...rest } = game
-  return { ...rest, events }
+  return { ...resetPayouts(game), events }
+}
+
+// ─── Ошиблись до «Начать» (#439) ─────────────────────────────────────────────
+
+// Кого можно убрать как лишнего: за ним ничего не записано, и без него играют хотя бы двое. Опоздавшего снимает cancelEvent
+export function extraPlayers(game: ClockGame): Player[] {
+  if (playing(game).length < 3) return []
+  return game.players.filter((p) => !game.events.some((e) => e.playerId === p.id))
+}
+
+export function removeExtra(game: ClockGame, playerId: string): ClockGame {
+  if (!extraPlayers(game).some((p) => p.id === playerId)) return game
+  return withEvents({ ...game, players: game.players.filter((p) => p.id !== playerId) }, game.events)
+}
+
+// Другие условия: события на месте, деньги пересчитаны. Фонд и проценты прежние — призы руками целы
+export function withMoney(game: ClockGame, money: ClockMoney): ClockGame {
+  const next = { ...game, ...money }
+  const same = pool(next) === pool(game) && JSON.stringify(next.prizes) === JSON.stringify(game.prizes)
+  return same ? next : resetPayouts(next)
+}
+
+// Почему ребай или аддон не выключить: его уже брали. Имена — по порядку игроков
+export function takenError(game: ClockGame, money: ClockMoney): string | null {
+  const names = (kind: 'rebuy' | 'addon') =>
+    game.players.filter((p) => game.events.some((e) => e.kind === kind && e.playerId === p.id)).map((p) => p.name).join(', ')
+  const rebuys = money.rebuyLevels === 0 ? names('rebuy') : ''
+  if (rebuys) return `Ребай уже брали: ${rebuys}. Сначала снимите его в «Игроках»`
+  const addons = money.addon === null ? names('addon') : ''
+  return addons ? `Аддон уже брали: ${addons}. Сначала снимите его в «Игроках»` : null
 }
 
 // ─── Места и призы в конце ───────────────────────────────────────────────────
@@ -179,10 +208,12 @@ export function movePlace(game: ClockGame, playerId: string, delta: 1 | -1): Clo
   return next === order ? game : { ...game, order: next }
 }
 
-// Призы по местам, как в полях: поправленные руками или по процентам
+// Призы по местам, как в полях: поправленные руками или по процентам. Лишнего убрали, и призовых мест больше, чем
+// игроков, — доля пустых мест первому
 export function payoutTexts(game: ClockGame): string[] {
   if (game.payouts) return game.payouts
-  const amounts = prizeAmounts(pool(game), game.prizes ?? defaultPrizes(game.players.length))
+  const percents = game.prizes ?? defaultPrizes(game.players.length)
+  const amounts = prizeAmounts(pool(game), percents.slice(0, game.players.length))
   return game.players.map((_, i) => String(amounts[i] ?? 0))
 }
 
@@ -193,6 +224,18 @@ export function setPayout(game: ClockGame, index: number, text: string): ClockGa
 export function resetPayouts(game: ClockGame): ClockGame {
   const { payouts: _, ...rest } = game
   return rest
+}
+
+// Призы руками сброшены — id игры; снова поправили — null. В часы не пишется: помнит экран, пока открыт (#439)
+export function payoutsReset(before: ClockGame, after: ClockGame, was: string | null): string | null {
+  if (after.payouts) return null
+  return before.payouts ? after.id : was
+}
+
+// Строка рядом с призами: что их сбросит или что они уже сброшены (reset — ответ payoutsReset)
+export function payoutsNote(game: ClockGame, reset: string | null): string | null {
+  if (game.payouts) return 'Призы поправлены руками. Вылет, ребай, аддон или другая правка игроков и денег вернёт их к процентам'
+  return reset === game.id && pool(game) > 0 ? 'Призы снова по процентам' : null
 }
 
 // «Поделить поровну» между теми, кто ещё играет: всё, что не отдано вылетевшим; рубль, что не делится, — сверху

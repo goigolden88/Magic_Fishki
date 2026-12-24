@@ -6,15 +6,19 @@ import {
   cancelEvent,
   clockResults,
   clockSeats,
+  extraPlayers,
   gameFromClock,
   joinLate,
   movePlace,
   parseClockGame,
   payoutsError,
+  payoutsNote,
+  payoutsReset,
   payoutTexts,
   playing,
   pool,
   rebuy,
+  removeExtra,
   resetPayouts,
   setPayout,
   splitPayouts,
@@ -24,8 +28,19 @@ import {
   winner,
   type ClockGame,
 } from './clockGame'
-import { gameFormError, gameOf, newGameForm, parseGameForm, withClockAddon, type ClockGameForm } from './clockGameForm'
-import { endClock, parseEveningClock, startClock, type EveningClock } from './eveningClock'
+import { rebuyLeft } from './clockForm'
+import {
+  fixMoney,
+  gameFormError,
+  gameOf,
+  moneyForm,
+  newGameForm,
+  parseGameForm,
+  withClockAddon,
+  type ClockGameForm,
+  type ClockMoneyForm,
+} from './clockGameForm'
+import { clockView, endClock, parseEveningClock, startClock, type EveningClock } from './eveningClock'
 import { playerTotals } from './totals'
 import { transfers } from './transfers'
 
@@ -320,6 +335,131 @@ describe('Форма «Игроки и деньги»', () => {
     const f = form({ guests: ['Гоша'] })
     expect(parseGameForm(JSON.parse(JSON.stringify(f)))).toEqual(f)
     for (const bad of [null, 1, {}, { ...f, picked: [1] }, { ...f, guests: null }, { ...f, on: 1 }]) expect(parseGameForm(bad)).toBeNull()
+  })
+})
+
+describe('Ошиблись до «Начать» (#439)', () => {
+  const fix = (game: ClockGame, part: Partial<ClockMoneyForm>, stack = game.stack) => fixMoney(game, { ...moneyForm(game), ...part }, stack)
+  function fixed(game: ClockGame, part: Partial<ClockMoneyForm>, stack = game.stack): ClockGame {
+    const r = fix(game, part, stack)
+    if (!r.ok) throw new Error(r.error)
+    return r.game
+  }
+
+  it('бай-ин, стек и аддон другие — фонд, средний стек и призы пересчитаны, события те же', () => {
+    const game = play(gameWith('АБВГ'), '-А +А *Б -В')
+    const next = fixed(game, { buyIn: '200', addonPrice: '70', addonChips: '600' }, 2000)
+    expect(pool(next)).toBe(5 * 200 + 70)
+    expect(averageStack(next)).toBe(Math.round((5 * 2000 + 600) / 3))
+    expect(payoutTexts(next)).toEqual(['1070', '0', '0', '0'])
+    expect(clockSeats(next).map((s) => s.paid)).toEqual([400, 270, 200, 200])
+    expect(next.events).toEqual(game.events)
+    expect(next.players).toEqual(game.players)
+    expect(sumNet(next)).toBe(0)
+  })
+
+  it('уровень и время часов — прежние, срок ребая — новый; вечер пишется на исправленные деньги', () => {
+    const steps = [1, 2, 3].map((n) => ({ kind: 'level' as const, sb: 5 * n, bb: 10 * n, ante: 0, minutes: 20 }))
+    const clock = { ...clockOf(play(gameWith('АБ'), '-А')), steps }
+    const now = T0 + 25 * MIN
+    const next = { ...clock, game: fixed(clock.game!, { buyIn: '500', rebuyLevels: '1' }) }
+    expect(clockView(next, now)).toEqual(clockView(clock, now))
+    expect(rebuyLeft(clock, clock.game!.rebuyLevels, now)).toBe(15 * MIN)
+    expect(rebuyLeft(next, next.game.rebuyLevels, now)).toBe(false)
+    const game = record(parseEveningClock(JSON.stringify(next))!)!
+    expect(game.entries.map((e) => `${e.playerId} ${e.kind} ${e.chips}`)).toEqual(['А buyin 500', 'Б buyin 500', 'Б cashout 1000'])
+    expect(game).toMatchObject({ id: 'G', closed: true })
+  })
+
+  it('проценты призов — свои и обратно по числу игроков', () => {
+    const own = fixed(gameWith('АБВ'), { prizesOwn: true, prizes: ['60', '40'] })
+    expect(payoutTexts(own)).toEqual(['180', '120', '0'])
+    expect(moneyForm(own)).toMatchObject({ prizesOwn: true, prizes: ['60', '40'] })
+    expect(payoutTexts(fixed(own, { prizesOwn: false }))).toEqual(['300', '0', '0'])
+  })
+
+  it('ничего не тронули — всё как было, и у часов без ребая и аддона', () => {
+    for (const game of [play(gameWith('АБВ'), '-А +А *Б'), gameWith('АБ', { rebuyLevels: 0, addon: null, prizes: [70, 30], buyIn: 50 })]) {
+      expect(fixed(game, {})).toEqual(game)
+    }
+  })
+
+  it.each<[Partial<ClockMoneyForm>, number, RegExp]>([
+    [{ buyIn: '' }, 1000, /Бай-ин/],
+    [{ buyIn: '10,5' }, 1000, /Бай-ин/],
+    [{}, 0, /Стартовый стек/],
+    [{}, NaN, /Стартовый стек/],
+    [{ rebuyLevels: '0' }, 1000, /Ребай/],
+    [{ addonPrice: '0' }, 1000, /Аддон/],
+    [{ prizesOwn: true, prizes: ['50', '40'] }, 1000, /в сумме — 100/],
+    [{ prizesOwn: true, prizes: ['40', '30', '20', '10'] }, 1000, /Призовых мест 4, а играют 3/],
+  ])('%o, стек %d — не сохраняется, ошибка названа', (part, stack, error) => {
+    const r = fix(gameWith('АБВ'), part, stack)
+    expect(r.ok ? 'сохранено' : r.error).toMatch(error)
+  })
+
+  it('взятый ребай и аддон не выключить: сказано, кто брал; сняли — можно', () => {
+    const game = play(gameWith('АБВ'), '-Б +Б -А +А *В')
+    const error = (g: ClockGame, part: Partial<ClockMoneyForm>) => {
+      const r = fix(g, part)
+      return r.ok ? null : r.error
+    }
+    expect(error(game, { rebuy: false })).toBe('Ребай уже брали: А, Б. Сначала снимите его в «Игроках»')
+    expect(error(game, { addon: false })).toBe('Аддон уже брали: В. Сначала снимите его в «Игроках»')
+    expect(error(undo(game, '*В'), { addon: false })).toBeNull()
+    expect(error(undo(undo(game, '+А'), '+Б'), { rebuy: false })).toBeNull()
+    expect(fixed(gameWith('АБ'), { rebuy: false, addon: false })).toMatchObject({ rebuyLevels: 0, addon: null })
+  })
+
+  it('лишнего убрать: пока за ним ничего не записано и играть остаются двое', () => {
+    const names = (g: ClockGame) => extraPlayers(g).map((p) => p.name).join('')
+    const game = play(gameWith('АБВГ'), '*А !Д')
+    expect(names(game)).toBe('БВГ') // у «А» аддон, опоздавший «Д» снимается своей отметкой
+    const less = removeExtra(game, 'Б')
+    expect(less.players.map((p) => p.name).join('')).toBe('АВГД')
+    expect(pool(less)).toBe(450)
+    expect(averageStack(less)).toBe(1125)
+    expect(removeExtra(game, 'А')).toBe(game)
+    expect(removeExtra(game, 'Д')).toBe(game)
+    // Вылет отменили — за игроком снова ничего нет
+    expect(names(play(gameWith('АБВ'), '-А ^А'))).toBe('АБВ')
+    // Останется один — нельзя
+    const two = play(gameWith('АБВ'), '-А')
+    expect(names(two)).toBe('')
+    expect(removeExtra(two, 'Б')).toBe(two)
+  })
+
+  it('убрали лишнего — призы руками сброшены, а свои проценты сходятся с фондом и на меньше мест', () => {
+    const game = setPayout(gameWith('АБВ', { prizes: [50, 30, 20] }), 0, '1')
+    const less = removeExtra(game, 'В')
+    expect(payoutTexts(less)).toEqual(['140', '60'])
+    expect(payoutsError(less)).toBeNull()
+    expect(parseClockGame(JSON.parse(JSON.stringify(less)))).toEqual(less)
+  })
+
+  it('призы руками: до сброса сказано, что их сбросит, после — «Призы снова по процентам»', () => {
+    const game = play(gameWith('АБВ'), '-А')
+    const byHand = setPayout(game, 0, '200')
+    expect(payoutsNote(game, null)).toBeNull()
+    expect(payoutsNote(byHand, null)).toMatch(/Вылет, ребай, аддон .* вернёт их к процентам/)
+    for (const next of [play(byHand, '+А'), play(byHand, '-Б'), play(byHand, '*Б'), fixed(byHand, { buyIn: '300' })]) {
+      const reset = payoutsReset(byHand, next, null)
+      expect(payoutsNote(next, reset)).toBe('Призы снова по процентам')
+      // Строка держится и после следующей перемены, а поправили снова — опять предупреждение
+      const later = play(next, '^А')
+      expect(payoutsNote(later, payoutsReset(next, later, reset))).toBe('Призы снова по процентам')
+      const again = setPayout(next, 0, '5')
+      expect(payoutsReset(next, again, reset)).toBeNull()
+      // Другие часы её не показывают
+      expect(payoutsNote({ ...next, id: 'другая' }, reset)).toBeNull()
+    }
+    expect(payoutsReset(game, play(game, '+А'), null)).toBeNull()
+  })
+
+  it('правка условий, не меняющая ни фонда, ни процентов, призов руками не сбрасывает', () => {
+    const byHand = setPayout(gameWith('АБВ'), 0, '200')
+    expect(fixed(byHand, { rebuyLevels: '5' }, 3000).payouts).toEqual(byHand.payouts)
+    expect(fixed(byHand, { prizesOwn: true, prizes: ['60', '40'] }).payouts).toBeUndefined()
   })
 })
 
