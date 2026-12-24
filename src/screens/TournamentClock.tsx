@@ -43,7 +43,7 @@ import { dayTimeText } from '../calc/pokerView'
 import type { Regular } from '../model'
 import { getSettings } from '../store/db'
 import { ulid } from '../ulid'
-import { ClockGameFields, ClockGameSetup, ClockPlayersPop, ClockResults } from './ClockPlayers'
+import { ClockGameFields, ClockGameSetup, ClockMoneySetup, ClockPlayersPop, ClockResults } from './ClockPlayers'
 import {
   loadClock,
   loadClockDraft,
@@ -449,7 +449,7 @@ function RunningClock({ clock, onRecorded }: ClockProps) {
   const [sound, setSound] = useState(loadClockSound)
   const [gear, setGear] = useState(false)
   const [players, setPlayers] = useState(false)
-  const [page, setPage] = useState<'clock' | 'schedule' | 'players' | 'results'>('clock')
+  const [page, setPage] = useState<'clock' | 'schedule' | 'players' | 'money' | 'results'>('clock')
   const [memory] = useState(storageWorks)
   const mayDim = useWakeLock()
   const silent = useSyncExternalStore(subscribeSound, soundClosed) && sound
@@ -528,6 +528,7 @@ function RunningClock({ clock, onRecorded }: ClockProps) {
     )
   }
   if (page === 'players' && !game) return instead('Игроки и деньги', <ClockGameSetup clock={clock} onClose={() => setPage('clock')} />)
+  if (page === 'money' && game) return instead('Исправить условия', <ClockMoneySetup game={game} onClose={() => setPage('clock')} />)
   if (page === 'results' && game && won) {
     return instead(
       `Победитель — ${won.name}`,
@@ -640,18 +641,16 @@ function RunningClock({ clock, onRecorded }: ClockProps) {
             >
               Расписание
             </button>
-            {!game && (
-              <button
-                type="button"
-                className="big"
-                onClick={() => {
-                  setGear(false)
-                  setPage('players')
-                }}
-              >
-                Игроки и деньги
-              </button>
-            )}
+            <button
+              type="button"
+              className="big"
+              onClick={() => {
+                setGear(false)
+                setPage(game ? 'money' : 'players')
+              }}
+            >
+              {game ? 'Исправить условия' : 'Игроки и деньги'}
+            </button>
             <button type="button" className="big" aria-pressed={sound} onClick={toggleSound}>
               {sound ? 'Звук: вкл' : 'Звук: выкл'}
             </button>

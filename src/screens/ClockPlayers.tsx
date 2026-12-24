@@ -8,15 +8,19 @@ import {
   cancelEvent,
   clockResults,
   clockSeats,
+  extraPlayers,
   gameFromClock,
   joinLate,
   movePlace,
   payoutsError,
+  payoutsNote,
+  payoutsReset,
   payoutTexts,
   playing,
   pool,
   rebuy,
   REBUY_LEVELS_MAX,
+  removeExtra,
   resetPayouts,
   rubText,
   setPayout,
@@ -27,7 +31,17 @@ import {
   type ClockGame,
   type ClockSeat,
 } from '../calc/clockGame'
-import { forMoney, gameFormCount, gameOf, newGameForm, withClockAddon, type ClockGameForm } from '../calc/clockGameForm'
+import {
+  fixMoney,
+  forMoney,
+  gameFormCount,
+  gameOf,
+  moneyForm,
+  newGameForm,
+  withClockAddon,
+  type ClockGameForm,
+  type ClockMoneyForm,
+} from '../calc/clockGameForm'
 import type { EveningClock } from '../calc/eveningClock'
 import { formatNumber, wholeField } from '../calc/format'
 import { allPicked, toggleAll } from '../calc/pick'
@@ -44,13 +58,38 @@ import { PrizeFields } from './Tournament'
 // «Часы турнира»: игроки и деньги (#426, Р-159) — блок настройки, «Игроки» поверх часов и места с призами в конце.
 // Счёт — calc/clockGame.ts, форма — calc/clockGameForm.ts
 
+// Призы руками сброшены — id этой игры (#439). На всю страницу: сбросить могли в «Игроках» на часах, а призы — на другом
+// экране. Меняется только вместе с часами, их перерисовка покажет и его
+let resetIn: string | null = null
+
 // Перемена — поверх часов из памяти устройства: они бывают открыты и в соседней вкладке
 function changeGame(make: (game: ClockGame, at: number) => ClockGame) {
   updateClock((clock) => {
     if (!clock.game) return clock
     const game = make(clock.game, Math.max(Date.now(), clock.startedAt))
-    return game === clock.game ? clock : { ...clock, game }
+    if (game === clock.game) return clock
+    resetIn = payoutsReset(clock.game, game, resetIn)
+    return { ...clock, game }
   })
+}
+
+// Призы руками: что их сбросит — до, «Призы снова по процентам» — после. Место — под первый текст: после сброса он
+// короче, а строки «Игроков» под ним не должны уехать из-под пальца
+function PayoutsNote({ game }: { game: ClockGame }) {
+  const note = payoutsNote(game, resetIn)
+  const [first] = useState(note)
+  return (
+    note && (
+      <p role="status" className="clock-payouts-note">
+        <span>{note}</span>
+        {first !== null && first !== note && (
+          <span className="clock-note-room" aria-hidden="true">
+            {first}
+          </span>
+        )}
+      </p>
+    )
+  )
 }
 
 // ─── Настройка: до «Начать» и у идущих часов ─────────────────────────────────
@@ -72,13 +111,6 @@ export function ClockGameFields(props: { form: ClockGameForm; regulars: Regular[
     pick(next)
   }
 
-  const field = (key: 'buyIn' | 'rebuyLevels' | 'addonPrice' | 'addonChips', label: string) => (
-    <label className="field">
-      {label}
-      <input inputMode="numeric" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />
-    </label>
-  )
-
   return (
     <>
       <fieldset className="players-pick">
@@ -99,31 +131,51 @@ export function ClockGameFields(props: { form: ClockGameForm; regulars: Regular[
       </fieldset>
       <GuestList guests={form.guests} onRemove={(i) => set({ guests: form.guests.filter((_, k) => k !== i) })} />
       <GuestField taken={[...form.picked.map((p) => p.name), ...form.guests]} onAdd={(g) => set({ guests: [...form.guests, g] })} />
-
-      <div className="clock-group">
-        {field('buyIn', 'Бай-ин, ₽ — 0, если без денег')}
-        <label className="check">
-          <input type="checkbox" checked={form.rebuy} onChange={(e) => set({ rebuy: e.target.checked })} />
-          Ребай — вылетевший покупает стартовый стек за бай-ин
-        </label>
-        {form.rebuy && field('rebuyLevels', `До конца уровня (1–${REBUY_LEVELS_MAX})`)}
-        <label className="check">
-          <input type="checkbox" checked={form.addon} onChange={(e) => onChange(withClockAddon(form, e.target.checked, stack))} />
-          Аддон — разовая докупка тому, кто играет
-        </label>
-        {form.addon && (
-          <div className="draft-grid clock-fields">
-            {field('addonPrice', 'Аддон, ₽')}
-            {field('addonChips', 'Фишек за аддон')}
-          </div>
-        )}
-        {forMoney(form) && (
-          <PrizeFields own={form.prizesOwn} prizes={form.prizes} players={count} onChange={(prizesOwn, prizes) => set({ prizesOwn, prizes })} />
-        )}
-      </div>
+      <ClockMoneyFields form={form} players={count} stack={stack} onChange={set} />
     </>
   )
 }
+
+// Условия: бай-ин, ребай, аддон и призы — до «Начать» и в «Исправить условия»
+function ClockMoneyFields(props: { form: ClockMoneyForm; players: number; stack: string; onChange: (part: Partial<ClockMoneyForm>) => void }) {
+  const { form, players, stack, onChange } = props
+  const field = (key: 'buyIn' | 'rebuyLevels' | 'addonPrice' | 'addonChips', label: string) => (
+    <label className="field">
+      {label}
+      <input inputMode="numeric" value={form[key]} onChange={(e) => onChange({ [key]: e.target.value })} />
+    </label>
+  )
+  return (
+    <div className="clock-group">
+      {field('buyIn', 'Бай-ин, ₽ — 0, если без денег')}
+      <label className="check">
+        <input type="checkbox" checked={form.rebuy} onChange={(e) => onChange({ rebuy: e.target.checked })} />
+        Ребай — вылетевший покупает стартовый стек за бай-ин
+      </label>
+      {form.rebuy && field('rebuyLevels', `До конца уровня (1–${REBUY_LEVELS_MAX})`)}
+      <label className="check">
+        <input type="checkbox" checked={form.addon} onChange={(e) => onChange(withClockAddon(form, e.target.checked, stack))} />
+        Аддон — разовая докупка тому, кто играет
+      </label>
+      {form.addon && (
+        <div className="draft-grid clock-fields">
+          {field('addonPrice', 'Аддон, ₽')}
+          {field('addonChips', 'Фишек за аддон')}
+        </div>
+      )}
+      {forMoney(form) && (
+        <PrizeFields own={form.prizesOwn} prizes={form.prizes} players={players} onChange={(prizesOwn, prizes) => onChange({ prizesOwn, prizes })} />
+      )}
+    </div>
+  )
+}
+
+const StackField = ({ value, onChange }: { value: string; onChange: (text: string) => void }) => (
+  <label className="field">
+    Стартовый стек, фишек
+    <input inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value)} />
+  </label>
+)
 
 // Забыли до старта: тот же блок у идущих часов. Набранное живёт, пока экран открыт
 export function ClockGameSetup({ clock, onClose }: { clock: EveningClock; onClose: () => void }) {
@@ -152,15 +204,47 @@ export function ClockGameSetup({ clock, onClose }: { clock: EveningClock; onClos
     <>
       <p className="muted">Часы идут дальше. Кто уже вылетел или докупился — отметите потом в «Игроках».</p>
       <section className="card">
-        <label className="field">
-          Стартовый стек, фишек
-          <input inputMode="numeric" value={stack} onChange={(e) => setStack(e.target.value)} />
-        </label>
+        <StackField value={stack} onChange={setStack} />
         <ClockGameFields form={form} regulars={regulars} stack={stack} onChange={setForm} />
       </section>
       {!made.ok && <p className="warn">{made.error}</p>}
       <button type="button" className="big primary wide" disabled={!made.ok} onClick={save}>
         Добавить к часам
+      </button>
+    </>
+  )
+}
+
+// «Исправить условия» (#439, Р-160): ошиблись до «Начать». Часы и события не меняются, деньги пересчитаны
+export function ClockMoneySetup({ game, onClose }: { game: ClockGame; onClose: () => void }) {
+  const [form, setForm] = useState(() => moneyForm(game))
+  const [stack, setStack] = useState(String(game.stack))
+  const fixed = fixMoney(game, form, wholeField(stack))
+
+  function save() {
+    if (!fixed.ok) return
+    changeGame((g) => {
+      const r = fixMoney(g, form, wholeField(stack))
+      return r.ok ? r.game : g
+    })
+    onClose()
+  }
+
+  return (
+    <>
+      <p className="muted">Часы идут дальше. Вылеты, ребаи и аддоны останутся, а фонд, средний стек и призы пересчитаются.</p>
+      <PayoutsNote game={game} />
+      <section className="card">
+        <StackField value={stack} onChange={setStack} />
+        <ClockMoneyFields form={form} players={game.players.length} stack={stack} onChange={(part) => setForm({ ...form, ...part })} />
+      </section>
+      {!fixed.ok && (
+        <p role="status" className="warn">
+          {fixed.error}
+        </p>
+      )}
+      <button type="button" className="big primary wide" disabled={!fixed.ok} onClick={save}>
+        Сохранить условия
       </button>
     </>
   )
@@ -189,6 +273,7 @@ export function ClockPlayersPop({ clock, game, onClose }: { clock: EveningClock;
 
   return (
     <GearPop title="Игроки" onClose={onClose} head={<p className="clock-pop-line">{clockLine(clock, Date.now())}</p>}>
+      <PayoutsNote game={game} />
       <p className="muted">Двое вылетели в одной раздаче — первым отметьте того, у кого было меньше фишек.</p>
       <ul className="list items clock-players">
         {clockSeats(game).map((seat) => {
@@ -225,6 +310,7 @@ export function ClockPlayersPop({ clock, game, onClose }: { clock: EveningClock;
         })}
       </ul>
       {clock.endedAt === null && <LateJoin game={game} />}
+      <RemoveExtra game={game} />
     </GearPop>
   )
 }
@@ -300,6 +386,46 @@ function LateJoin({ game }: { game: ClockGame }) {
         ))}
       </div>
       <GuestField taken={game.players.map((p) => p.name)} onAdd={join} />
+      <button type="button" className="big wide" onClick={() => setOpen(false)}>
+        Отмена
+      </button>
+    </div>
+  )
+}
+
+// Отметили до старта, а человек не пришёл (#439). Убирать некого — кнопки нет
+function RemoveExtra({ game }: { game: ClockGame }) {
+  const [open, setOpen] = useState(false)
+  const extra = extraPlayers(game)
+  if (extra.length === 0) return null
+
+  function remove(id: string, name: string) {
+    // Своих призовых мест станет больше, чем игроков
+    const places = game.prizes !== null && game.prizes.length >= game.players.length ? ' Процент лишнего призового места уйдёт первому.' : ''
+    const money = game.buyIn > 0 ? ' Бай-ин уйдёт из фонда.' : ''
+    if (!confirm(`Убрать «${name}» из игры?${money}${places}`)) return
+    changeGame((g) => removeExtra(g, id))
+    setOpen(false)
+  }
+
+  if (!open) {
+    return (
+      <button type="button" className="big wide" onClick={() => setOpen(true)}>
+        Убрать лишнего
+      </button>
+    )
+  }
+  return (
+    <div className="clock-late">
+      <h3>Кто не играет?</h3>
+      <p className="muted">Здесь те, за кем ещё ничего не записано: ни вылета, ни ребая, ни аддона.</p>
+      <div className="amounts">
+        {extra.map((p) => (
+          <button key={p.id} type="button" className="big" aria-label={`Убрать из игры: ${p.name}`} onClick={() => remove(p.id, p.name)}>
+            {p.name} ✕
+          </button>
+        ))}
+      </div>
       <button type="button" className="big wide" onClick={() => setOpen(false)}>
         Отмена
       </button>
@@ -405,6 +531,7 @@ export function ClockResults(props: { clock: EveningClock; game: ClockGame; onRe
             <p role="status" className={error ? 'warn' : 'ok'}>
               {error ?? `Призы сходятся с фондом: ${rubText(fund)}`}
             </p>
+            <PayoutsNote game={game} />
             <div className="amounts">
               {several && (
                 <button type="button" className="big" onClick={() => changeGame(splitPayouts)}>

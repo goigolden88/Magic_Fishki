@@ -1,16 +1,21 @@
-// «Часы турнира»: форма «Игроки и деньги» (#426, Р-159) — до «Начать» и у идущих часов. Поля — строками, как их
+// «Часы турнира»: форма «Игроки и деньги» (#426, Р-159) — до «Начать» и у идущих часов, там же «Исправить условия»
+// (#439, Р-160). Поля — строками, как их
 // набрали; сам блок и его проверка — clockGame.ts
 import { newGamePlayers, type Regular } from '../model'
 import { DEFAULT_TOURNAMENT, defaultPrizes } from '../poker/tournament'
 import { PLAYERS_MAX, PLAYERS_MIN } from './clockBlinds'
-import { moneyError, type ClockGame, type ClockMoney } from './clockGame'
+import { moneyError, takenError, withMoney, type ClockGame, type ClockMoney } from './clockGame'
 import { wholeField } from './format'
 import { prizesOf } from './tournamentForm'
 
-export type ClockGameForm = {
+export type ClockGameForm = ClockMoneyForm & {
   on: boolean // выключили — набранное остаётся
   picked: Regular[] // отмеченные постоянные; имя — копией: постоянного могли удалить, пока черновик лежал
   guests: string[]
+}
+
+// Условия без людей: они же — «Исправить условия» у идущих часов (#439)
+export type ClockMoneyForm = {
   buyIn: string // ₽
   rebuy: boolean
   rebuyLevels: string // до конца этого уровня
@@ -21,6 +26,8 @@ export type ClockGameForm = {
   prizes: string[]
 }
 
+const REBUY_LEVELS_DEFAULT = '4'
+
 // Сначала отмечены все постоянные, как в новой игре
 export function newGameForm(regulars: Regular[]): ClockGameForm {
   return {
@@ -29,7 +36,7 @@ export function newGameForm(regulars: Regular[]): ClockGameForm {
     guests: [],
     buyIn: String(DEFAULT_TOURNAMENT.buyIn),
     rebuy: false,
-    rebuyLevels: '4',
+    rebuyLevels: REBUY_LEVELS_DEFAULT,
     addon: false,
     addonPrice: '',
     addonChips: '',
@@ -39,7 +46,7 @@ export function newGameForm(regulars: Regular[]): ClockGameForm {
 }
 
 // Включили «Аддон» — пустые поля берут бай-ин и стартовый стек; набранное остаётся
-export function withClockAddon(form: ClockGameForm, on: boolean, stack: string): ClockGameForm {
+export function withClockAddon<F extends ClockMoneyForm>(form: F, on: boolean, stack: string): F {
   if (!on) return { ...form, addon: false }
   return { ...form, addon: true, addonPrice: form.addonPrice.trim() || form.buyIn, addonChips: form.addonChips.trim() || stack }
 }
@@ -48,7 +55,7 @@ export function withClockAddon(form: ClockGameForm, on: boolean, stack: string):
 export const gameFormCount = (form: ClockGameForm) => newGamePlayers(form.picked, form.guests, form.picked, () => '').length
 
 // Играют на деньги: есть бай-ин или аддон — тогда нужны и призы
-export const forMoney = (form: ClockGameForm) => wholeField(form.buyIn) !== 0 || form.addon
+export const forMoney = (form: ClockMoneyForm) => wholeField(form.buyIn) !== 0 || form.addon
 
 // Почему блок не годится; null — всё верно
 export function gameFormError(form: ClockGameForm): string | null {
@@ -72,11 +79,41 @@ export function gameOf(
   return { ok: true, game: { id: makeId(), ...r.money, players, events: [] } }
 }
 
-function moneyOf(form: ClockGameForm, stack: number): { ok: true; money: ClockMoney } | { ok: false; error: string } {
+// «Исправить условия» у идущих часов (#439): форма — из того, на что играют
+export function moneyForm(game: ClockGame): ClockMoneyForm {
+  const { buyIn, rebuyLevels, addon, prizes } = game
+  return {
+    buyIn: String(buyIn),
+    rebuy: rebuyLevels > 0,
+    rebuyLevels: rebuyLevels > 0 ? String(rebuyLevels) : REBUY_LEVELS_DEFAULT,
+    addon: addon !== null,
+    addonPrice: addon ? String(addon.price) : '',
+    addonChips: addon ? String(addon.chips) : '',
+    prizesOwn: prizes !== null,
+    prizes: (prizes ?? defaultPrizes(game.players.length)).map(String),
+  }
+}
+
+// Тот же блок на исправленных условиях: проверки — те же, что до «Начать», и взятое не выключить
+export function fixMoney(game: ClockGame, form: ClockMoneyForm, stack: number): { ok: true; game: ClockGame } | { ok: false; error: string } {
+  const r = termsOf(form, stack, game.players.length)
+  if (!r.ok) return r
+  const error = takenError(game, r.money)
+  return error === null ? { ok: true, game: withMoney(game, r.money) } : { ok: false, error }
+}
+
+type MoneyResult = { ok: true; money: ClockMoney } | { ok: false; error: string }
+
+function moneyOf(form: ClockGameForm, stack: number): MoneyResult {
   const count = gameFormCount(form)
   if (count < PLAYERS_MIN || count > PLAYERS_MAX) {
     return { ok: false, error: `Кто играет — от ${PLAYERS_MIN} до ${PLAYERS_MAX} человек, сейчас ${count}` }
   }
+  return termsOf(form, stack, count)
+}
+
+// count — сколько играют: призовых мест не больше
+function termsOf(form: ClockMoneyForm, stack: number, count: number): MoneyResult {
   const money: ClockMoney = {
     buyIn: wholeField(form.buyIn),
     stack,
