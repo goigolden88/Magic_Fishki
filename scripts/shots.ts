@@ -3302,8 +3302,8 @@ async function discardOnly(cdp: Cdp): Promise<void> {
 // «сменил 2» и «не менял» (09x-obmen-chuzhoy); ва-банк — «Обмен 2 из 3» (09x-obmen-va-bank); торги после обмена
 // (09x-obmen-posle) и «Ход раздачи» (09x-obmen-hod), он же без «Мои карты всегда открыты» — свой обмен без карт
 // (09x-obmen-hod-zakryt, #427); раздача из истории (09x-obmen-istoriya). Банк круга до первого хода (09x-obmen-novyy-krug),
-// слова кругов в «Отборе» — одна игра (09x-obmen-otbor) и вместе с холдемом (09x-otbor-raznye-igry), #441. Замер —
-// pickFit, noBoardFit, места (drawSeatsFit) и кнопки «Отбора» (choicesFit)
+// слова кругов в «Отборе» — одна игра (09x-obmen-otbor) и вместе с холдемом (09x-otbor-raznye-igry), #441. Знак «стол ждёт
+// вас» (#442) — в мой черёд один, в чужой — ни одного. Замер — pickFit, noBoardFit, места (drawSeatsFit) и кнопки «Отбора» (choicesFit)
 async function drawOnly(cdp: Cdp): Promise<void> {
   for (const size of SIZES) {
     console.log(`Обмен карт, ${size.width} × ${size.height}`)
@@ -3316,7 +3316,13 @@ async function drawOnly(cdp: Cdp): Promise<void> {
       await d.waitText('Войти по ссылке')
       await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', '${faceUp ? 'on' : ''}'), true)`)
       await d.eval(`(${fakeRoomSocket.toString()})({ ...${JSON.stringify(table)}, cardPick: ${live} }, ${JSON.stringify(hands)}), true`)
+      await d.eval(`(window.__buzz = 0, navigator.vibrate = () => { window.__buzz++; return true }, true)`)
       await d.goto(`#/poker/${SHOW_CODE}`)
+    }
+    // Знак «стол ждёт вас» (#442) — по вибрации: сколько раз за это время, пока отсчёт идёт и экран перерисовывается
+    const signaled = async (want: number) => {
+      const got = await d.eval<number>('window.__buzz')
+      if (got !== want) throw new Error(`знаков «стол ждёт вас» — ${got}, а не ${want}`)
     }
     const fits = async (dock: string) => {
       await pickFit(d, dock)
@@ -3342,6 +3348,7 @@ async function drawOnly(cdp: Cdp): Promise<void> {
         return { sent: window.__picks, off: document.querySelector('.pick-dock .big.primary').disabled }
       })()`)
       if (r.sent.length !== 1 || r.sent[0].cards.join() !== '3,4' || r.sent[0].draw !== 1 || !r.off) throw new Error(`ответ обмена ушёл не один раз или не тот: ${JSON.stringify(r)}`)
+      await signaled(1)
     })
     await screen('Комната: чужой обмен', size, async () => {
       await open('other')
@@ -3353,6 +3360,7 @@ async function drawOnly(cdp: Cdp): Promise<void> {
       })`)
       if (seats.turn.join() !== 'Александра' || seats.marks.join() !== 'не менял,сменил 1,сменил 2') throw new Error(`места при обмене: ${JSON.stringify(seats)}`)
       await fits('.table-dock .wait-strip')
+      await signaled(0)
       await d.tableShot('09x-obmen-chuzhoy')
     })
     await screen('Комната: обмен при ва-банке', size, async () => {
@@ -6277,6 +6285,7 @@ async function choicesOnly(cdp: Cdp): Promise<void> {
       await d.click('Выбрать вид стола')
       await d.waitText('Колода')
       await choicesFit(d, 'Вид стола')
+      await d.waitText('или стол ждёт вашего выбора') // подпись «Звук „Ваш ход“» (#442)
       await d.shot('08-vid-stola')
     })
     await playStep(d)

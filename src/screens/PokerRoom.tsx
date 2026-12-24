@@ -48,6 +48,7 @@ import {
   liveHandView,
   myTurnMark,
   pauseNote,
+  signalMark,
   tableView,
   toggleWinner,
   wholeHandName,
@@ -383,12 +384,13 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
     return () => document.removeEventListener('pointerdown', unlockSound)
   }, [])
 
-  // Мой ход начался — знак: звук (если не выключен на этом устройстве) и вибрация; раз на ход
-  const mark = myTurnMark(table, me)
+  // Стол начал ждать меня — мой ход или мой выбор со сроком (#442) — знак: звук (если не выключен на этом устройстве)
+  // и вибрация; раз на каждое ожидание
+  const signal = signalMark(table, me)
   useEffect(() => {
-    if (mark !== null && mark !== signaled.current) signalTurn(loadTurnSound())
-    signaled.current = mark
-  }, [mark])
+    if (signal !== null && signal !== signaled.current) signalTurn(loadTurnSound())
+    signaled.current = signal
+  }, [signal])
 
   // История раздач (#113) — у сервера: взять при входе, и заново, когда окончилась раздача, кто-то «Показал»
   // или вернулась связь. Без связи не просим: в карточке — «нет связи», стол работает дальше.
@@ -441,7 +443,7 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
   const host = serverHost(room.server) // не постоянный сервер (#83) — мелкой строкой под строкой стола
 
   // Ход заранее (#115, общий с ботами — PreActions.tsx): без связи ждёт её
-  const { pre, autoMove, toggle } = usePreAction(v, mark, room.online, (action) => room.send({ type: 'act', action }))
+  const { pre, autoMove, toggle } = usePreAction(v, myTurnMark(table, me), room.online, (action) => room.send({ type: 'act', action }))
 
   // Вид стола (#77) — классом на обёртке: сукно и рубашки своих и чужих карт; свой выбор телефона — поверх (Р-61).
   // Колонка (#97): стол — на весь первый экран, под ним листается остальное, панель хода — внизу.

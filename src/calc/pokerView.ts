@@ -51,7 +51,8 @@ import { isOwnGameId } from '../poker/ownGame'
 import { limitText } from './ownGameForm'
 import { drawMark, drawRoundLabel, drawsOf, drawStageLabel } from './drawView'
 import { BOARD_AT, boardAtOf, handText, heroCards, noNewCards, streetOpen } from './handText'
-import { boardTag, gameBoards, runBoards, type RunBoardView } from './pokerRuns'
+import { boardTag, gameBoards, runBoards, runView, type RunBoardView } from './pokerRuns'
+import { pickView } from './pokerPick'
 import { MUCK_DECIDING_NOTE, muckDeciding } from './pokerMuck'
 import { handReveals, recordReveals, streetMoves, type RevealSource } from './pokerFlip'
 import { handDealt, recordDealt, showedOwn, type StreetDealt } from './studStreets'
@@ -787,12 +788,27 @@ export function clockText(ms: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
-// Знак «ваш ход»: метка моего хода (раздача и номер хода в ней); не мой ход — null.
-// Экран подаёт звук и вибрацию, когда метка сменилась на новую — один раз на ход
+// Метка моего хода (раздача и номер хода в ней); не мой ход — null. По ней — ход заранее (usePreAction) и знак (signalMark)
 export function myTurnMark(table: TableState, meId: string): string | null {
   const hand = table.hand
   if (!hand || hand.stage === 'showdown' || hand.toAct === -1 || hand.seats[hand.toAct].id !== meId) return null
   return `${hand.number}-${hand.log.length}`
+}
+
+// Метка знака «стол ждёт вас» (#442, Р-162): мой ход или мой выбор со сроком — обмен, сброс, открытие карт, прогон, сделка;
+// ответил или ждут не меня — null. Экран подаёт звук и вибрацию, когда метка сменилась на новую, — один раз на каждое
+// ожидание. От времени, чужих ответов и связи метка не зависит. Отошедшего в турнире пауза карт не ждёт (pickWaiting)
+export function signalMark(table: TableState, meId: string): string | null {
+  const turn = myTurnMark(table, meId)
+  if (turn !== null) return turn
+  const pick = pickView(table, meId, 0)
+  const away = table.settings.format === 'tournament' && table.players.some((p) => p.id === meId && p.sittingOut)
+  if (pick?.canChoose && !away) return `pick-${pick.key}`
+  const runs = runView(table, meId, 0)
+  if (runs?.canChoose && runs.answer === null) return `runs-${table.runVote?.hand}`
+  const deal = table.dealVote
+  if (deal && deal.players.includes(meId) && !Object.hasOwn(deal.answers, meId)) return `deal-${deal.deadline}`
+  return null
 }
 
 // Целых секунд до срока, с округлением вверх: «1» до последнего мгновения; прошёл — 0
