@@ -10,7 +10,8 @@ import { roomEvening, savedHands } from './evenings'
 import { handText } from './handText'
 import { historyHandView, historyList, lastHandRecord, tableView } from './pokerView'
 import { runView } from './pokerRuns'
-import { gameHasBoards, roomSettings, ROOM_DEFAULTS, RUNS_BOARDS_NOTE, runsText } from './quickRoom'
+import { OWN_PRESETS, ownGameOf } from './ownGameForm'
+import { gameHasBoards, gameNoBoard, roomSettings, ROOM_DEFAULTS, RUNS_BOARDS_NOTE, RUNS_NO_BOARD_NOTE, runsText } from './quickRoom'
 import type { OwnGame } from '../poker/ownGame'
 
 const RUNS: Partial<Settings> = { cards: 'phones', maxRuns: 2 }
@@ -57,6 +58,15 @@ describe('выбор на экране', () => {
     expect(gameHasBoards(two.id, [two])).toBe(true)
     expect(gameHasBoards('holdem', [two])).toBe(false)
     expect(RUNS_BOARDS_NOTE).toBe('В игре с несколькими бордами прогона нет.')
+    // Без общих карт (#441): стад, дро, «Пять карт», бадуги — прогона тоже нет
+    for (const name of ['7-Card Stud', 'Razz', '5-Card Draw', '2-7 Triple Draw', 'Пять карт', 'Badugi']) {
+      const dry = ownGameOf(OWN_PRESETS.find((p) => p.form.name === name)!.form, 'own-dry')
+      expect(runsText({ cards: 'phones', maxRuns: 2, games: [dry, two], game: dry.id }), name).toBeNull()
+      expect(runsText({ cards: 'phones', maxRuns: 2, games: [dry, two], game: 'holdem' }), name).toBe('прогон до двух раз')
+      expect(gameNoBoard(dry.id, [dry]), name).toBe(true)
+    }
+    expect(['holdem' as const, two.id, 'own-gone' as const].map((id) => gameNoBoard(id, [two]))).toEqual([false, false, false])
+    expect(RUNS_NO_BOARD_NOTE).toBe('В игре без общих карт прогона нет.')
     const base = { ...ROOM_DEFAULTS, startingStack: 1000 }
     expect(roomSettings({ ...base, maxRuns: 3 }).maxRuns).toBe(3)
     expect('maxRuns' in roomSettings({ ...base, maxRuns: 1 })).toBe(false)

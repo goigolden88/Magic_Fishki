@@ -4,17 +4,19 @@
 // в хранилище, копию и синхронизацию не идёт; в записи раздачи нового поля нет — всё считается по ней.
 // Чего у записи нет (меня нет в раздаче, итог неизвестен, живые карты — нет стола и вскрытия), то отбор
 // по этому признаку раздачу не берёт; остальные признаки работают
-import { HOLDEM_STREETS, type Street } from '../poker/hand'
+import { noBoardGame, type GameDef } from '../poker/game'
+import { ALL_STREETS, HOLDEM_STREETS, type Street } from '../poker/hand'
 import type { HistoryHand } from '../poker/history'
 import type { SavedHand } from './evenings'
 import { boardAtOf, streetOpen } from './handText'
 import { handClass } from './botRanges'
 import { classIndex, parseRange } from './rangeText'
-import { historyList, type HistoryItem } from './pokerView'
+import { historyList, STAGE_LABELS, streetLabel, type HistoryItem } from './pokerView'
 
 // Строка списка и признаки отбора: банк — всё, что разыграно (сумма банков); улица — до какой дошла
-// (по картам стола; живые карты — null); вскрытие — дошёл ли кто-то до него (живые карты — null)
-export type HistoryRow = HistoryItem & { pot: number; street: Street | null; showdown: boolean | null }
+// (по картам стола; живые карты — null); вскрытие — дошёл ли кто-то до него (живые карты — null); game — описание игры
+// раздачи: по нему слова улиц (streetPick); записи нет — null
+export type HistoryRow = HistoryItem & { pot: number; street: Street | null; showdown: boolean | null; game: GameDef | null }
 
 export type HistorySort = 'new' | 'old' | 'won' | 'lost' | 'pot'
 
@@ -70,6 +72,7 @@ export function historyRows(hands: SavedHand[]): HistoryRow[] {
       pot: (h?.pots ?? []).reduce((sum, p) => sum + p.amount, 0),
       street: h ? streetOf(h) : null,
       showdown: record ? Object.keys(record.hands ?? {}).length > 0 : null,
+      game: record?.game ?? null,
     }
   })
 }
@@ -91,6 +94,23 @@ export function pickOptions(rows: HistoryRow[]): PickOptions {
     ...(rows.some((r) => r.street === 'fifth') ? { fifth: true as const } : {}),
     showdown: rows.some((r) => r.showdown !== null),
   }
+}
+
+// Кнопки «Дошла до улицы» (#441, Р-161): ключ — номер круга (имя улицы), слова — streetLabel. В списке раздачи одной игры
+// без общих карт (дро, стад, «Пять карт») — её круги её словами: «До обмена», «3-я улица», «Первый круг». Иначе — слова
+// холдема, «Пятый круг» — только если до него доходили; note — под ними, когда в смеси есть и игра без общих карт.
+// Раздачи без записи (живые карты) не считаются: улицы у них нет
+export const STREETS_MIXED_NOTE = 'В дро и стаде — круг с тем же номером'
+
+export function streetPick(rows: HistoryRow[]): { items: [Street, string][]; note: string | null } {
+  const games = rows.flatMap((r) => (r.street === null ? [] : [r.game]))
+  const kinds = new Map(games.map((g) => [JSON.stringify([g?.id, g?.rounds]), g]))
+  const [first] = kinds.values()
+  if (kinds.size === 1 && first && noBoardGame(first)) {
+    return { items: first.rounds.map((r) => [r.street, streetLabel(r.street, first)]), note: null }
+  }
+  const streets = pickOptions(rows).fifth ? ALL_STREETS : HOLDEM_STREETS
+  return { items: streets.map((s) => [s, STAGE_LABELS[s]]), note: games.some(noBoardGame) ? STREETS_MIXED_NOTE : null }
 }
 
 // Выбрано что-то, кроме обычного вида (новые сверху, без отбора)

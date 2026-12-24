@@ -26,6 +26,7 @@ import {
   programFullNote,
   programGoneNote,
   programHasBoards,
+  programHasNoBoard,
   programName,
   programOf,
   programOptions,
@@ -40,7 +41,9 @@ import {
   choiceLimit,
   GAME_CHOICES,
   gameHasBoards,
+  gameNoBoard,
   RUNS_BOARDS_NOTE,
+  RUNS_NO_BOARD_NOTE,
   gameNote,
   limitChoices,
   MAX_RUNS_CHOICES,
@@ -228,6 +231,7 @@ export function RoomFields(props: { form: RoomForm; players: number; own: OwnGam
         <RunsFields
           max={form.maxRuns}
           boards={program ? programHasBoards(programRows(form.program.games, own)) : gameHasBoards(variant.game, own)}
+          noBoard={program ? programHasNoBoard(programRows(form.program.games, own)) : gameNoBoard(variant.game, own)}
           onChange={(maxRuns) => set({ maxRuns })}
         />
       )}
@@ -615,8 +619,9 @@ function MixFields({ mix, program, onChange }: { mix: MixShare | null; program: 
 }
 
 // «Прогнать несколько раз» (#167, Р-58): нет / до двух / до трёх; в кэше и в турнире. boards — выбрана своя игра
-// с несколькими бордами (#337): подпись, что в ней прогона нет (в «Миксе» другие игры прогоняются)
-function RunsFields({ max, boards, onChange }: { max: MaxRuns; boards: boolean; onChange: (m: MaxRuns) => void }) {
+// с несколькими бордами (#337), noBoard — без общих карт (#441): подпись, что в ней прогона нет (в «Миксе» и в программе
+// другие игры прогоняются; в наборе программы есть и та, и другая — обе подписи)
+function RunsFields({ max, boards, noBoard, onChange }: { max: MaxRuns; boards: boolean; noBoard: boolean; onChange: (m: MaxRuns) => void }) {
   return (
     <fieldset className="players-pick">
       <legend className="muted">Прогнать несколько раз</legend>
@@ -640,6 +645,7 @@ function RunsFields({ max, boards, onChange }: { max: MaxRuns; boards: boolean; 
         </p>
       )}
       {boards && <p className="muted">{RUNS_BOARDS_NOTE}</p>}
+      {noBoard && <p className="muted">{RUNS_NO_BOARD_NOTE}</p>}
     </fieldset>
   )
 }

@@ -1776,6 +1776,7 @@ async function ownStudKindOnly(cdp: Cdp): Promise<void> {
       await d.click('На телефонах')
       await d.click('7-Card Stud')
       await d.waitText('За столом не больше 7 — из-за „7-Card Stud“')
+      await d.waitText('В игре без общих карт прогона нет.') // #441: под «Прогнать несколько раз»
       await choicesFit(d, 'Новая комната: стад')
       await noSideScroll(d, 'main')
       await d.shot('03s-komnata-stad')
@@ -3300,8 +3301,9 @@ async function discardOnly(cdp: Cdp): Promise<void> {
 // «Сменить 2 карты» (09x-obmen-moy), второе касание ничего не шлёт; чужой черёд — «Александра меняет карты», у ответивших
 // «сменил 2» и «не менял» (09x-obmen-chuzhoy); ва-банк — «Обмен 2 из 3» (09x-obmen-va-bank); торги после обмена
 // (09x-obmen-posle) и «Ход раздачи» (09x-obmen-hod), он же без «Мои карты всегда открыты» — свой обмен без карт
-// (09x-obmen-hod-zakryt, #427); раздача из истории (09x-obmen-istoriya). Замер — pickFit, noBoardFit
-// и места (drawSeatsFit)
+// (09x-obmen-hod-zakryt, #427); раздача из истории (09x-obmen-istoriya). Банк круга до первого хода (09x-obmen-novyy-krug),
+// слова кругов в «Отборе» — одна игра (09x-obmen-otbor) и вместе с холдемом (09x-otbor-raznye-igry), #441. Замер —
+// pickFit, noBoardFit, места (drawSeatsFit) и кнопки «Отбора» (choicesFit)
 async function drawOnly(cdp: Cdp): Promise<void> {
   for (const size of SIZES) {
     console.log(`Обмен карт, ${size.width} × ${size.height}`)
@@ -3402,14 +3404,33 @@ async function drawOnly(cdp: Cdp): Promise<void> {
       await sleep(300)
       await d.shot('09x-obmen-istoriya', false)
     })
+    // #441: банк нового круга до первого хода; прогона над столом нет, хотя у стола он «до двух»; слова кругов в «Отборе»
+    await screen('Комната: круг после обмена только открылся', size, async () => {
+      await openRoom(d, (await drawTable('fresh')).table)
+      await d.waitText('После 1-го обмена')
+      await sleep(1500)
+      if (await d.eval<boolean>(`document.body.innerText.includes('прогон до')`)) throw new Error('над столом дро — «прогон до …»')
+      await freshRoundPot(d, 'После 1-го обмена', '60', '6 ББ', '09x-obmen-novyy-krug')
+    })
+    const ended = await drawTable('ended')
+    await screen('История: «Отбор» в дро', size, async () => {
+      await openRoom(d, ended.table, ended.hands)
+      await streetWords(d, ['До обмена', 'После 1-го обмена', 'После 2-го обмена', 'После 3-го обмена'], null, '09x-obmen-otbor')
+    })
+    await screen('История: «Отбор», дро и холдем вместе', size, async () => {
+      const holdem = (await handLogTable('end')).hand
+      await openRoom(d, ended.table, [...ended.hands, { ...holdem, number: 2 }])
+      await streetWords(d, ['Префлоп', 'Флоп', 'Тёрн', 'Ривер'], 'В дро и стаде — круг с тем же номером', '09x-otbor-raznye-igry')
+    })
   }
 }
 
-type DrawPhase = 'mine' | 'other' | 'allIn' | 'after' | 'ended'
+type DrawPhase = 'mine' | 'other' | 'allIn' | 'after' | 'ended' | 'fresh'
 
 // Комната своей игры «Тройной обмен» (три обмена), шестеро, вид моего телефона; кнопка — Аня, меняют по кругу с Веры, я —
 // второй. mine — мой черёд первого обмена; other — черёд Александры; allIn — все ва-банк, мой черёд второго обмена;
-// after — торги после первого обмена, мой ход; ended — доиграна до вскрытия (hands — история раздач моего телефона)
+// after — торги после первого обмена, мой ход; fresh (#441) — они же, ходов ещё нет; ended — доиграна до вскрытия (hands —
+// история раздач моего телефона). У стола — «прогнать до двух раз»: в дро он не действует
 async function drawTable(phase: DrawPhase): Promise<{ table: Record<string, unknown>; hands: unknown[] }> {
   const load = async (file: string) =>
     (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
@@ -3420,7 +3441,7 @@ async function drawTable(phase: DrawPhase): Promise<{ table: Record<string, unkn
   const { PROTOCOL_VERSION } = await load('protocol.ts')
   const now = Date.now()
   const game = { id: 'own-draw', name: 'Тройной обмен', hole: 5, fromHand: 'any', deck: 52, order: 'standard', board: [0, 0, 0], limit: 'nolimit', draw: 3 }
-  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off', games: [game], game: game.id }
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off', maxRuns: 2, games: [game], game: game.id }
   const created = table.createTable('host', 'Аня', settings, now)
   if (!created.ok) throw new Error(created.error)
   let state = created.state
@@ -3446,6 +3467,7 @@ async function drawTable(phase: DrawPhase): Promise<{ table: Record<string, unkn
     if (phase === 'mine') return turn === 'me'
     if (phase === 'other') return turn === 'sasha'
     if (phase === 'allIn') return turn === 'me' && state.cardPick.draw === 2
+    if (phase === 'fresh') return state.hand?.stage === 'flop'
     if (phase === 'after') return state.hand?.stage === 'flop' && state.hand.seats[state.hand.toAct]?.id === 'me'
     return state.hand === null
   }
@@ -4937,9 +4959,10 @@ async function fifthTable(rules5: Record<string, unknown>, ended: boolean): Prom
 // npm run shots -- stad (#395): стад на семь мест в комнате, вторая раздача (HUD у мест уже есть), ставка на улице, у
 // Александры ва-банк. Семь карт: первая улица (09z-stad-3), последняя, мой ход (09z-stad-7), она же «как сидим»
 // (09z-stad-7-sidim), вскрытие всех семерых (09z-stad-vskrytie); пять карт: последняя улица (09z-stad5-5) и вскрытие
-// (09z-stad5-vskrytie). Замер — studFit. На телефоне — ещё окно 360 × 640, самое тесное
+// (09z-stad5-vskrytie). Замер — studFit. На телефоне — ещё окно 360 × 640, самое тесное. Банк улицы до первого хода
+// (09z-stad-novaya-ulitsa) и улицы в «Отборе» (09z-stad-otbor), #441
 const STUD_SIZES: Size[] = [{ name: '360', width: 360, height: 640 }, ...SIZES]
-type StudPhase = 'first' | 'last' | 'ended'
+type StudPhase = 'first' | 'second' | 'last' | 'ended'
 const STUD_SCREENS: { file: string; cards: 5 | 7; phase: StudPhase; text: string; seated?: true }[] = [
   { file: '09z-stad-3', cards: 7, phase: 'first', text: '3-я улица' },
   { file: '09z-stad-7', cards: 7, phase: 'last', text: '7-я улица' },
@@ -4974,6 +4997,23 @@ async function studOnly(cdp: Cdp): Promise<void> {
     }
   }
   if (bad.length > 0) throw new Error(`стол стада не помещается:\n${bad.join('\n')}`)
+  // #441: банк новой улицы до первого хода; прогона над столом нет, хотя у стола он «до двух»; слова улиц в «Отборе»
+  for (const size of SIZES) {
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Комната: 4-я улица только открылась', size, async () => {
+      await openRoom(d, (await studTable(7, 'second')).table)
+      await d.waitText('4-я улица')
+      await sleep(1800)
+      if (await d.eval<boolean>(`document.body.innerText.includes('прогон до')`)) throw new Error('над столом стада — «прогон до …»')
+      await freshRoundPot(d, '4-я улица', '70', '7 ББ', '09z-stad-novaya-ulitsa')
+    })
+    await screen('История: «Отбор» в стаде', size, async () => {
+      const { table, hands } = await studTable(7, 'ended')
+      await openRoom(d, table, hands)
+      await streetWords(d, ['3-я улица', '4-я улица', '5-я улица', '6-я улица', '7-я улица'], null, '09z-stad-otbor')
+    })
+  }
 }
 
 // Стол стада (#395): у каждого из семи мест ровно total карт в порядке сдачи; места не наезжают друг на друга, на надписи
@@ -5057,14 +5097,14 @@ async function studTable(cards: 5 | 7, phase: StudPhase, folds = false): Promise
   const { PROTOCOL_VERSION } = await load('protocol.ts')
   const now = Date.now()
   const game = { id: 'own-stud', name: `Стад ${cards}`, hole: cards, up: 4, fromHand: 'any', deck: 52, order: 'standard', board: cards === 7 ? [0, 0, 0, 0] : [0, 0, 0], limit: 'nolimit', stud: cards }
-  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 7, cards: 'phones', autoStart: 'off', publicHud: true, games: [game], game: game.id }
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 7, cards: 'phones', autoStart: 'off', maxRuns: 2, publicHud: true, games: [game], game: game.id }
   const created = table.createTable('me', 'Борис', settings, now)
   if (!created.ok) throw new Error(created.error)
   let state = created.state
   const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
     const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
     if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
-    hand = history.finishedHand(state, r.state) ?? hand
+    hand =history.finishedHand(state, r.state) ?? hand
     state = r.state
   }
   const people = [['vera', 'Вера'], ['kostya', 'Константин'], ['sasha', 'Александра'], ['gosha', 'Гоша'], ['vlad', 'Владислав'], ['lena', 'Лена']]
@@ -5082,7 +5122,8 @@ async function studTable(cards: 5 | 7, phase: StudPhase, folds = false): Promise
   send('me', { type: 'start' }, deck())
   const rounds = state.hand.cards.game.rounds.map((r: { street: string }) => r.street)
   const mine = () => state.hand?.seats[state.hand.toAct]?.id === 'me'
-  const done = () => (phase === 'ended' ? state.hand === null : mine() && state.hand.stage === (phase === 'first' ? rounds[0] : rounds.at(-1)))
+  // second (#441) — вторая улица только открылась, ходов на ней нет
+  const done = () => (phase === 'ended' ? state.hand === null : phase === 'second' ? state.hand?.stage === rounds[1] : mine() && state.hand.stage === (phase === 'first' ? rounds[0] : rounds.at(-1)))
   for (let i = 0; i < 120 && state.hand && !done(); i++) {
     const { stage, currentBet, seats, toAct } = state.hand
     const seat = seats[toAct]
@@ -5526,15 +5567,63 @@ async function studDealtFit(d: Device, what: string, counts: number[]): Promise<
   if (bad.length > 0) throw new Error(`карты по улицам не помещаются:\n${bad.join('\n')}`)
 }
 
+// Войти в комнату SHOW_CODE готовым столом table (вид моего телефона) с историей hands — соединение подменено
+async function openRoom(d: Device, table: unknown, hands: unknown[] = []): Promise<void> {
+  await d.goto('#/poker')
+  await d.waitText('Войти по ссылке')
+  await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), localStorage.setItem('fishki.poker.open', 'on'), true)`)
+  await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(table)}, ${JSON.stringify(hands)}), true`)
+  await d.goto(`#/poker/${SHOW_CODE}`)
+}
+
+// Круг только что открылся, ходов на нём нет (#441): касание банка — последняя улица «Хода раздачи» — label, и банк на ней
+// верен сразу: pot — в фишках, bb — «в ББ». Снимок — в фишках
+async function freshRoundPot(d: Device, label: string, pot: string, bb: string, file: string): Promise<void> {
+  await d.eval(`(document.querySelector('button.pot-total').click(), true)`)
+  await d.waitFor('.log-pop .history-street')
+  const head = () => d.eval<string>(`[...document.querySelectorAll('.log-pop .history-street')].at(-1).querySelector('.run-row').innerText.replace(/\\s+/g, ' ')`)
+  const check = async (want: string) => {
+    const text = await head()
+    if (!text.startsWith(label) || !text.endsWith(`банк ${want}`)) throw new Error(`новый круг — «${text}», а не «${label} … банк ${want}»`)
+  }
+  await check(pot)
+  await noSideScroll(d, '.log-pop')
+  await d.shot(file, false)
+  await d.click('в ББ')
+  await check(bb)
+  await d.click('в фишках')
+}
+
+// «Отбор» истории в комнате (#441): слова кругов в «Дошла до улицы» — words, строка под ними — note или её нет; кнопки — в
+// размер (choicesFit, и на 320 px)
+async function streetWords(d: Device, words: string[], note: string | null, file: string): Promise<void> {
+  await d.waitText('Прошлая раздача')
+  await d.click('История раздач')
+  await d.waitFor('.history-hand')
+  await d.click('Отбор')
+  await d.waitText('Дошла до улицы')
+  const r = await d.eval<{ words: string[]; note: string | null }>(`(() => {
+    const row = [...document.querySelectorAll('.history-pick-body fieldset')].find((f) => f.querySelector('legend').innerText.trim() === 'Дошла до улицы')
+    return { words: [...row.querySelectorAll('button')].map((b) => b.innerText.trim()), note: row.querySelector('p')?.innerText ?? null }
+  })()`)
+  if (r.words.join() !== ['Все', ...words].join() || r.note !== note) throw new Error(`«Дошла до улицы»: ${JSON.stringify(r)}`)
+  await choicesFit(d, `«Отбор»: ${words[0]}`, '.history-pick-body .amounts')
+  await noSideScroll(d, '.history-pick-body')
+  await d.eval(`([...document.querySelectorAll('.history-pick-body legend')].find((x) => x.innerText.trim() === 'Дошла до улицы').parentElement.scrollIntoView({ block: 'center' }), true)`)
+  await sleep(300)
+  await d.shot(file, false)
+}
+
 // npm run shots -- hod: «Ход раздачи» по касанию банка (#258) — стол против ботов на тёрне, мой ход: префлоп, флоп
-// и тёрн с ходами; на телефоне и ноутбуке. Стол собирают правила стола (как openCardsTable), колода — всякий раз одна
+// и тёрн с ходами; на телефоне и ноутбуке. Стол собирают правила стола (как openCardsTable), колода — всякий раз одна.
+// Ещё (#441) — комната, флоп только открылся: банк круга до первого хода (15b-hod-novyy-krug)
 async function handLogOnly(cdp: Cdp): Promise<void> {
   for (const size of SIZES.slice(0, 2)) {
     console.log(`Ход раздачи, ${size.width} × ${size.height}`)
     const d = await Device.open(cdp, size)
     await screen('Против ботов, ход раздачи', size, async () => {
       await themeOnly(d)
-      const text = await handLogTable()
+      const { text } = await handLogTable()
       await d.goto('#/poker')
       await d.waitText('Войти по ссылке')
       await d.eval(`(localStorage.setItem('fishki.poker.bots', ${JSON.stringify(text)}), true)`)
@@ -5550,6 +5639,12 @@ async function handLogOnly(cdp: Cdp): Promise<void> {
       // Esc закрывает, стол на месте
       await d.eval(`(document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })), true)`)
       await waitGone(d, 'Ход раздачи 1')
+    })
+    await screen('Комната: ход раздачи, флоп только открылся', size, async () => {
+      await openRoom(d, (await handLogTable('flop')).view)
+      await d.waitText('Флоп')
+      await sleep(1500) // карты долетели
+      await freshRoundPot(d, 'Флоп', '120', '12 ББ', '15b-hod-novyy-krug')
     })
   }
 }
@@ -6065,21 +6160,26 @@ async function reportEvening(): Promise<{ bots: string; records: unknown[] }> {
 }
 
 // Стол против ботов (BotTable строкой) на тёрне в мой ход: до флопа бот повышает до 30, остальные уравнивают;
-// на флопе первый бот ставит 40, остальные уравнивают; на тёрне первый бот чекает, следующий ставит 60
-async function handLogTable(): Promise<string> {
+// на флопе первый бот ставит 40, остальные уравнивают; на тёрне первый бот чекает, следующий ставит 60.
+// stop: flop (#441) — флоп только открылся, ходов на нём нет; end — раздача доиграна, hand — её запись в истории.
+// text — стол против ботов, view — он же видом моего телефона, для комнаты
+async function handLogTable(stop: 'turn' | 'flop' | 'end' = 'turn'): Promise<{ text: string; view: unknown; hand: Record<string, unknown> | null }> {
   const load = async (file: string) =>
     (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
   const table = await load('table.ts')
   const rules = await load('game.ts')
   const { PROTOCOL_VERSION } = await load('protocol.ts')
   const now = Date.now()
+  const history = await load('history.ts')
   const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 4, cards: 'phones', autoStart: 'off' }
   const created = table.createTable('me', 'Вы', settings, now)
   if (!created.ok) throw new Error(created.error)
   let state = created.state
+  let last: unknown = null
   const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
     const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
     if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    last = history.finishedHand(state, r.state) ?? last
     state = r.state
   }
   ;['Бот Север', 'Бот Юг', 'Бот Запад'].forEach((name, i) => send(`bot${i + 1}`, { type: 'sit', name }))
@@ -6094,15 +6194,18 @@ async function handLogTable(): Promise<string> {
     const hand = state.hand
     const seat = hand.seats[hand.toAct]
     const onStreet = hand.log.filter((e: { street: string; type: string }) => e.street === hand.stage && e.type !== 'ante')
-    if (hand.stage === 'turn' && seat.id === 'me' && onStreet.length > 0) break
+    if (stop === 'flop' && hand.stage === 'flop') break
+    if (stop === 'turn' && hand.stage === 'turn' && seat.id === 'me' && onStreet.length > 0) break
     const facing = seat.bet < hand.currentBet
-    // Бот открывает торги улицы (на тёрне — вторым: первый чекает)
-    const opens = seat.id !== 'me' && hand.currentBet <= (hand.stage === 'preflop' ? 10 : 0) && (hand.stage !== 'turn' || onStreet.length > 0)
+    // Бот открывает торги улицы (на тёрне — вторым: первый чекает); на ривере — чеки
+    const opens = seat.id !== 'me' && bets[hand.stage] !== undefined && hand.currentBet <= (hand.stage === 'preflop' ? 10 : 0) && (hand.stage !== 'turn' || onStreet.length > 0)
     const action = opens ? { type: 'raise', to: bets[hand.stage] } : { type: facing ? 'call' : 'check' }
     send(seat.id, { type: 'act', action })
   }
-  if (state.hand?.stage !== 'turn' || state.hand.seats[state.hand.toAct].id !== 'me') throw new Error('не дошёл мой ход на тёрне')
-  return JSON.stringify({ id: 'shots-hod', table: state, meId: 'me', level: 'amateur', open: false, showStyles: true, autoFinish: false, hudAll: false, history: [] })
+  if (stop === 'turn' && (state.hand?.stage !== 'turn' || state.hand.seats[state.hand.toAct].id !== 'me')) throw new Error('не дошёл мой ход на тёрне')
+  if (stop === 'flop' ? state.hand?.stage !== 'flop' : stop === 'end' && !last) throw new Error(`раздача не дошла до «${stop}»`)
+  const text = JSON.stringify({ id: 'shots-hod', table: state, meId: 'me', level: 'amateur', open: false, showStyles: true, autoFinish: false, hudAll: false, history: [] })
+  return { text, view: table.viewFor(state, 'me'), hand: last ? history.handFor(last, 'me') : null }
 }
 
 // Кнопка «Запаса времени» (#223): те же надписи «30 с», «60 с» есть и у «Времени на ход» — ищем в своём ряду
@@ -7098,6 +7201,8 @@ async function historyStep(d: Device): Promise<void> {
     await d.waitText('Сортировка')
     await d.click('Старые')
     await d.waitText('Найдено')
+    await d.waitText('Префлоп')
+    await choicesFit(d, '«Отбор»', '.history-pick-body .amounts')
     await d.shot('03h1-istoriya-otbor')
     await d.click('Отбор')
     await d.eval(`document.querySelector('.history-hand').click()`)

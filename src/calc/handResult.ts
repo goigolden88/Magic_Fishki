@@ -50,8 +50,8 @@ function blindsOf(h: HistoryHand, fallback: Blinds | null): Blinds | null {
 }
 
 // Деньги раздачи: сколько каждый вложил (вернувшаяся непокрытая ставка уже вычтена) и банк на начало
-// каждой улицы, до её ходов (префлоп — анте, блайнды и страддл). Улицы после закрытых торгов (ва-банк) — банк итоговый.
-// Блайнды неизвестны — null
+// каждой улицы, до её ходов (префлоп — анте, блайнды и страддл). Улицы после закрытых торгов (ва-банк) — банк итоговый;
+// у идущей раздачи только что открытый круг — всё вложенное до него (#441). Блайнды неизвестны — null
 export type HandMoney = {
   committed: Record<string, number>
   potAt: Partial<Record<Street, number>>
@@ -110,13 +110,23 @@ export function handMoney(h: HistoryHand, fallback: Blinds | null = null): HandM
     }
   }
 
+  const later = ALL_STREETS.slice(ALL_STREETS.indexOf(street) + 1)
+  // Торги раздачи ещё идут (#441): банков нет, h.pots пуст (по h.live не отличить — он есть и у законченной на живых
+  // картах). Круг без ходов открылся после закрытых торгов прошлого — банк на нём: всё вложенное без лишней ставки, то
+  // есть сверх второго по вложенному, как в closeBetting (hand.ts). Само вложенное — как есть: круг ещё не закрыт
+  if (h.pots.length === 0) {
+    const [top = 0, second = 0] = Object.values(committed).sort((a, b) => b - a)
+    for (const s of later) potAt[s] = total() - (top - second)
+    return { committed, potAt }
+  }
+
   const returned = total() - h.pots.reduce((sum, p) => sum + p.amount, 0)
   if (returned > 0 && n > 0) {
     const top = seats.reduce((a, b) => (committed[b.id] > committed[a.id] ? b : a))
     committed[top.id] -= returned
   }
   // Ва-банк: улицы без ходов открылись после торгов — банк на них итоговый
-  for (const s of ALL_STREETS.slice(ALL_STREETS.indexOf(street) + 1)) potAt[s] = total()
+  for (const s of later) potAt[s] = total()
   return { committed, potAt }
 }
 

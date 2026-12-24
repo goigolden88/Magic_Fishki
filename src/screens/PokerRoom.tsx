@@ -48,7 +48,6 @@ import {
   liveHandView,
   myTurnMark,
   pauseNote,
-  STAGE_LABELS,
   tableView,
   toggleWinner,
   wholeHandName,
@@ -74,12 +73,13 @@ import {
   pickHistory,
   pickOptions,
   SORT_LABELS,
+  streetPick,
   type HistoryPick,
   type HistorySort,
   type PickOptions,
 } from '../calc/historyFilter'
 import { RANGE_EXAMPLE } from '../calc/rangeText'
-import { ALL_STREETS, HOLDEM_STREETS, type Street } from '../poker/hand'
+import type { Street } from '../poker/hand'
 import { mixView, type MixView } from '../calc/pokerMix'
 import { keepSkipped, programView, type ProgramView, type SkippedNote } from '../calc/pokerProgram'
 import { boardTag, runView, type RunView } from '../calc/pokerRuns'
@@ -1385,9 +1385,9 @@ function HistoryBody({ view: v, trainer }: { view: HistoryHandView; trainer: str
 
 const SORTS: HistorySort[] = ['new', 'old', 'won', 'lost', 'pot']
 
-// Ряд кнопок выбора одного из вариантов
-function PickRow<T>(props: { title: string; items: [T, string][]; value: T; onPick: (value: T) => void }) {
-  const { title, items, value, onPick } = props
+// Ряд кнопок выбора одного из вариантов; note — строка под ним
+function PickRow<T>(props: { title: string; items: [T, string][]; value: T; onPick: (value: T) => void; note?: string | null }) {
+  const { title, items, value, onPick, note } = props
   return (
     <fieldset className="players-pick">
       <legend className="muted">{title}</legend>
@@ -1398,6 +1398,7 @@ function PickRow<T>(props: { title: string; items: [T, string][]; value: T; onPi
           </button>
         ))}
       </div>
+      {note && <p className="muted">{note}</p>}
     </fieldset>
   )
 }
@@ -1409,10 +1410,11 @@ function HistoryPickPanel(props: {
   onToggle: () => void
   pick: HistoryPick
   options: PickOptions
+  streets: ReturnType<typeof streetPick>
   rangeError: string | null
   onChange: (pick: HistoryPick) => void
 }) {
-  const { open, onToggle, pick, options: o, rangeError, onChange } = props
+  const { open, onToggle, pick, options: o, streets, rangeError, onChange } = props
   const set = (part: Partial<HistoryPick>) => onChange({ ...pick, ...part })
   return (
     <div className="history-pick">
@@ -1462,13 +1464,14 @@ function HistoryPickPanel(props: {
               onPick={(position) => set({ position })}
             />
           )}
-          {/* Пятый круг (#391) — только если он в этом списке бывал */}
+          {/* Круги одной игры без общих карт — её словами, иначе — слова холдема (#441, streetPick) */}
           {o.streets && (
             <PickRow<Street | null>
               title="Дошла до улицы"
-              items={[[null, 'Все'], ...(o.fifth ? ALL_STREETS : HOLDEM_STREETS).map((s): [Street, string] => [s, STAGE_LABELS[s]])]}
+              items={[[null, 'Все'], ...streets.items]}
               value={pick.street}
               onPick={(street) => set({ street })}
+              note={streets.note}
             />
           )}
           {o.showdown && (
@@ -1551,6 +1554,7 @@ export function HandHistory(props: {
                 onToggle={() => setPicking(!picking)}
                 pick={pick}
                 options={pickOptions(all)}
+                streets={streetPick(all)}
                 rangeError={picked.rangeError}
                 onChange={setPick}
               />
