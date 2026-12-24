@@ -2,8 +2,8 @@
 // Строка набора — ссылка (ProgramLine стола): встроенная игра с лимитом, id своей игры телефона или постоянный id игры
 // готового набора. Описания подставляются при создании комнаты (programSettings): поправили свою игру — уйдёт новая.
 // Правила смены — src/poker/program.ts, слова за столом — pokerProgram.ts
-import type { GameId, Limit } from '../poker/game'
-import { boardsOfOwn, isOwnGameId, OWN_GAMES_MAX, type OwnGame, type OwnGameId } from '../poker/ownGame'
+import { noBoardGame, type GameId, type Limit } from '../poker/game'
+import { boardsOfOwn, isOwnGameId, OWN_GAMES_MAX, ownGameDef, type OwnGame, type OwnGameId } from '../poker/ownGame'
 import {
   lineSeats,
   PROGRAM_GAMES_MAX,
@@ -233,6 +233,11 @@ export function programRowText(r: ProgramRow): string {
 // Есть ли в наборе игра с несколькими бордами: прогона в ней нет
 export function programHasBoards(rows: ProgramRow[]): boolean {
   return rows.some((r) => r.game !== null && boardsOfOwn(r.game) > 1)
+}
+
+// Есть ли в наборе игра без общих карт (#441: стад, дро): прогона в ней тоже нет
+export function programHasNoBoard(rows: ProgramRow[]): boolean {
+  return rows.some((r) => r.game !== null && noBoardGame(ownGameDef(r.game)))
 }
 
 // Подпись под «Менять игру» и «Порядок»

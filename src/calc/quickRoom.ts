@@ -1,9 +1,9 @@
 // Новая комната (#127): настройки стола из выбора ведущего — одни у формы «Новая комната» и у «Быстрой комнаты».
 // Быстрая — начальные значения формы и стек из закупа по умолчанию «Настроек»
 import type { Regular } from '../model'
-import type { CardsMode, GameId, Limit } from '../poker/game'
+import { noBoardGame, type CardsMode, type GameId, type Limit } from '../poker/game'
 import { isMixShare, type MixShare } from '../poker/mix'
-import { boardsOfOwn, isOwnGameId, OWN_GAMES_MAX, seatsFor, type OwnGame, type TableGameId } from '../poker/ownGame'
+import { boardsOfOwn, isOwnGameId, OWN_GAMES_MAX, ownGameDef, seatsFor,type OwnGame, type TableGameId } from '../poker/ownGame'
 import { isMaxRuns, type MaxRuns } from '../poker/runs'
 import type { Program } from '../poker/program'
 import { limitText } from './ownGameForm'
@@ -133,10 +133,10 @@ export const MAX_RUNS_CHOICES: [MaxRuns, string][] = [
   [3, 'До трёх'],
 ]
 
-// В описании стола: «прогон до двух раз»; нет — null. Текущая игра — своя с несколькими бордами (#337, Р-125) —
-// тоже null: прогона в ней нет
+// В описании стола: «прогон до двух раз»; нет — null. Текущая игра — своя с несколькими бордами (#337, Р-125) или без
+// общих карт (#441) — тоже null: прогона в ней нет
 export function runsText(s: Partial<Settings>): string | null {
-  if (gameHasBoards(s.game, s.games)) return null
+  if (gameHasBoards(s.game, s.games) || gameNoBoard(s.game, s.games)) return null
   const max = s.cards === 'phones' ? (s.maxRuns ?? 1) : 1
   return max === 2 ? 'прогон до двух раз' : max === 3 ? 'прогон до трёх раз' : null
 }
@@ -147,8 +147,17 @@ export function gameHasBoards(game: TableGameId | undefined, games: OwnGame[] | 
   return boardsOfOwn(games?.find((g) => g.id === game) ?? {}) > 1
 }
 
-// Подпись у «Прогнать несколько раз» в форме комнаты, когда выбрана игра с несколькими бордами (#337)
+// Игра стола game — своя без общих карт (#441: стад, дро, «Пять карт»): открывать на стол нечего, прогона нет.
+// Встроенная или не найдена — false
+export function gameNoBoard(game: TableGameId | undefined, games: OwnGame[] | undefined): boolean {
+  if (game === undefined || !isOwnGameId(game)) return false
+  const own = games?.find((g) => g.id === game)
+  return own !== undefined && noBoardGame(ownGameDef(own))
+}
+
+// Подписи у «Прогнать несколько раз» в форме комнаты: выбрана игра с несколькими бордами (#337) или без общих карт (#441)
 export const RUNS_BOARDS_NOTE = 'В игре с несколькими бордами прогона нет.'
+export const RUNS_NO_BOARD_NOTE = 'В игре без общих карт прогона нет.'
 
 // «Сменить игру, если против не больше …» — выбор ведущего; сначала — половины
 export const MIX_SHARE_CHOICES: [MixShare, string][] = [

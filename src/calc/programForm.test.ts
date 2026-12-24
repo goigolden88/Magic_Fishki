@@ -19,6 +19,7 @@ import {
   programFullNote,
   programGoneNote,
   programHasBoards,
+  programHasNoBoard,
   programLineText,
   programName,
   programOf,
@@ -31,7 +32,7 @@ import {
   SET_GAMES,
   type ProgramForm,
 } from './programForm'
-import { GAME_CHOICES, parseQuickRoom, QUICK_ROOM_DEFAULT, quickRoomSettings, quickRoomText, type QuickRoom } from './quickRoom'
+import { GAME_CHOICES, parseQuickRoom, QUICK_ROOM_DEFAULT, quickRoomSettings, quickRoomText, runsText, type QuickRoom } from './quickRoom'
 
 const HORSE = PROGRAM_SETS[0].games
 const EIGHT = PROGRAM_SETS[1].games
@@ -202,6 +203,21 @@ describe('места', () => {
     expect(programSettings(orbit([H, O]), [])).toEqual({ game: 'holdem', maxSeats: DEFAULT_SETTINGS.maxSeats, program: orbit([H, O]) })
     expect(programHasBoards(programRows(HORSE, []))).toBe(false)
     expect(programHasBoards(programRows([H, { game: 'own-1' }], [mine(1, { boards: 2 })]))).toBe(true)
+    // Без общих карт (#441): в HORSE — стады; холдем с омахой — нет
+    expect(programHasNoBoard(programRows(HORSE, []))).toBe(true)
+    expect(programHasNoBoard(programRows([H, O, { game: 'own-1' }], [mine(1, { boards: 2 })]))).toBe(false)
+  })
+
+  it('«прогон до двух раз» над столом (#441): в стаде и дро нет, сменилась игра на холдем — вернулась', () => {
+    const games: ProgramLine[] = [{ game: 'own-set-stud' }, H, { game: 'own-set-27td' }, O]
+    let s = newTable(['p0', 'p1', 'p2'], quickRoomSettings(1000, room({ games, change: 'hands', every: 1, order: 'list' }, { maxRuns: 2 })))
+    const seen: (string | null)[] = []
+    for (let i = 0; i < games.length; i++) {
+      s = play(s, [{ from: 'p0', msg: { type: 'start' }, deck: deckFor(gameFor(s.settings)!) }], false)
+      seen.push(runsText(s.settings))
+      while (s.hand) s = play(s, [{ from: 'p0', msg: { type: 'skip' } }], false)
+    }
+    expect(seen).toEqual([null, 'прогон до двух раз', null, 'прогон до двух раз'])
   })
 })
 

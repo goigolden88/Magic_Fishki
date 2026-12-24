@@ -3,10 +3,11 @@ import type { Card } from '../poker/cards'
 import { HOLDEM_GAME, OMAHA_GAME, type GameDef } from '../poker/game'
 import type { HandLogEntry } from '../poker/hand'
 import type { HistoryHand } from '../poker/history'
-import { ownGameDef } from '../poker/ownGame'
+import { ownGameDef, type OwnGameId } from '../poker/ownGame'
 import type { HandRecord } from '../poker/table'
 import type { EveningTable, SavedHand } from './evenings'
-import { historyRows, isPicked, NO_PICK, pickHistory, pickOptions, type HistoryPick } from './historyFilter'
+import { historyRows, isPicked, NO_PICK, pickHistory, pickOptions, STREETS_MIXED_NOTE, streetPick, type HistoryPick } from './historyFilter'
+import { OWN_PRESETS, ownGameOf } from './ownGameForm'
 
 const TABLE: EveningTable = { me: 'a', game: 'holdem', limit: 'nolimit', sb: 5, bb: 10, ante: 0, maxSeats: 9, tournament: false }
 
@@ -157,5 +158,54 @@ describe('история раздач: отбор и сортировка (#294)
     expect(pickHistory(historyRows(omaha), { ...NO_PICK, range: 'AK' }).rows).toEqual([])
     // Стол на одном телефоне с живыми картами — меня нет, стола нет: только сортировка
     expect(pickOptions(historyRows([live(1)]))).toEqual({ range: false, result: false, positions: [], streets: false, showdown: false })
+  })
+})
+
+describe('«Дошла до улицы»: слова кругов (#441)', () => {
+  const game = (name: string, id: OwnGameId = 'own-one') => ownGameDef(ownGameOf(OWN_PRESETS.find((p) => p.form.name === name)!.form, id))
+  const one = (number: number, g?: GameDef, extra: Partial<Parameters<typeof saved>[0]> = {}) => saved({ number, mine: ['Ah', 'Kd'], game: g, ...extra })
+  const words = (hands: SavedHand[]) => streetPick(historyRows(hands)).items.map(([, label]) => label)
+  const HOLDEM = ['Префлоп', 'Флоп', 'Тёрн', 'Ривер']
+
+  it('раздачи одной игры без общих карт — её слова, лишних кругов нет', () => {
+    const only = (name: string) => words([one(1, game(name)), one(2, game(name), { showdown: false })])
+    expect(only('5-Card Draw')).toEqual(['До обмена', 'После обмена'])
+    expect(only('2-7 Triple Draw')).toEqual(['До обмена', 'После 1-го обмена', 'После 2-го обмена', 'После 3-го обмена'])
+    expect(only('7-Card Stud')).toEqual(['3-я улица', '4-я улица', '5-я улица', '6-я улица', '7-я улица'])
+    expect(only('5-Card Stud')).toEqual(['2-я улица', '3-я улица', '4-я улица', '5-я улица'])
+    expect(only('Пять карт')).toEqual(['Первый круг', 'Второй круг'])
+    expect(streetPick(historyRows([one(1, game('5-Card Draw'))])).note).toBeNull()
+    // Живые карты улиц не имеют — слов не меняют
+    expect(words([one(1, game('5-Card Draw')), live(2)])).toEqual(['До обмена', 'После обмена'])
+  })
+
+  it('ключи и порядок кругов — прежние, отбор берёт те же раздачи', () => {
+    const hands = [one(1, game('2-7 Triple Draw')), one(2, game('2-7 Triple Draw'), { showdown: false })]
+    const rows = historyRows(hands)
+    const { items } = streetPick(rows)
+    expect(items.map(([s]) => s)).toEqual(['preflop', 'flop', 'turn', 'river'])
+    const found = items.map(([street]) => pickHistory(rows, { ...NO_PICK, street }).rows.map((r) => r.number))
+    expect(found).toEqual([[2], [], [], [1]])
+  })
+
+  it('холдем, омаха и своя игра с общими картами — как раньше, без строки', () => {
+    expect(streetPick(historyRows(HANDS))).toEqual({
+      items: [['preflop', 'Префлоп'], ['flop', 'Флоп'], ['turn', 'Тёрн'], ['river', 'Ривер']],
+      note: null,
+    })
+    expect(streetPick(historyRows([one(1), one(2, OMAHA_GAME)]))).toMatchObject({ note: null })
+    expect(words([one(1, game('Pineapple'))])).toEqual(HOLDEM)
+  })
+
+  it('разные игры — слова холдема; есть игра без общих карт — строка под ними; пятый — если до него дошли', () => {
+    const mixed = streetPick(historyRows([one(1), one(2, game('5-Card Draw'))]))
+    expect(mixed.items.map(([, label]) => label)).toEqual(HOLDEM)
+    expect(mixed.note).toBe('В дро и стаде — круг с тем же номером')
+    // Две разные игры без общих карт — тоже смесь
+    const stud = streetPick(historyRows([one(1, game('7-Card Stud', 'own-a')), one(2, game('Badugi', 'own-b'))]))
+    expect(stud.items.map(([, label]) => label)).toEqual([...HOLDEM, 'Пятый круг'])
+    expect(stud.note).toBe(STREETS_MIXED_NOTE)
+    // Та же игра по id, а круги другие (описание поправили) — смесь
+    expect(words([one(1, game('5-Card Draw')), one(2, game('2-7 Triple Draw'))])).toEqual(HOLDEM)
   })
 })
