@@ -26,6 +26,7 @@ import {
   positionLabels,
   shortHand,
   shortLow,
+  signalMark,
   straddleLine,
   tableView,
   toggleWinner,
@@ -95,6 +96,121 @@ describe('сделка поровну на экране турнира (#359)', 
       ['A', 333],
       ['C', 0],
     ])
+  })
+
+  it('знак (#442): кому предложили — раз; предложившему, ответившему и выбывшему — нет; новая сделка — новый знак', () => {
+    const offered = play(threeLeft(), [step('b', { type: 'dealPropose' })], false)
+    const mark = signalMark(offered, 'a')
+    expect(mark).not.toBeNull()
+    expect(signalMark(offered, 'h')).not.toBeNull()
+    expect(signalMark(offered, 'b')).toBeNull()
+    expect(signalMark(offered, 'c')).toBeNull()
+    const answered = play(offered, [step('h', { type: 'dealVote', yes: true })], false)
+    expect(signalMark(answered, 'h')).toBeNull()
+    expect(signalMark(answered, 'a')).toBe(mark) // ответил другой — ждут меня так же, второго знака нет
+    const again = play(offered, [step('b', { type: 'dealCancel' }, T + 5000), step('b', { type: 'dealPropose' }, T + 5000)], false)
+    expect(signalMark(again, 'a')).not.toBeNull()
+    expect(signalMark(again, 'a')).not.toBe(mark)
+  })
+})
+
+describe('знак «стол ждёт вас» (#442)', () => {
+  const ids = ['p0', 'p1', 'p2']
+  const base: Omit<OwnGame, 'id' | 'name'> = { hole: 3, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit' }
+  const DRAW: OwnGame = { ...base, id: 'own-d', name: 'Дро', hole: 5, board: [0, 0, 0], draw: 3 }
+  const DISCARD: OwnGame = { ...base, id: 'own-c', name: 'Crazy Pineapple', discard: { after: 2, count: 1 } }
+  const REVEAL: OwnGame = { ...base, id: 'own-r', name: 'Холдем с открытием', reveal: { after: 1, count: 1 } }
+  const PRE = [call('p0'), call('p1'), check('p2')]
+  const CHECKS = [check('p1'), check('p2'), check('p0')]
+  const pick = (from: string, cards: number[], draw?: number): Step => ({ from, msg: { type: 'pickCards', cards, ...(draw ? { draw } : {}) } })
+  const keep = (draw: number) => ['p1', 'p2', 'p0'].map((id) => pick(id, [], draw))
+  const table = (game: OwnGame) => newTable(ids, { cards: 'phones', maxSeats: 6, games: [game], game: game.id })
+  const deal = (game: OwnGame, steps: Step[]) => play(table(game), [start('p0', deckFor(ownGameDef(game))), ...steps], false)
+  const markOf = (s: TableState, me: string) => signalMark(viewFor(s, me), me)
+  // Метки, на которые телефон me подал бы знак за эти шаги, — как экран: сменилась на новую
+  function signals(s: TableState, steps: Step[], me: string): string[] {
+    const out: string[] = []
+    let last: string | null = null
+    for (const one of steps) {
+      s = play(s, [one], true)
+      const mark = markOf(s, me)
+      if (mark !== null && mark !== last) out.push(mark)
+      last = mark
+    }
+    return out
+  }
+
+  it('обмен: подошла моя очередь — знак, чужая и после ответа — нет', () => {
+    const s = deal(DRAW, PRE)
+    expect(markOf(s, 'p1')).not.toBeNull()
+    for (const me of ['p2', 'p0', 'watcher']) expect(markOf(s, me)).toBeNull()
+    const next = play(s, [pick('p1', [], 1)], false)
+    expect(markOf(next, 'p1')).toBeNull()
+    expect(markOf(next, 'p2')).not.toBeNull()
+  })
+
+  it('дро до последних торгов: ход и обмен — разные знаки, по одному на каждый; три обмена — три знака', () => {
+    const first = start('p0', deckFor(ownGameDef(DRAW)))
+    const steps = [first, ...PRE, ...keep(1), ...CHECKS, ...keep(2), ...CHECKS, ...keep(3), ...CHECKS.slice(0, 2)]
+    for (const me of ids) {
+      const all = signals(table(DRAW), steps, me)
+      expect(new Set(all).size).toBe(all.length)
+      expect(all.filter((m) => m.startsWith('pick-'))).toHaveLength(3)
+      expect(all).toHaveLength(7) // и четыре хода
+    }
+    // Ва-банк: обмены подряд, торгов между ними нет
+    const allIn = [first, allin('p0'), call('p1'), call('p2'), ...keep(1), ...keep(2), pick('p1', [], 3)]
+    expect(signals(table(DRAW), allIn, 'p1').filter((m) => m.startsWith('pick-'))).toHaveLength(3)
+  })
+
+  it.each([
+    ['сброс', DISCARD, [...PRE, ...CHECKS]],
+    ['открытие своих карт', REVEAL, PRE],
+  ] as [string, OwnGame, Step[]][])('%s: пауза началась — знак каждому, кто выбирает; ответил, сбросил, смотрит — нет', (_, game, steps) => {
+    const s = deal(game, steps)
+    for (const me of ids) expect(markOf(s, me)).not.toBeNull()
+    expect(markOf(s, 'watcher')).toBeNull()
+    const answered = play(s, [pick('p1', [0])], false)
+    expect(markOf(answered, 'p1')).toBeNull()
+    // Та же пауза: ответил сосед, связь пропала и вернулась — метка прежняя
+    const back = play(answered, [{ from: 'p2', online: false }, { from: 'p2', online: true }], true)
+    expect(markOf(back, 'p2')).toBe(markOf(s, 'p2'))
+    const folded = deal(game, [fold('p0'), call('p1'), check('p2'), ...(game === DISCARD ? CHECKS.slice(0, 2) : [])])
+    expect(markOf(folded, 'p1')).not.toBeNull()
+    expect(markOf(folded, 'p0')).toBeNull()
+  })
+
+  it('отошёл в турнире — паузу карт из-за него не держат, знака нет', () => {
+    const t = newTable(ids, { cards: 'phones', games: [DISCARD], game: DISCARD.id, format: 'tournament', tournament: DEFAULT_TOURNAMENT })
+    const s = play(t, [start('p0', deckFor(ownGameDef(DISCARD))), ...PRE, ...CHECKS], false)
+    expect(markOf(s, 'p2')).not.toBeNull()
+    const away = play(s, [{ from: 'p2', msg: { type: 'sitOut', sittingOut: true } }], false)
+    expect(away.cardPick).not.toBeNull()
+    expect(markOf(away, 'p2')).toBeNull()
+    expect(markOf(away, 'p1')).toBe(markOf(s, 'p1'))
+  })
+
+  it('«Сколько раз прогнать?»: выбирающему — знак; ответил или сбросил — нет, смена ответа — тоже', () => {
+    const choose = (from: string, times: number): Step => ({ from, msg: { type: 'runChoice', times } })
+    const t = newTable(ids, { cards: 'phones', maxRuns: 3 })
+    const s = play(t, [start('p0', stackedDeck([])), allin('p0'), call('p1'), fold('p2')], false)
+    const mark = markOf(s, 'p1')
+    expect(mark).not.toBeNull()
+    expect(markOf(s, 'p0')).not.toBeNull()
+    expect(markOf(s, 'p2')).toBeNull()
+    const one = play(s, [choose('p0', 2)], false)
+    expect(markOf(one, 'p0')).toBeNull()
+    expect(markOf(one, 'p1')).toBe(mark)
+    expect(markOf(play(one, [choose('p0', 3)], false), 'p0')).toBeNull()
+  })
+
+  it('обычный ход — метка хода, как была; метка для хода заранее на выбор не отзывается', () => {
+    const s = play(three(), [start('p0')], false)
+    expect(signalMark(s, 'p0')).toBe(myTurnMark(s, 'p0'))
+    expect(signalMark(s, 'p0')).toBe('1-0')
+    expect(signalMark(s, 'p1')).toBeNull()
+    expect(signalMark(three(), 'p0')).toBeNull()
+    expect(myTurnMark(deal(DRAW, PRE), 'p1')).toBeNull()
   })
 })
 
