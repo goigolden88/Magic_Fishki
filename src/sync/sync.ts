@@ -303,7 +303,7 @@ async function bootstrap(api: Client): Promise<string> {
   try {
     return await api.createFirst(readmeFile(), 'Фишки: заведение репозитория данных')
   } catch (error) {
-    if (error instanceof GitHubError && error.status === 404) throw error
+    if (error instanceof GitHubError && (error.status === 404 || temporary(error))) throw error
     const text = error instanceof Error ? error.message : 'Неизвестная ошибка'
     throw new Error(
       `Не вышло положить первый файл в пустой репозиторий: ${text}. ` +
@@ -340,14 +340,35 @@ export type SyncStatus = {
 /** Через сколько повторить проход, проигравший гонку до конца. Есть в справке. */
 export const RETRY_MS = 60_000
 
+/** Дольше этого пауза между повторами после временной ошибки не растёт. */
+export const RETRY_MAX_MS = 30 * 60_000
+
 /** Сколько ждать тишины после последней правки, прежде чем отправлять. Есть в справке. */
 export const QUIET_MS = 5000
 
 /**
- * Реже этого автоматический проход не запускается: вкладка уходит в фон и возвращается по десять раз
- * за минуту, и каждый возврат — не повод лезть в сеть. Правка этим порогом не ограничена: она идёт по тишине.
+ * Чаще этого возврат вкладки проход не запускает: она уходит в фон и возвращается по десять раз
+ * за минуту, и каждый возврат — не повод лезть в сеть. Правка этим порогом не ограничена: она идёт по тишине;
+ * вернувшаяся после неудачи сеть — тоже (Р-163).
  */
 export const MIN_GAP_MS = 60_000
+
+/** Пауза перед повтором после `failures` временных ошибок подряд: минута, две, четыре… до получаса. */
+export function retryPause(failures: number): number {
+  return Math.min(RETRY_MS * 2 ** (failures - 1), RETRY_MAX_MS)
+}
+
+/** Пройдёт само: нет связи, сервер упал (5xx) или просит подождать (429, исчерпан лимит запросов). */
+function temporary(error: unknown): boolean {
+  if (!(error instanceof GitHubError)) return false
+  const { status } = error
+  return status === 0 || status >= 500 || status === 429 || (status === 403 && !error.badToken)
+}
+
+// Устройство само знает, что сети нет: повторять бесполезно, о возврате скажет событие `online`
+function noNetwork(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false
+}
 
 // ─── Синхронизация приложения ──────────────────────────────────────────────
 
@@ -420,6 +441,12 @@ export function createSync(deps: SyncDeps) {
 
   /** Идущий проход. Второй вызов подхватывает первый, а не запускает второй. */
   let running: Promise<SyncResult | null> | null = null
+  /** Таймер сработал при идущем проходе: правка могла в него не попасть — нужен ещё один. */
+  let missed = false
+  /** Сеть вернулась при идущем проходе: упадёт он без связи — события `online` больше не будет. */
+  let backOnline = false
+  /** Временных ошибок подряд — от них растёт пауза перед повтором. */
+  let failures = 0
 
   /**
    * Синхронизировать сейчас. null — не настроена, проход упал или отложен: это видно в состоянии.
@@ -444,10 +471,16 @@ export function createSync(deps: SyncDeps) {
         const expiry = api.tokenExpiry()
         if (expiry && expiry !== current.tokenExpires) deps.config.save({ tokenExpires: expiry })
 
+        failures = 0
         publish({ state: 'idle', error: '', badToken: false, deferred: false, offline: false })
         await refreshStatus()
         return result
       } catch (error) {
+        // Временная ошибка — повтор сам, с растущей паузой. Уже заведённый таймер (свежая правка) не отодвигается
+        if (temporary(error) && !noNetwork()) {
+          failures += 1
+          if (!timer) later(retryPause(failures))
+        }
         // Проигранная до конца гонка — не поломка: очередь цела. Второй раз подряд — уже повод показать
         const race = error instanceof GitHubError && error.conflict
         if (race && !status.deferred) {
@@ -456,7 +489,7 @@ export function createSync(deps: SyncDeps) {
           later(RETRY_MS)
           return null
         }
-        // Нет сети — ждём её: проход повторится при возврате сети, вкладки или следующей правке
+        // Нет сети — ждём её: проход повторится, как только она вернётся
         if (error instanceof GitHubError && error.status === 0) {
           publish({ state: 'idle', error: '', badToken: false, deferred: false, offline: true })
           await refreshStatus()
@@ -475,6 +508,11 @@ export function createSync(deps: SyncDeps) {
       }
     })().finally(() => {
       running = null
+      // Без связи пропущенный запуск ждёт её вместе со всеми правками; таймер уже есть — он и отправит
+      const again = status.offline ? backOnline : missed && !timer
+      missed = false
+      backOnline = false
+      if (again) later(QUIET_MS)
     })
 
     return running
@@ -489,6 +527,10 @@ export function createSync(deps: SyncDeps) {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
       timer = null
+      if (running) {
+        missed = true
+        return
+      }
       lastAuto = Date.now()
       void syncNow()
     }, delay)
@@ -496,7 +538,8 @@ export function createSync(deps: SyncDeps) {
 
   /**
    * Подписывает синхронизацию на всё, после чего она может понадобиться: правка в базе (через 5 с
-   * тишины), возврат сети и вкладки из фона (не чаще раза в минуту), запуск приложения.
+   * тишины), возврат сети (после неудачи без связи — сразу) и вкладки из фона (не чаще раза в минуту),
+   * запуск приложения.
    * Возвращает отписку — она нужна тестам.
    */
   function startAutoSync(): () => void {
@@ -507,15 +550,26 @@ export function createSync(deps: SyncDeps) {
     })
 
     function wake(): void {
-      if (!configured(readConfig()) || Date.now() - lastAuto < MIN_GAP_MS) return
-      later(0)
+      if (running || !configured(readConfig())) return
+      const left = MIN_GAP_MS - (Date.now() - lastAuto)
+      if (left <= 0) later(0)
+      // Правки ждут сети, а `online` спящая вкладка могла пропустить: проход — как только минута выйдет
+      else if (status.offline && !timer) later(left)
+    }
+
+    function onOnline(): void {
+      if (running) backOnline = true
+      else if (status.offline && configured(readConfig())) {
+        failures = 0
+        later(0)
+      } else wake()
     }
 
     function onVisible(): void {
       if (document.visibilityState === 'visible') wake()
     }
 
-    window.addEventListener('online', wake)
+    window.addEventListener('online', onOnline)
     document.addEventListener('visibilitychange', onVisible)
 
     // Старт приложения: на другом устройстве могло накопиться за ночь
@@ -524,7 +578,7 @@ export function createSync(deps: SyncDeps) {
 
     return () => {
       unsubscribe()
-      window.removeEventListener('online', wake)
+      window.removeEventListener('online', onOnline)
       document.removeEventListener('visibilitychange', onVisible)
       if (timer) clearTimeout(timer)
       timer = null
