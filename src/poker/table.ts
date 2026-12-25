@@ -411,6 +411,8 @@ export type TableState = {
   turn?: TurnClock | null // срок текущего хода; null — таймер не идёт
   paused?: boolean // «Перерыв»: новая раздача не начинается, таймер стоит
   nextHandAt?: number | null // когда начнётся раздача «сама»; null — не начнётся
+  // До какого мига показан итог последней раздачи (Р-136): раньше раздача «сама» не начнётся, и взведённая заново
+  restUntil?: number
   timeouts?: Record<string, number> // истечений хода подряд у игрока
   // Запас времени (#223): сколько осталось у игрока, мс, — без идущего хода; у столов до него поля нет — запаса нет
   timeBank?: Record<string, number>
@@ -756,11 +758,12 @@ function refillBanks(state: TableState, handNumber: number): void {
 // турнир окончен или ждёт ребая, играть некому (кэш — с фишками и не пропускают меньше двоих; турнир, #323 —
 // с фишками меньше двоих или все отошли), идёт голосование «Микса» (#166), за сделку (#359) или пауза «Мак по выбору»
 // (#286: ждёт её конца) — нет
-// ended — только что кончившаяся раздача (finishHand): пауза — по showdownPause; иначе — из настроек
+// ended — только что кончившаяся раздача (finishHand): пауза — по showdownPause; иначе — из настроек, но не раньше
+// restUntil: проигравший ва-банк докупился сразу — отсчёт взводится заново, а итог ещё на экране (Р-136)
 function armNext(state: TableState, now: number, ended?: Hand): void {
   const mode = state.settings.autoStart ?? 'off'
   const pause = mode === 'off' ? 0 : ended ? showdownPause(ended, mode) : AUTO_START_MS[mode]
-  state.nextHandAt = mode !== 'off' && autoReady(state) ? now + pause : null
+  state.nextHandAt = mode !== 'off' && autoReady(state) ? Math.max(now + pause, state.restUntil ?? 0) : null
 }
 
 // Пауза перед раздачей «сама» после раздачи hand (#384, Р-136), мс. Кончилась вскрытием (карты на телефонах, в раздаче
@@ -1905,6 +1908,7 @@ function finishHand(
   // «Программа вечера» (#421): игра следующей раздачи — до взвода раздачи «сама»: колоду к ней сервер тасует по настройкам
   programHandEnded(state, now)
   alignProgram(state)
+  state.restUntil = now + showdownPause(hand, 'fast') // самая короткая пауза: меньше показа итога не бывает
   armNext(state, now, hand)
 }
 
