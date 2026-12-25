@@ -1,10 +1,10 @@
 // Копия из FamilyCore@d9e5ec6 (core/sync.test.ts), правится здесь: тесты прохода под свой порт —
 // подставной GitHub в памяти и «устройства» с базой в памяти по правилам src/store/db.ts (их — store/syncMerge.test.ts)
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DirtyMark } from '../store/db'
 import { GitHubError, blobSha, createClient, type Client, type FileToWrite } from './github'
 import { buildFiles, expiredMark, parseFile, recordKey, type PrefRecord, type SyncData, type SyncRecord, type SyncStore } from './layout'
-import { dirtyKey, planDownload, planUpload, runSync, type Memory, type Ports } from './sync'
+import { createSync, dirtyKey, planDownload, planUpload, runSync, type Memory, type Ports } from './sync'
 
 const DAY = 24 * 60 * 60 * 1000
 const T0 = Date.parse('2026-11-01T12:00:00.000Z')
@@ -498,6 +498,7 @@ function cachedGitHub(clock: { now: number }) {
   }) as unknown as typeof globalThis.fetch
 
   return {
+    fetch,
     api: createClient({ repo: { owner: 'vasya-test', name: 'fishki-data', branch: 'main' }, token: 't', fetch }),
     files: () => commits.get(head)?.files ?? {},
     refused: () => refused,
@@ -517,6 +518,254 @@ describe('отправки подряд', () => {
       clock.now += 7000
     }
     expect(github.refused()).toBe(0)
+  })
+})
+
+// ─── Когда запускается сама (#447) ─────────────────────────────────────────
+
+describe('запуск сам', () => {
+  const SEC = 1000
+  const MIN = 60 * SEC
+  let stop: (() => void) | null = null
+
+  beforeEach(() => {
+    // setImmediate — настоящий: отпечатки считает crypto.subtle, и ждать их надо в настоящем времени
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: T0 })
+  })
+  afterEach(() => {
+    stop?.()
+    stop = null
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  // Приложение на экране, синхронизация настроена и запущена; первый проход прошёл
+  async function open() {
+    const win = new EventTarget()
+    const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+    const nav = { onLine: true }
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('document', doc)
+    vi.stubGlobal('navigator', nav)
+
+    const clock = {
+      get now() {
+        return Date.now()
+      },
+    }
+    const github = cachedGitHub(clock)
+    const d = device(clock)
+    const net = { mode: 'up' as 'up' | 'down' | 'broken' }
+    // Начала проходов, мс: первый запрос прохода — голова ветки
+    const passes: number[] = []
+    let gate: Promise<void> | null = null
+    let changed: (origin: 'local' | 'remote') => void = () => {}
+
+    const sync = createSync({
+      config: {
+        read: () => ({ repo: 'vasya-test/fishki-data', token: 't', branch: 'main', tokenExpires: null }),
+        save: () => {},
+        forgetToken: () => {},
+      },
+      ports: d.ports,
+      onChange: (listener) => {
+        changed = listener
+        return () => {}
+      },
+      lastAt: () => Promise.resolve(null),
+      fetch: (async (url: string, init?: RequestInit) => {
+        if (url.includes('/git/ref/heads/')) passes.push(Date.now())
+        // Коммит — после того, как база прочитана: правка во время него в этот проход уже не попадёт
+        if (gate && url.endsWith('/git/commits')) await gate
+        if (net.mode === 'down') throw new TypeError('Failed to fetch')
+        if (net.mode === 'broken') return new Response('{}', { status: 502 })
+        return github.fetch(url, init)
+      }) as unknown as typeof globalThis.fetch,
+    })
+
+    // Время идёт по секунде; начатый проход успевает закончиться (задержанный — остаётся идти)
+    async function wait(ms: number) {
+      for (let passed = 0; passed <= ms; passed += SEC) {
+        await vi.advanceTimersByTimeAsync(passed === 0 ? 0 : SEC)
+        for (let i = 0; i < (gate ? 50 : 1000); i += 1) {
+          await new Promise((resolve) => setImmediate(resolve))
+          if (i > 2 && sync.getStatus().state !== 'syncing') break
+        }
+      }
+    }
+
+    stop = sync.startAutoSync()
+    await wait(0)
+    expect(passes).toHaveLength(1)
+    passes.length = 0
+
+    return {
+      sync,
+      net,
+      nav,
+      passes,
+      wait,
+      games: () => github.files()['games/2026.json'] ?? '',
+      edit(id: string, name = id) {
+        d.put('games', game(id, '2026-10-30', { name }))
+        changed('local')
+      },
+      online: () => win.dispatchEvent(new Event('online')),
+      visible: () => doc.dispatchEvent(new Event('visibilitychange')),
+      // Отправка зависает до вызова возвращённой функции
+      hold() {
+        let release = () => {}
+        gate = new Promise((resolve) => {
+          release = () => {
+            gate = null
+            resolve()
+          }
+        })
+        return () => release()
+      },
+    }
+  }
+
+  it('неудача без сети — через 20 с сеть вернулась — правка ушла сразу', async () => {
+    const app = await open()
+    await app.wait(5 * MIN)
+    app.net.mode = 'down'
+    app.nav.onLine = false
+    app.edit('g1')
+    await app.wait(5 * SEC)
+    expect(app.sync.getStatus()).toMatchObject({ state: 'idle', offline: true, pending: 1 })
+
+    await app.wait(20 * SEC)
+    app.net.mode = 'up'
+    app.nav.onLine = true
+    app.online()
+    await app.wait(0)
+    expect(app.games()).toContain('"g1"')
+    expect(app.sync.getStatus()).toMatchObject({ state: 'idle', offline: false, pending: 0 })
+  })
+
+  it('сети нет — запросы не сыплются: ни сами, ни от возвратов вкладки чаще раза в минуту', async () => {
+    const app = await open()
+    await app.wait(5 * MIN)
+    app.net.mode = 'down'
+    app.nav.onLine = false
+    app.edit('g1')
+    await app.wait(5 * SEC)
+    expect(app.passes).toHaveLength(1)
+    await app.wait(30 * MIN)
+    expect(app.passes).toHaveLength(1)
+
+    app.passes.length = 0
+    for (let i = 0; i < 30; i += 1) {
+      app.visible()
+      await app.wait(10 * SEC)
+    }
+    expect(app.passes.length).toBeGreaterThan(1)
+    for (let i = 1; i < app.passes.length; i += 1) {
+      expect((app.passes[i] as number) - (app.passes[i - 1] as number)).toBeGreaterThanOrEqual(MIN)
+    }
+  })
+
+  it('событие о сети потерялось во сне: возврат в приложение раньше минуты — проход, когда она выйдет', async () => {
+    const app = await open()
+    await app.wait(5 * MIN)
+    app.net.mode = 'down'
+    app.nav.onLine = false
+    app.edit('g1')
+    await app.wait(25 * SEC)
+    app.net.mode = 'up'
+    app.nav.onLine = true
+    app.visible()
+    await app.wait(10 * SEC)
+    expect(app.passes).toHaveLength(1)
+    await app.wait(MIN)
+    expect(app.games()).toContain('"g1"')
+  })
+
+  it('связь пропала, а телефон этого не заметил — повтор сам, без события о сети', async () => {
+    const app = await open()
+    app.net.mode = 'down'
+    app.edit('g1')
+    await app.wait(10 * SEC)
+    expect(app.sync.getStatus().offline).toBe(true)
+    app.net.mode = 'up'
+    await app.wait(MIN)
+    expect(app.games()).toContain('"g1"')
+  })
+
+  it('сеть вернулась, пока проход ещё идёт и падает, — после него ещё один', async () => {
+    const app = await open()
+    const release = app.hold()
+    app.edit('g1')
+    await app.wait(6 * SEC)
+    expect(app.sync.getStatus().state).toBe('syncing')
+    app.net.mode = 'down'
+    app.online()
+    release()
+    await app.wait(0)
+    expect(app.sync.getStatus().offline).toBe(true)
+    app.net.mode = 'up'
+    await app.wait(6 * SEC)
+    expect(app.games()).toContain('"g1"')
+  })
+
+  it('правка во время долгой отправки уезжает следующим проходом', async () => {
+    const app = await open()
+    const release = app.hold()
+    app.edit('g1', 'первая')
+    await app.wait(6 * SEC)
+    expect(app.sync.getStatus().state).toBe('syncing')
+    // Та же игра и новая: отметка первой снимется идущим проходом, но правка в нём не уехала
+    app.edit('g1', 'вторая')
+    app.edit('g2')
+    await app.wait(10 * SEC)
+    release()
+    await app.wait(0)
+    expect(app.games()).toContain('первая')
+    expect(app.games()).not.toContain('"g2"')
+
+    await app.wait(6 * SEC)
+    expect(app.games()).toContain('вторая')
+    expect(app.games()).toContain('"g2"')
+    expect(app.sync.getStatus()).toMatchObject({ state: 'idle', pending: 0 })
+    // Дальше тихо: лишних проходов нет
+    app.passes.length = 0
+    await app.wait(10 * MIN)
+    expect(app.passes).toHaveLength(0)
+  })
+
+  it('один ответ 502 — повтор сам', async () => {
+    const app = await open()
+    app.net.mode = 'broken'
+    app.edit('g1')
+    await app.wait(5 * SEC)
+    expect(app.sync.getStatus().state).toBe('error')
+    app.net.mode = 'up'
+    await app.wait(MIN)
+    expect(app.games()).toContain('"g1"')
+    expect(app.sync.getStatus()).toMatchObject({ state: 'idle', error: '', pending: 0 })
+  })
+
+  it('ошибка сервера повторяется — запросы всё реже, до раза в полчаса', async () => {
+    const app = await open()
+    app.net.mode = 'broken'
+    app.edit('g1')
+    await app.wait(125 * MIN)
+    const gaps = app.passes.slice(1).map((at, i) => Math.round((at - (app.passes[i] as number)) / MIN))
+    expect(gaps).toEqual([1, 2, 4, 8, 16, 30, 30, 30])
+  })
+
+  it('после удачного прохода возвраты вкладки и сети — не чаще раза в минуту', async () => {
+    const app = await open()
+    await app.wait(30 * SEC)
+    app.visible()
+    app.online()
+    await app.wait(20 * SEC)
+    expect(app.passes).toHaveLength(0)
+    await app.wait(20 * SEC)
+    app.visible()
+    await app.wait(0)
+    expect(app.passes).toHaveLength(1)
   })
 })
 
