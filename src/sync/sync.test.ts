@@ -523,6 +523,9 @@ describe('отправки подряд', () => {
 
 // ─── Когда запускается сама (#447) ─────────────────────────────────────────
 
+// Типов node в проекте нет, а тесты идут в нём
+declare const setImmediate: (run: () => void) => void
+
 describe('запуск сам', () => {
   const SEC = 1000
   const MIN = 60 * SEC
@@ -588,7 +591,7 @@ describe('запуск сам', () => {
       for (let passed = 0; passed <= ms; passed += SEC) {
         await vi.advanceTimersByTimeAsync(passed === 0 ? 0 : SEC)
         for (let i = 0; i < (gate ? 50 : 1000); i += 1) {
-          await new Promise((resolve) => setImmediate(resolve))
+          await new Promise<void>((resolve) => setImmediate(resolve))
           if (i > 2 && sync.getStatus().state !== 'syncing') break
         }
       }
