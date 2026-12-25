@@ -562,6 +562,8 @@ describe('запуск сам', () => {
     // Начала проходов, мс: первый запрос прохода — голова ветки
     const passes: number[] = []
     let gate: Promise<void> | null = null
+    // Проход дошёл до задержанной отправки: сам он дальше не пойдёт
+    let held = false
     let changed: (origin: 'local' | 'remote') => void = () => {}
 
     const sync = createSync({
@@ -579,7 +581,11 @@ describe('запуск сам', () => {
       fetch: (async (url: string, init?: RequestInit) => {
         if (url.includes('/git/ref/heads/')) passes.push(Date.now())
         // Коммит — после того, как база прочитана: правка во время него в этот проход уже не попадёт
-        if (gate && url.endsWith('/git/commits')) await gate
+        if (gate && url.endsWith('/git/commits')) {
+          held = true
+          await gate
+          held = false
+        }
         if (net.mode === 'down') throw new TypeError('Failed to fetch')
         if (net.mode === 'broken') return new Response('{}', { status: 502 })
         return github.fetch(url, init)
@@ -590,9 +596,12 @@ describe('запуск сам', () => {
     async function wait(ms: number) {
       for (let passed = 0; passed <= ms; passed += SEC) {
         await vi.advanceTimersByTimeAsync(passed === 0 ? 0 : SEC)
-        for (let i = 0; i < (gate ? 50 : 1000); i += 1) {
+        // Ждём условие, а не число оборотов: отпечатки считает другой поток, и на быстрой машине
+        // тысяча оборотов проходила раньше, чем он отвечал. Предел — только чтобы не зависнуть
+        const deadline = performance.now() + 5000
+        for (let i = 0; i <= 2 || (sync.getStatus().state === 'syncing' && !held); i += 1) {
+          if (performance.now() > deadline) throw new Error('проход не закончился за 5 с')
           await new Promise<void>((resolve) => setImmediate(resolve))
-          if (i > 2 && sync.getStatus().state !== 'syncing') break
         }
       }
     }
