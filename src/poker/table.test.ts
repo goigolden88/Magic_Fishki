@@ -330,7 +330,8 @@ describe.each(MODES)('мак по выбору (%s)', (_, rt) => {
     const set = play(s, [{ from: 'p0', msg: { type: 'tableSettings', autoStart: 'slow' }, now: 2000 }], rt)
     expect(set.nextHandAt ?? null).toBeNull()
     const done = play(s, [answer('p0', false, 3000)], rt)
-    expect(done.nextHandAt).toBe(3000 + AUTO_START_MS.fast)
+    expect(done.nextHandAt).toBe(1000 + SHOWDOWN_MIN_MS) // ответил сразу — итог всё равно виден 6 с от вскрытия (Р-136)
+    expect(play(s, [answer('p0', false, 5000)], rt).nextHandAt).toBe(5000 + AUTO_START_MS.fast)
     const late = onTime(s, 1000 + MUCK_VOTE_MS) as TableState
     expect(late.nextHandAt).toBe(1000 + MUCK_VOTE_MS + AUTO_START_MS.fast)
   })
@@ -383,6 +384,16 @@ describe.each(MODES)('пауза после вскрытия (%s)', (_, rt) => {
   it('ва-банк на флопе — докрутка двух улиц', () => {
     const steps: Step[] = [call('p0'), check('p1'), allin('p1'), call('p0')]
     expect(allInHand({ ...PHONES, autoStart: 'fast' }, steps).nextHandAt).toBe(1000 + 6000 + 2 * STREET_TOTAL_MS)
+  })
+
+  it('проигравший без фишек докупился сразу — отсчёт не короче показа итога; докупился позже — обычная пауза', () => {
+    const s = play(newTable(['p0', 'p1'], { ...PHONES, autoStart: 'fast' }), [start('p0', stackedDeck(HU_HOLE, BOARD)), ...allIn.map((x) => ({ ...x, now: 1000 }))], rt)
+    const broke = s.players.find((p) => p.chips === 0)!.id
+    expect(s.nextHandAt ?? null).toBeNull()
+    const rebuy = (now: number) =>
+      play(s, [{ from: broke, msg: { type: 'rebuy', amount: 1000 }, now }, { from: 'p0', msg: { type: 'rebuyAnswer', playerId: broke, approve: true }, now }], rt)
+    expect(rebuy(1900).nextHandAt).toBe(1000 + 6000 + 3 * STREET_TOTAL_MS)
+    expect(rebuy(60_000).nextHandAt).toBe(60_000 + AUTO_START_MS.fast)
   })
 
   it('«Медленно» — 10 с и докрутка', () => {
