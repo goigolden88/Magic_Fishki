@@ -402,7 +402,8 @@ export function parseBackup(text: string, makeId: () => string): ParsedBackup {
 
 // Восстановление ничего не перезаписывает: игры, которых нет по id, добавляются; с тем же id — как были.
 // Постоянные игроки из копии: тот же id — уже есть, остаётся свой; то же имя — один человек, связи
-// в добавленных играх переводятся на здешний id; иначе дописываются в конец со своим id.
+// в добавленных играх переводятся на здешний id; иначе дописываются в конец со своим id. id, признанный здесь
+// «тем же, что другой» (moved — movedRegularIds, #453), — это тот другой: второй раз человек не заводится.
 // Прочие настройки не применяются. Раздачи (Р-54): те, что уже есть по «вечер + номер», не трогаются.
 // Свои чарты (Р-77): те, что уже есть по id, не трогаются — и тогда, когда в копии они изменены
 export function planRestore(
@@ -411,19 +412,21 @@ export function planRestore(
   backup: Backup,
   existingHands: Iterable<[string, number]> = [],
   existingCharts: Iterable<string> = [],
+  moved: ReadonlyMap<string, string> = new Map(),
 ): RestorePlan {
   const players = [...regulars]
   const ids = new Set(players.map((r) => r.id))
   const sameAs = new Map<string, string>() // id постоянного в копии → id постоянного здесь с тем же именем
   for (const r of backup.settings.players) {
     const name = r.name.trim()
-    if (name === '' || ids.has(r.id)) continue
+    const id = moved.get(r.id) ?? r.id
+    if (name === '' || ids.has(id)) continue
     const same = players.find((p) => p.name === name)
     if (same) {
       sameAs.set(r.id, same.id)
     } else {
-      players.push({ id: r.id, name })
-      ids.add(r.id)
+      players.push({ id, name })
+      ids.add(id)
     }
   }
   const relink = (game: Game): Game =>

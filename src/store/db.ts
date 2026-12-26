@@ -7,7 +7,15 @@
 // Синхронизация (#265, src/sync/) ходит сюда же: syncSnapshot, mergeRemote, forgetRecords и событие изменения onChange
 import { eveningSummaries, isBotsEvening, type EveningCounts, type EveningSummary, type SavedHand } from '../calc/evenings'
 import { byName, type OwnChart } from '../calc/ownCharts'
-import { linkRegulars, regularsFromNames, settingsWithDefaults, type Game, type Regular, type Settings } from '../model'
+import {
+  editSettings,
+  mergeSettings,
+  movedRegulars,
+  settingsView,
+  withMovedRegulars,
+  type SettingsRecord,
+} from '../calc/regulars'
+import { linkRegulars, regularsFromNames, type Game, type Regular, type Settings } from '../model'
 import type { HistoryHand } from '../poker/history'
 import { ulid } from '../ulid'
 
@@ -268,15 +276,26 @@ function live<T>(records: (T | Tombstone | HandTombstone)[]): T[] {
 
 const handKey = (h: SavedHand): [string, number] => [h.evening, h.number]
 
-// Новые сверху: по дню игры, в один день — по времени создания (ULID растёт со временем)
+const storedSettings = () => run<SettingsRecord | undefined>('settings', 'readonly', (s) => s.get(SETTINGS_KEY))
+
+// id постоянных, признанных при слиянии «тем же человеком» (#453), → id, под которым он в списке
+export async function movedRegularIds(): Promise<Map<string, string>> {
+  return movedRegulars(await storedSettings())
+}
+
+// Новые сверху: по дню игры, в один день — по времени создания (ULID растёт со временем).
+// regularId участников — верный (movedRegularIds); в самой записи он прежний: игры при слиянии не переписываются
 export async function listGames(): Promise<Game[]> {
   const games = live<Game>(await run<(Game | Tombstone)[]>('games', 'readonly', (s) => s.getAll()))
-  return games.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))
+  const moved = await movedRegularIds()
+  return games
+    .map((g) => withMovedRegulars(g, moved))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))
 }
 
 export async function getGame(id: string): Promise<Game | undefined> {
   const game = await run<Game | Tombstone | undefined>('games', 'readonly', (s) => s.get(id))
-  return isMark(game) ? undefined : game
+  return !game || isMark(game) ? undefined : withMovedRegulars(game, await movedRegularIds())
 }
 
 // Демо-игры (Р-04) не синхронизируются никогда — отметки «не отправлено» у них нет. Метку с тем же id заменяет
@@ -351,16 +370,24 @@ export async function deleteDemoGames(): Promise<number> {
 }
 
 export async function getSettings(): Promise<Settings> {
-  const stored = await run<Partial<Settings> | undefined>('settings', 'readonly', (s) => s.get(SETTINGS_KEY))
-  return settingsWithDefaults(stored)
+  return settingsView(await storedSettings())
 }
 
-// В записи — ещё время правки (#264); экранам его не видно: getSettings берёт только поля настроек
-export async function saveSettings(settings: Settings): Promise<void> {
+// before — настройки, которые были на экране: поверх записанного сейчас ложится только то, что человек изменил
+// (#453), пришедшее с другого устройства или из другой вкладки остаётся; before нет — разница с самой записью.
+// В записи — ещё время правки и метки убранных (calc/regulars.ts), экранам их не видно. Вернёт настройки, как легли
+export async function saveSettings(settings: Settings, before?: Settings): Promise<Settings> {
+  let saved: SettingsRecord | undefined
   await inTx(['settings', DIRTY], (tx) => {
-    tx.objectStore('settings').put({ ...settings, updatedAt: now() }, SETTINGS_KEY)
-    markDirty(tx, { store: 'settings', key: SETTINGS_KEY })
+    const store = tx.objectStore('settings')
+    const old = store.get(SETTINGS_KEY)
+    old.onsuccess = () => {
+      saved = editSettings(old.result as SettingsRecord | undefined, settings, before, now())
+      store.put(saved, SETTINGS_KEY)
+      markDirty(tx, { store: 'settings', key: SETTINGS_KEY })
+    }
   })
+  return settingsView(saved)
 }
 
 // Запись раздачи без времени правки — для сравнения «изменилась ли»
@@ -612,13 +639,39 @@ function markOf(store: SyncedStore, record: StoredRecord, updatedAt: string): To
     : tombstone(record.id as string, updatedAt)
 }
 
-// Влить пришедшее с другого устройства — одной транзакцией: по ключу побеждает поздний updatedAt; у здешней
-// записи без времени правки (настройки до первой записи) — пришедшая. Демо-игра здесь не перезаписывается,
-// пришедшая демо — мимо. Метка старше TOMBSTONE_DAYS — не пишется: она стёрта и на том устройстве; но если она
+// Настройки (#453) — не целиком, а по полям и по человеку (calc/regulars.ts, mergeSettings); чтение здешней — в той же
+// транзакции. 1 — изменилось то, что видят экраны; служебное (время правки) пишется молча
+async function mergeRemoteSettings(records: readonly StoredRecord[], at: number): Promise<number> {
+  let count = 0
+  await inTx(
+    ['settings'],
+    (tx) => {
+      const store = tx.objectStore('settings')
+      const old = store.get(SETTINGS_KEY)
+      old.onsuccess = () => {
+        let local = old.result as SettingsRecord | undefined
+        for (const record of records) {
+          if (typeof record.updatedAt !== 'string') continue
+          const merged = mergeSettings(local, record as SettingsRecord, isoAt(at))
+          if (merged.write) store.put(merged.record, SETTINGS_KEY)
+          if (merged.visible) count += 1
+          local = merged.record
+        }
+      }
+    },
+    null,
+  )
+  if (count > 0) changed('remote')
+  return count
+}
+
+// Влить пришедшее с другого устройства — одной транзакцией: по ключу побеждает поздний updatedAt; настройки —
+// mergeRemoteSettings. Демо-игра здесь не перезаписывается, пришедшая демо — мимо. Метка старше TOMBSTONE_DAYS — не пишется: она стёрта и на том устройстве; но если она
 // позже здешней записи — здешняя стирается совсем (удаление случилось после её правки). Отметок «не отправлено»
 // слияние не ставит. Вернёт, сколько записей изменилось; изменилось — событие remote
 export async function mergeRemote(store: SyncedStore, records: readonly StoredRecord[], at = Date.now()): Promise<number> {
   if (records.length === 0) return 0
+  if (store === 'settings') return mergeRemoteSettings(records, at)
   let count = 0
   await inTx(
     [store, DIRTY],
@@ -644,8 +697,7 @@ export async function mergeRemote(store: SyncedStore, records: readonly StoredRe
             }
             value = markOf(store, record, remoteAt)
           }
-          if (store === 'settings') os.put(value, SETTINGS_KEY)
-          else os.put(value)
+          os.put(value)
           count += 1
         }
       }

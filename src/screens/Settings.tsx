@@ -151,6 +151,7 @@ import {
   listCharts,
   listEvenings,
   listGames,
+  movedRegularIds,
   restoreCharts,
   restoreGames,
   restoreHands,
@@ -231,18 +232,26 @@ export function SettingsScreen() {
   const rate = rateText === null ? null : parseRate(rateText)
   const buyin = parseChips(buyinText)
 
-  // Списки сохраняются сразу, курс и закуп — кнопкой «Сохранить»
-  function update(next: Settings) {
+  // Пишется только разница с тем, что было на экране (#453): пришедшее с другого устройства или из другой вкладки
+  // цело. Последняя запись легла — на экране то, что в базе
+  const writes = useRef(0)
+  async function write(next: Settings, before: Settings) {
     setSettings(next)
-    void saveSettings(next)
+    writes.current += 1
+    const mine = writes.current
+    const stored = await saveSettings(next, before)
+    if (mine === writes.current) setSettings(stored)
+  }
+
+  // Списки сохраняются сразу, курс и закуп — кнопкой «Сохранить»
+  function update(change: Partial<Settings>) {
+    if (settings !== null) void write({ ...settings, ...change }, settings)
   }
 
   async function save(e: FormEvent) {
     e.preventDefault()
     if (rate === null || buyin === null || settings === null) return
-    const next = { ...settings, defaultRate: rate, defaultBuyin: buyin }
-    setSettings(next)
-    await saveSettings(next)
+    await write({ ...settings, defaultRate: rate, defaultBuyin: buyin }, settings)
     setSaved(true)
   }
 
@@ -328,7 +337,7 @@ export function SettingsScreen() {
 
               <AmountsCard
                 amounts={settings.quickAmounts}
-                onChange={(quickAmounts) => update({ ...settings, quickAmounts })}
+                onChange={(quickAmounts) => update({ quickAmounts })}
               />
             </>
           )}
@@ -336,10 +345,10 @@ export function SettingsScreen() {
           {title('players', 'Игроки')}
           {openGroups.players && (
             <>
-              <PlayersCard players={settings.players} onChange={(players) => update({ ...settings, players })} />
+              <PlayersCard players={settings.players} onChange={(players) => update({ players })} />
               <WindowCard
                 size={settings.compareWindow}
-                onChange={(compareWindow) => update({ ...settings, compareWindow })}
+                onChange={(compareWindow) => update({ compareWindow })}
               />
             </>
           )}
@@ -441,13 +450,14 @@ function MoveButtons({ index, length, onMove }: MoveButtonsProps) {
 // Переименование оставляет id — связь с прошлыми играми не рвётся; имена в самих играх — как были (Р-12)
 function PlayersCard({ players, onChange }: { players: Regular[]; onChange: (players: Regular[]) => void }) {
   const [newName, setNewName] = useState('')
-  const [editing, setEditing] = useState<number | null>(null)
+  // Кого переименовывают — по id: пока имя набирают, список может прийти с другого устройства и сдвинуться
+  const [editing, setEditing] = useState<string | null>(null)
   const [editText, setEditText] = useState('')
 
   const name = newName.trim()
   const duplicate = players.some((p) => p.name === name)
   const editName = editText.trim()
-  const editDuplicate = editing !== null && players.some((p, i) => i !== editing && p.name === editName)
+  const editDuplicate = editing !== null && players.some((p) => p.id !== editing && p.name === editName)
 
   function add(e: FormEvent) {
     e.preventDefault()
@@ -459,7 +469,7 @@ function PlayersCard({ players, onChange }: { players: Regular[]; onChange: (pla
   function rename(e: FormEvent) {
     e.preventDefault()
     if (editing === null || !editName || editDuplicate) return
-    onChange(players.map((p, i) => (i === editing ? { ...p, name: editName } : p)))
+    onChange(players.map((p) => (p.id === editing ? { ...p, name: editName } : p)))
     setEditing(null)
   }
 
@@ -476,7 +486,7 @@ function PlayersCard({ players, onChange }: { players: Regular[]; onChange: (pla
       {players.length > 0 && (
         <ul className="list items">
           {players.map((p, i) =>
-            editing === i ? (
+            editing === p.id ? (
               <li key={p.id}>
                 <form className="row" onSubmit={rename}>
                   <input
@@ -504,7 +514,7 @@ function PlayersCard({ players, onChange }: { players: Regular[]; onChange: (pla
                   className="icon"
                   aria-label="Переименовать"
                   onClick={() => {
-                    setEditing(i)
+                    setEditing(p.id)
                     setEditText(p.name)
                   }}
                 >
@@ -724,12 +734,16 @@ function BackupCard(props: { settings: Settings; onPlayers: (players: Regular[])
       parsed.backup,
       keys,
       ownIds,
+      await movedRegularIds(),
     )
+    let players = current.players
     try {
       await restoreGames(plan.added)
       await restoreHands(plan.hands)
       await restoreCharts(plan.charts)
-      if (plan.players.length !== current.players.length) await saveSettings({ ...current, players: plan.players })
+      if (plan.players.length !== current.players.length) {
+        players = (await saveSettings({ ...current, players: plan.players }, current)).players
+      }
     } catch {
       setNote({ ok: false, text: 'Не удалось записать игры — попробуйте ещё раз' })
       return
@@ -757,7 +771,7 @@ function BackupCard(props: { settings: Settings; onPlayers: (players: Regular[])
     const ownGames = mergeOwnGames(ownBefore, parsed.backup.ownGames)
     saveOwnGames(ownGames)
     onLook()
-    onPlayers(plan.players)
+    onPlayers(players)
     setGames(await listGames())
     if (plan.hands.length > 0) allHands().then(setHands, () => undefined)
     if (plan.charts.length > 0) listCharts().then(setCharts, () => undefined)
