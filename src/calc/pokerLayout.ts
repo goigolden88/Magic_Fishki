@@ -161,6 +161,24 @@ export function dockOf(v: {
   return 'none'
 }
 
+// Докрутка стола до моего места на телефоне, где стол под панелью листается. 'turn' — мой ход у стада (#395) и у стола с
+// «Программой вечера» (#422). 'end' — раздача кончилась (#451): только с программой, у ведущего внизу её кнопки; раз на
+// раздачу (scrolled — номер раздачи, после которой уже докрутили): пролистал сам — обратно не дёргает. null — не трогать
+export function seatScroll(v: {
+  wide: boolean
+  stud: boolean
+  program: boolean
+  myTurn: boolean
+  stage: string | null
+  handNumber: number
+  scrolled: number | null
+}): 'turn' | 'end' | null {
+  if (v.wide) return null
+  if (v.myTurn) return v.stud || v.program ? 'turn' : null
+  const ended = v.stage === null && v.handNumber > 0
+  return v.program && ended && v.scrolled !== v.handNumber ? 'end' : null
+}
+
 // Полоса «Ждём хода»: чей ход и сколько секунд; пошёл его запас (#223) — «запас N с»; торги закрыты — кто отдаёт банк
 export function waitLine(v: {
   toActName: string | null
