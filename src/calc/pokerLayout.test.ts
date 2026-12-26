@@ -14,6 +14,7 @@ import {
   SEAT_H_WIDE,
   SEAT_W,
   SEAT_W_WIDE,
+  seatScroll,
   seatSpots,
   seatSpotsStud,
   seatSpotsWide,
@@ -237,6 +238,44 @@ function wideRect(p: Spot, mine: boolean): Rect {
 function overlap(a: Rect, b: Rect): boolean {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
+
+describe('докрутка до моего места', () => {
+  // Телефон, стол холдема с программой, раздача 5 идёт, ход не мой
+  const at = (o: Partial<Parameters<typeof seatScroll>[0]> = {}) =>
+    seatScroll({ wide: false, stud: false, program: true, myTurn: false, stage: 'flop', handNumber: 5, scrolled: null, ...o })
+  const ended = { stage: null }
+
+  it('мой ход — у стола с программой и у стада; чужой — нет', () => {
+    expect(at({ myTurn: true })).toBe('turn')
+    expect(at({ myTurn: true, program: false, stud: true })).toBe('turn')
+    expect(at()).toBeNull()
+    // Докрутка после прошлой раздачи ходу не мешает
+    expect(at({ myTurn: true, scrolled: 4 })).toBe('turn')
+  })
+
+  it('раздача кончилась — раз на раздачу; следующая — снова', () => {
+    expect(at(ended)).toBe('end')
+    expect(at({ ...ended, scrolled: 5 })).toBeNull()
+    expect(at({ stage: 'preflop', handNumber: 6, scrolled: 5 })).toBeNull()
+    expect(at({ ...ended, handNumber: 6, scrolled: 5 })).toBe('end')
+  })
+
+  it('до первой раздачи — не трогает', () => {
+    expect(at({ ...ended, handNumber: 0 })).toBeNull()
+  })
+
+  it('широкое окно — никогда', () => {
+    expect(at({ wide: true, myTurn: true })).toBeNull()
+    expect(at({ wide: true, stud: true, myTurn: true })).toBeNull()
+    expect(at({ wide: true, ...ended })).toBeNull()
+  })
+
+  it('стол без программы: холдем — никогда, стад — только в мой ход', () => {
+    expect(at({ program: false, myTurn: true })).toBeNull()
+    expect(at({ program: false, ...ended })).toBeNull()
+    expect(at({ program: false, stud: true, ...ended })).toBeNull()
+  })
+})
 
 describe('панель внизу экрана стола', () => {
   const view = (o: Partial<Parameters<typeof dockOf>[0]> = {}) => ({

@@ -22,6 +22,7 @@ import {
   betSlider,
   betStepChips,
   dockOf,
+  seatScroll,
   secondsText,
   SLIDER_TRACK,
   sliderAmount,
@@ -1925,12 +1926,29 @@ export function PokerTable(props: {
   // Широкое окно (#210): панель хода — у правого нижнего угла стола, точки мест — свои, справа внизу мест нет
   const wide = useWide(WIDE_TABLE_QUERY)
   const spots = spotsBySeat(v.maxSeats, mySeat, wide, v.stud !== null)
-  // Стад (#395) на низком телефоне и стол со строкой программы вечера (#422): в мой ход панель высокая, стол под ней
-  // листается — показать моё место целиком
-  const tallTurn = (v.stud !== null || table?.program !== undefined) && !wide && v.actions?.myTurn === true
+  // Стад (#395) на низком телефоне и стол со строкой программы вечера (#422): в мой ход и после раздачи (#451) панель
+  // высокая, стол под ней листается — показать моё место целиком
+  const scrolled = useRef<number | null>(null) // раздача, после которой уже докрутили
+  const scroll = seatScroll({
+    wide,
+    stud: v.stud !== null,
+    program: table?.program !== undefined,
+    myTurn: v.actions?.myTurn === true,
+    stage: v.stage,
+    handNumber: v.handNumber,
+    scrolled: scrolled.current,
+  })
   useLayoutEffect(() => {
-    if (tallTurn) wrap.current?.querySelector('.seat.me')?.scrollIntoView({ block: 'nearest' })
-  }, [tallTurn])
+    const seat = wrap.current?.querySelector('.seat.me')
+    if (!scroll || !seat) return
+    if (scroll === 'end') {
+      scrolled.current = v.handNumber
+      // Моё место не под кнопками, а выше — человек сам ушёл вниз, к карточкам под столом: не возвращать
+      const area = seat.closest('.table-scroll')
+      if (area && seat.getBoundingClientRect().bottom <= area.getBoundingClientRect().bottom) return
+    }
+    seat.scrollIntoView({ block: 'nearest' })
+  }, [scroll])
   const hudSeat = v.seats.find((s) => s.id === hudOf && s.hud !== null)
   const showNote = (name: string, edit: boolean) => {
     setHudOf(null)
