@@ -908,6 +908,73 @@ async function playersYearsOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+// Пока «Настройки» открыты, в базу приходит «Гена» — как из другой вкладки: экран о нём не знает
+const ANOTHER_TAB = `new Promise((resolve, reject) => {
+  const open = indexedDB.open('magic_fishki')
+  open.onerror = () => reject(open.error)
+  open.onsuccess = () => {
+    const tx = open.result.transaction('settings', 'readwrite')
+    const store = tx.objectStore('settings')
+    const old = store.get('settings')
+    old.onsuccess = () => {
+      const at = new Date().toISOString()
+      store.put({ ...old.result, players: [...old.result.players, { id: 'shots-gena', name: 'Гена', updatedAt: at }], updatedAt: at }, 'settings')
+    }
+    tx.oncomplete = () => { open.result.close(); resolve(true) }
+    tx.onerror = () => reject(tx.error)
+  }
+})`
+
+// «Постоянные игроки» (#453): завести троих, переименовать, переставить, убрать; тем временем пришёл четвёртый —
+// правка окна сравнения его не стирает; после перезагрузки список тот же. npm run shots -- postoyannye
+async function regularsOnly(cdp: Cdp): Promise<void> {
+  const press = (d: Device, name: string, label: string) =>
+    d.eval(`(() => {
+      const row = [...document.querySelectorAll('li.item')].find((li) => li.firstElementChild.textContent === ${JSON.stringify(name)})
+      row.querySelector('button[aria-label=${JSON.stringify(label)}]').click()
+      return true
+    })()`)
+  const list = async (d: Device, ...expected: string[]) => {
+    const names = '[...document.querySelectorAll(\'li.item > .grow\')].map((el) => el.textContent).join(\', \')'
+    for (let i = 0; i < 50 && (await d.eval<string>(names)) !== expected.join(', '); i++) await new Promise((r) => setTimeout(r, 100))
+    const shown = await d.eval<string>(names)
+    if (shown !== expected.join(', ')) throw new Error(`в списке «${shown}», а не «${expected.join(', ')}»`)
+  }
+  for (const size of SIZES.slice(0, 2)) {
+    console.log(`Постоянные игроки, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await screen('Постоянные игроки', size, async () => {
+      await openSettings(d, 'Игроки')
+      await d.waitText('Постоянные игроки')
+      await pickTheme(d, runTheme)
+      for (const name of ['Аня', 'Боря', 'Вера']) {
+        await d.type('input[placeholder="Имя игрока"]', name)
+        await submit(d, 'input[placeholder="Имя игрока"]')
+        await d.waitText(name)
+      }
+      await press(d, 'Боря', 'Переименовать')
+      await d.waitFor('input[aria-label="Новое имя"]')
+      await d.type('input[aria-label="Новое имя"]', 'Борис')
+      await submit(d, 'input[aria-label="Новое имя"]')
+      await list(d, 'Аня', 'Борис', 'Вера')
+      await press(d, 'Вера', 'Выше')
+      await list(d, 'Аня', 'Вера', 'Борис')
+      await d.eval('(window.confirm = () => true, true)')
+      await press(d, 'Аня', 'Удалить')
+      await list(d, 'Вера', 'Борис')
+      await d.eval(ANOTHER_TAB)
+      await d.eval(`(document.querySelector('button[aria-label="Больше"]').click(), true)`)
+      await list(d, 'Вера', 'Борис', 'Гена')
+      await openSettings(d, 'Игроки')
+      await list(d, 'Вера', 'Борис', 'Гена')
+      const step = await d.eval<string>(`document.querySelector('.stepper-value').textContent`)
+      if (step !== '6') throw new Error(`окно сравнения ${step}, а не 6`)
+      await choicesFit(d, 'Постоянные игроки', 'li.item')
+      await d.shot('05zz-postoyannye')
+    })
+  }
+}
+
 // Гамма — касанием в «Оформлении» на открытых «Настройках»; «Ночь» — как у того, кто не выбирал
 async function pickTheme(d: Device, theme: Theme): Promise<void> {
   if (theme === 'night') return
@@ -7794,7 +7861,9 @@ async function main(): Promise<void> {
     const onlyProgramSet = process.argv.includes('nabor') // npm run shots -- nabor: «Программа вечера» в форме комнаты (#423)
     const onlyClock = process.argv.includes('chasy') // npm run shots -- chasy: «Часы турнира» (#425)
     const onlyClockGame = process.argv.includes('chasy-igroki') // npm run shots -- chasy-igroki: часы с игроками и деньгами (#426)
+    const onlyRegulars = process.argv.includes('postoyannye') // npm run shots -- postoyannye: «Постоянные игроки» (#453)
     const part =
+      onlyRegulars ||
       onlyClockGame ||
       onlyClock ||
       onlyProgramSet ||
@@ -7873,6 +7942,7 @@ async function main(): Promise<void> {
     if (onlyBadugi) await badugiOnly(cdp)
     if (onlyBomb) await bombOnly(cdp)
     if (onlyFixed) await fixedOnly(cdp)
+    if (onlyRegulars) await regularsOnly(cdp)
     if (onlyYears) await playersYearsOnly(cdp)
     if (onlySitOut) await sitOutOnly(cdp)
     if (onlyShuffle) await shuffleOnly(cdp)
@@ -7930,6 +8000,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !part) await syncOnly(cdp)
     if (!onlyTable && !part) await feedbackOnly(cdp)
     if (!onlyTable && !part) await playersYearsOnly(cdp)
+    if (!onlyTable && !part) await regularsOnly(cdp)
     if (!onlyTable && !uchet && !part) await fixedOnly(cdp)
     if (!onlyTable && !uchet && !part) await bombOnly(cdp)
     if (!onlyTable && !uchet && !part) await pickOnly(cdp)

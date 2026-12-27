@@ -1,88 +1,17 @@
 // Копия из FamilyCore@d9e5ec6 (core/sync.test.ts), правится здесь: тесты прохода под свой порт —
-// подставной GitHub в памяти и «устройства» с базой в памяти по правилам src/store/db.ts (их — store/syncMerge.test.ts)
+// подставной GitHub в памяти (testing.ts) и «устройства» с базой в памяти по правилам src/store/db.ts (их — store/syncMerge.test.ts)
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mergeSettings, type SettingsRecord } from '../calc/regulars'
 import type { DirtyMark } from '../store/db'
-import { GitHubError, blobSha, createClient, type Client, type FileToWrite } from './github'
+import { blobSha, createClient } from './github'
 import { buildFiles, expiredMark, parseFile, recordKey, type PrefRecord, type SyncData, type SyncRecord, type SyncStore } from './layout'
 import { createSync, dirtyKey, planDownload, planUpload, runSync, type Memory, type Ports } from './sync'
+import { fakeRepo } from './testing'
 
 const DAY = 24 * 60 * 60 * 1000
 const T0 = Date.parse('2026-11-01T12:00:00.000Z')
 const iso = (ms: number) => new Date(ms).toISOString()
 const REPO = 'vasya-test/fishki-data#main'
-
-// ─── Подставной GitHub ─────────────────────────────────────────────────────
-
-function fakeRepo(initial: Record<string, string> = {}) {
-  let files: Record<string, string> = { ...initial }
-  let head: string | null = Object.keys(initial).length > 0 ? 'commit0' : null
-  let counter = 0
-  let staged: { files: readonly FileToWrite[]; deletes: readonly string[] } | null = null
-  const calls: string[] = []
-  let raceOnce: (() => void) | null = null
-
-  const api: Client = {
-    tokenExpiry: () => null,
-    info: () => Promise.resolve({ fullName: 'vasya-test/fishki-data', private: true, canWrite: true, defaultBranch: 'main' }),
-    head: () => {
-      calls.push('head')
-      return Promise.resolve(head)
-    },
-    tree: async () => {
-      calls.push('tree')
-      const entries = []
-      for (const [path, content] of Object.entries(files)) entries.push({ path, sha: await blobSha(content), type: 'blob' as const })
-      return entries
-    },
-    blob: async (sha) => {
-      calls.push('blob')
-      for (const content of Object.values(files)) if ((await blobSha(content)) === sha) return content
-      throw new Error(`Нет блоба ${sha}`)
-    },
-    createFirst: (file) => {
-      calls.push('createFirst')
-      files[file.path] = file.content
-      counter += 1
-      head = `commit${counter}`
-      return Promise.resolve(head)
-    },
-    commit: ({ files: toWrite, deletes }) => {
-      calls.push('commit')
-      staged = { files: toWrite, deletes: deletes ?? [] }
-      counter += 1
-      return Promise.resolve(`commit${counter}`)
-    },
-    moveBranch: (sha) => {
-      calls.push('moveBranch')
-      if (raceOnce) {
-        raceOnce()
-        raceOnce = null
-        staged = null
-        return Promise.reject(new GitHubError('is at abc but expected def', { conflict: true }))
-      }
-      if (staged) {
-        for (const file of staged.files) files[file.path] = file.content
-        for (const path of staged.deletes) delete files[path]
-        staged = null
-      }
-      head = sha
-      return Promise.resolve()
-    },
-  }
-
-  return {
-    api,
-    calls,
-    files: () => files,
-    // Кто-то отправил раньше нас: правит файлы и двигает голову
-    raceNextPush(change: Record<string, string>) {
-      raceOnce = () => {
-        files = { ...files, ...change }
-        head = 'other'
-      }
-    },
-  }
-}
 
 // ─── «Устройство»: база в памяти по правилам store/db.ts ───────────────────
 
@@ -129,10 +58,9 @@ function device(clock: { now: number }) {
       let n = 0
       for (const r of records) {
         if (store === 'settings') {
-          if (!settings || settings.updatedAt < r.updatedAt) {
-            settings = r
-            n += 1
-          }
+          const merged = mergeSettings(settings ?? undefined, r as SettingsRecord, iso(clock.now))
+          settings = merged.record as SyncRecord
+          if (merged.visible) n += 1
         } else if (store === 'prefs') {
           const p = r as unknown as PrefRecord
           const local = prefs.get(p.key)

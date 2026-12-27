@@ -267,6 +267,14 @@ describe('файл-копия: восстановление ничего не п
     expect(plan.added[0].entries).toEqual(game('g1').entries)
   })
 
+  it('id из копии признан здесь «тем же, что другой» (#453) — второй раз не заводится; тот другой убран — возвращается он', () => {
+    const backup = backupOf([], { ...SETTINGS, players: [ANYA] })
+    const moved = new Map([['r-anya', 'first']])
+    const renamed = [{ id: 'first', name: 'Анна' }]
+    expect(planRestore([], renamed, backup, [], [], moved).players).toEqual(renamed)
+    expect(planRestore([], [], backup, [], [], moved).players).toEqual([{ id: 'first', name: 'Аня' }])
+  })
+
   it('копия с нулём игр ничего не меняет', () => {
     const backup = backupOf([], settingsWithDefaults())
     expect(planRestore(['g1'], [ANYA], backup)).toEqual({ added: [], existing: 0, players: [ANYA], hands: [], charts: [] })

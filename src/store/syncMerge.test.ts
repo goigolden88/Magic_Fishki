@@ -70,7 +70,7 @@ describe('mergeRemote', () => {
     expect((await syncSnapshot()).games).toEqual([])
   })
 
-  it('раздачи — по [evening, number]; настройки без времени правки уступают пришедшим', async () => {
+  it('раздачи — по [evening, number]; настройки, которых здесь не сохраняли, уступают пришедшим, правленное позже — нет', async () => {
     await mergeRemote('hands', [
       { evening: 'local-1', number: 2, code: null, startedAt: 1, hand: { number: 2 }, updatedAt: iso(1000) },
       { evening: 'local-1', number: 1, code: null, startedAt: 1, hand: { number: 1 }, updatedAt: iso(1000) },

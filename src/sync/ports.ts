@@ -1,5 +1,6 @@
 // Порт синхронизации (#265) поверх своего хранилища: IndexedDB — только через src/store/db.ts,
 // ключи памяти браузера — через src/screens/pokerStorage.ts. Демо-игры сюда не попадают (syncSnapshot)
+import { NO_TIME } from '../calc/regulars'
 import { THEME_KEY, themeOf } from '../calc/theme'
 import { applySyncedPrefs, syncedPrefs } from '../screens/pokerStorage'
 import { applyTheme, loadThemeChoice } from '../screens/theme'
@@ -31,7 +32,9 @@ export const realPorts: Ports = {
     const snap = await syncSnapshot()
     return {
       games: snap.games as SyncRecord[],
-      settings: snap.settings && typeof snap.settings.updatedAt === 'string' ? (snap.settings as SyncRecord) : null,
+      // Настройки, сохранённые до появления синхронизации, времени правки не имеют — уходят как самые ранние (#453)
+      // Со временем — как лежит, вплоть до порядка полей: иначе файл отличался бы от пришедшего и ушёл обратно
+      settings: snap.settings && ((snap.settings.updatedAt === undefined ? { ...snap.settings, updatedAt: NO_TIME } : snap.settings) as SyncRecord),
       hands: snap.hands as SyncRecord[],
       charts: snap.charts as SyncRecord[],
       prefs: syncedPrefs(),
