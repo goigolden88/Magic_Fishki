@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import type { Regular, Settings } from '../model'
+import type { Game, Regular, Settings } from '../model'
 import { random } from './allInOdds'
-import { editSettings, mergeSettings, movedRegulars, NO_TIME, settingsView, withMovedRegulars, type SettingsRecord } from './regulars'
+import {
+  addFound,
+  editSettings,
+  findInGames,
+  mergeSettings,
+  movedRegulars,
+  NO_TIME,
+  settingsView,
+  withMovedRegulars,
+  type SettingsRecord,
+} from './regulars'
 
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 12, minute)).toISOString()
 const NOW = at(1000)
@@ -123,6 +133,121 @@ describe('правка на экране поверх записи', () => {
     const fresh = edit(undefined, 9, () => ({ compareWindow: 9 }))
     const old = { defaultRate: 1, players: [ANYA], quickAmounts: [100], defaultBuyin: 700, compareWindow: 7, updatedAt: NO_TIME }
     expect(settingsView(merged(fresh, old))).toEqual({ defaultRate: 1, players: [ANYA], quickAmounts: [100], defaultBuyin: 700, compareWindow: 9 })
+  })
+})
+
+// Игра дня `day`; участник — имя гостя или [имя, id постоянного]
+type Who = string | [string, string]
+function played(day: number, who: Who[], over: Partial<Game> = {}): Game {
+  const id = `g${String(day).padStart(2, '0')}`
+  const players = who.map((w, i) => (typeof w === 'string' ? { id: `${id}-${i}`, name: w } : { id: `${id}-${i}`, name: w[0], regularId: w[1] }))
+  return { id, name: 'Вечер', date: `2026-10-${String(day).padStart(2, '0')}`, rate: 1, players, entries: [], closed: true, updatedAt: at(0), ...over }
+}
+
+describe('«Найти в играх»: кого предлагает (#454)', () => {
+  const rows = (record: SettingsRecord | undefined, games: Game[]) =>
+    findInGames(record, games).map((f) => [f.name, f.games, f.status, f.picked])
+
+  it('гости: с двух закрытых игр — отмечены сразу; с одной и без закрытых — нет; связанный с тем, кто в списке, — мимо', () => {
+    const games = [played(1, ['Ира', 'Олег', ['Аня', ANYA.id]]), played(2, ['Ира']), played(3, ['Юля'], { closed: false })]
+    expect(rows(withPlayers(1, ANYA), games)).toEqual([
+      ['Ира', 2, 'guest', true],
+      ['Олег', 1, 'guest', false],
+      ['Юля', 0, 'guest', false],
+    ])
+    expect(findInGames(withPlayers(1, ANYA), [played(1, [['Аня', ANYA.id]])])).toEqual([])
+  })
+
+  it('связь ведёт на того, кого в списке нет: пропал сам — отмечен, убран человеком — нет, и с пометкой', () => {
+    const removed = edit(withPlayers(1, ANYA, BORYA), 5, () => ({ players: [ANYA] }))
+    const games = [played(1, [['Боря', BORYA.id], ['Вера', VERA.id]]), played(2, [['Боря', BORYA.id]]), played(3, ['Боря'])]
+    expect(rows(removed, games)).toEqual([
+      ['Боря', 3, 'removed', false],
+      ['Вера', 1, 'lost', true],
+    ])
+    expect(rows(undefined, games).map((r) => r[2])).toEqual(['lost', 'lost'])
+  })
+
+  it('имя в списке, а часть игр с ним не связана — гостем или под прежним id: в строке только эти игры, отмечен', () => {
+    const games = [played(1, [['Аня', ANYA.id]]), played(2, ['Аня']), played(3, [['Аня', 'old']]), played(4, ['Аня'], { closed: false })]
+    expect(rows(withPlayers(1, ANYA), games)).toEqual([['Аня', 2, 'listed', true]])
+  })
+
+  it('порядок: чаще — выше, поровну — кто играл позже; без закрытых игр — в конце; дважды в игре — одна', () => {
+    const games = [played(1, ['А', 'Б', 'В']), played(2, ['Б', 'Б']), played(3, ['Г']), played(4, ['В']), played(5, ['Д'], { closed: false })]
+    expect(rows(undefined, games).map((r) => [r[0], r[1]])).toEqual([['В', 2], ['Б', 2], ['Г', 1], ['А', 1], ['Д', 0]])
+  })
+
+  it('демо-игры — мимо; имя — точно, кроме пробелов по краям; пустое имя — мимо', () => {
+    const games = [played(1, ['Саша', 'саша', ' Саша ', '  ']), played(2, ['Александр']), played(3, ['Аня'], { demo: true })]
+    expect(rows(undefined, games).map((r) => r[0]).sort()).toEqual(['Александр', 'Саша', 'саша'])
+  })
+
+  it('один потерянный id под разными именами — одна строка, имя — из последней по дате игры', () => {
+    const games = [played(9, [['Анна', 'a']]), played(2, [['Аня', 'a']])]
+    expect(findInGames(undefined, games)).toEqual([{ name: 'Анна', ids: ['a'], games: 2, status: 'lost', picked: true }])
+  })
+
+  it('одно имя с несколькими потерянными id и гость — одна строка; ранний id — первым; id, признанный другим, — он', () => {
+    const games = [played(1, [['Аня', '05']]), played(2, [['Аня', '03']]), played(3, ['Аня']), played(4, [['Аня', '07']])]
+    const record: SettingsRecord = { gone: [{ id: '07', updatedAt: at(1), movedTo: '03' }], updatedAt: at(1) }
+    expect(findInGames(record, games)).toEqual([{ name: 'Аня', ids: ['03', '05'], games: 4, status: 'lost', picked: true }])
+  })
+})
+
+describe('«Найти в играх»: отмеченные — в список (#454)', () => {
+  const ids = () => {
+    let n = 0
+    return () => `new${++n}`
+  }
+
+  it('новые — в конец в порядке строк; потерянный возвращается со своим id, его игры не переписываются; прочие id — на него', () => {
+    const games = [played(1, [['Боря', '05'], 'Ира']), played(2, [['Боря', '03'], 'Ира']), played(3, [['Боря', '05'], ['Аня', ANYA.id]])]
+    const done = addFound(withPlayers(1, ANYA), games, ['Ира', 'Боря'], at(9), ids())
+    expect(players(done.record!)).toEqual([ANYA, { id: '03', name: 'Боря' }, { id: 'new1', name: 'Ира' }])
+    expect(movedRegulars(done.record!)).toEqual(new Map([['05', '03']]))
+    expect(done).toMatchObject({ added: 2, linked: 3 })
+    expect(done.games.map((g) => g.id)).toEqual(['g01', 'g02'])
+    expect(done.games[0]).toEqual({ ...games[0], updatedAt: at(9), players: [games[0].players[0], { ...games[0].players[1], regularId: 'new1' }] })
+  })
+
+  it('имя уже в списке: потерянный id указывает на человека из списка, имя в списке — прежнее', () => {
+    const done = addFound(withPlayers(1, ANYA), [played(1, [['Аня', '00']]), played(2, ['Аня'])], ['Аня'], at(9), ids())
+    expect(players(done.record!)).toEqual([ANYA])
+    expect(movedRegulars(done.record!)).toEqual(new Map([['00', ANYA.id]]))
+    expect(done).toMatchObject({ added: 0, linked: 2 })
+    // Только гостем — список прежний, переписана одна игра
+    const guest = addFound(withPlayers(1, ANYA), [played(2, ['Аня'])], ['Аня'], at(9), ids())
+    expect(guest).toMatchObject({ record: null, added: 0, linked: 1 })
+  })
+
+  it('другое устройство тем временем признало его «тем же, что потерянный id», — после слияния человек один и на месте', () => {
+    const later: Regular = { id: '09A', name: 'Аня' }
+    const listed = withPlayers(2, later)
+    const here = addFound(listed, [played(1, [['Аня', ANYA.id]])], ['Аня'], at(9), ids()).record!
+    const there = merged(listed, withPlayers(1, ANYA))
+    expect(movedRegulars(there)).toEqual(new Map([[later.id, ANYA.id]]))
+    for (const r of [merged(here, there), merged(there, here)]) {
+      expect(players(r)).toEqual([later])
+      expect(movedRegulars(r)).toEqual(new Map([[ANYA.id, later.id]]))
+    }
+  })
+
+  it('убранный, но отмеченный, возвращается: метки нет, и обмен его не убирает', () => {
+    const removed = edit(withPlayers(1, ANYA, BORYA), 5, () => ({ players: [ANYA] }))
+    const back = addFound(removed, [played(1, [['Боря', BORYA.id]])], ['Боря'], at(6), ids()).record!
+    expect(back.gone).toEqual([])
+    expect(players(merged(back, removed))).toEqual([ANYA, BORYA])
+  })
+
+  it('не отмеченных и демо не трогает; второй раз — уже нечего', () => {
+    const games = [played(1, ['Ира', 'Олег']), played(2, ['Ира'], { demo: true })]
+    const done = addFound(undefined, games, ['Ира'], at(9), ids())
+    expect(done.games.map((g) => g.id)).toEqual(['g01'])
+    expect(done.games[0].players[1]).toEqual({ id: 'g01-1', name: 'Олег' })
+    const now = [done.games[0], games[1]]
+    expect(findInGames(done.record!, now).map((f) => f.name)).toEqual(['Олег'])
+    expect(addFound(done.record!, now, ['Ира'], at(10), ids())).toEqual({ record: null, games: [], added: 0, linked: 0 })
   })
 })
 

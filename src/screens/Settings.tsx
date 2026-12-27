@@ -141,11 +141,15 @@ import { loadOpenGroups, saveOpenGroups, type SettingsGroup } from './settingsGr
 import { MAX_WINDOW, MIN_WINDOW, moveItem, type Game, type Regular, type Settings } from '../model'
 import { eveningCounts, isBotsEvening, type EveningCounts, type EveningSummary, type SavedHand } from '../calc/evenings'
 import type { OwnChart } from '../calc/ownCharts'
+import { allPicked, toggleAll } from '../calc/pick'
+import type { FoundPlayer } from '../calc/regulars'
 import {
+  addFoundPlayers,
   allHands,
   chartIds,
   deleteDemoGames,
   deleteEvenings,
+  findPlayers,
   getSettings,
   handKeys,
   listCharts,
@@ -212,6 +216,7 @@ export function SettingsScreen() {
   const [ownGames, setOwnGames] = useState(loadOwnGames) // свои игры (#225): их правит «Свои игры», выбирает «Быстрая комната»
   const [openGroups, setOpenGroups] = useState(loadOpenGroups) // развёрнутые разделы (#234), на этом устройстве
   const [changes, setChanges] = useState(false) // открыт «Что нового» (#261)
+  const [linked, setLinked] = useState(0) // «Найти в играх» (#454) переписало игры — «Копия данных» читает их заново
 
   const syncStatus = useSyncStatus()
   const remote = useRemoteVersion() // влитое с другого устройства (#265) — настройки и карточки перечитываются
@@ -345,7 +350,14 @@ export function SettingsScreen() {
           {title('players', 'Игроки')}
           {openGroups.players && (
             <>
-              <PlayersCard players={settings.players} onChange={(players) => update({ players })} />
+              <PlayersCard
+                players={settings.players}
+                onChange={(players) => update({ players })}
+                onFound={({ players }) => {
+                  setSettings((s) => s && { ...s, players })
+                  setLinked((n) => n + 1)
+                }}
+              />
               <WindowCard
                 size={settings.compareWindow}
                 onChange={(compareWindow) => update({ compareWindow })}
@@ -386,6 +398,7 @@ export function SettingsScreen() {
             <>
               <BackupCard
                 settings={settings}
+                linked={linked}
                 onPlayers={(players) => setSettings((s) => s && { ...s, players })}
                 onLook={() => {
                   setMyLook(loadMyLook())
@@ -448,7 +461,12 @@ function MoveButtons({ index, length, onMove }: MoveButtonsProps) {
 }
 
 // Переименование оставляет id — связь с прошлыми играми не рвётся; имена в самих играх — как были (Р-12)
-function PlayersCard({ players, onChange }: { players: Regular[]; onChange: (players: Regular[]) => void }) {
+function PlayersCard(props: {
+  players: Regular[]
+  onChange: (players: Regular[]) => void
+  onFound: (settings: Settings) => void // «Найти в играх» уже записало список и игры
+}) {
+  const { players, onChange, onFound } = props
   const [newName, setNewName] = useState('')
   // Кого переименовывают — по id: пока имя набирают, список может прийти с другого устройства и сдвинуться
   const [editing, setEditing] = useState<string | null>(null)
@@ -535,7 +553,108 @@ function PlayersCard({ players, onChange }: { players: Regular[]; onChange: (pla
         </button>
       </form>
       {name && duplicate && <p className="warn">Такой игрок уже есть</p>}
+      <FoundPlayers players={players} onAdded={onFound} />
     </section>
+  )
+}
+
+const FOUND_NOTES: Record<FoundPlayer['status'], string> = {
+  listed: ' · уже в списке — связать прошлые игры',
+  removed: ' · убран из списка',
+  lost: '',
+  guest: '',
+}
+
+// «Найти в играх» (#454, Р-165): люди из прошлых игр, которых статистика не видит. Список и игры перечитываются
+// после каждой правки постоянных и после обмена; никого не нашлось — кнопки нет
+function FoundPlayers({ players, onAdded }: { players: Regular[]; onAdded: (settings: Settings) => void }) {
+  const [found, setFound] = useState<FoundPlayer[]>([])
+  const [open, setOpen] = useState(false)
+  // Галочки, которых коснулся человек, — по имени; остальные — как отмечены сразу
+  const [touched, setTouched] = useState<ReadonlyMap<string, boolean>>(new Map())
+  const [note, setNote] = useState<Note | null>(null)
+  const [busy, setBusy] = useState(false)
+  const remote = useRemoteVersion()
+
+  useEffect(() => {
+    let actual = true
+    findPlayers().then(
+      (next) => actual && setFound(next),
+      () => undefined,
+    )
+    return () => {
+      actual = false
+    }
+  }, [players, remote])
+
+  const names = found.map((f) => f.name)
+  const picked = new Set(found.filter((f) => touched.get(f.name) ?? f.picked).map((f) => f.name))
+
+  function pickAll() {
+    const next = toggleAll(names, picked)
+    setTouched(new Map([...touched, ...names.map((n) => [n, next.has(n)] as const)]))
+  }
+
+  async function add() {
+    if (busy) return
+    setBusy(true)
+    try {
+      const { added, linked, settings } = await addFoundPlayers([...picked])
+      setFound(await findPlayers())
+      onAdded(settings)
+      setNote({ ok: true, text: `Добавлено ${added}, связано игр: ${linked}` })
+    } catch {
+      setNote({ ok: false, text: 'Не удалось записать — попробуйте ещё раз' })
+    }
+    setBusy(false)
+  }
+
+  return (
+    <>
+      {found.length > 0 && (
+        <button
+          type="button"
+          className="big wide"
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open)
+            setNote(null)
+          }}
+        >
+          Найти в играх · {found.length}
+        </button>
+      )}
+      {found.length > 0 && open && (
+        <fieldset className="players-pick">
+          <legend className="muted">
+            Кто играл в прошлых играх: отмечено {picked.size} из {found.length}
+          </legend>
+          <button type="button" className="big wide" onClick={pickAll}>
+            {allPicked(names, picked) ? 'Снять все' : 'Выбрать всех'}
+          </button>
+          {found.map((f) => (
+            <label key={f.name} className="check found-player">
+              <input
+                type="checkbox"
+                checked={picked.has(f.name)}
+                onChange={(e) => setTouched(new Map([...touched, [f.name, e.target.checked]]))}
+              />
+              <span className="grow">
+                <span className="found-name">{f.name}</span>
+                <span className="muted">
+                  {f.games > 0 ? `игр: ${f.games}` : 'закрытых игр нет'}
+                  {FOUND_NOTES[f.status]}
+                </span>
+              </span>
+            </label>
+          ))}
+          <button type="button" className="big primary wide" disabled={busy || picked.size === 0} onClick={() => void add()}>
+            Добавить отмеченных: {picked.size}
+          </button>
+        </fieldset>
+      )}
+      {note && <p className={note.ok ? 'ok' : 'warn'}>{note.text}</p>}
+    </>
   )
 }
 
@@ -639,8 +758,13 @@ type Note = { ok: boolean; text: string }
 
 // Файл-копия (Р-11): игры живут только в браузере — копия переносит их на другое устройство и спасает при очистке.
 // С Р-54 в копии и раздачи прошлых вечеров покера
-function BackupCard(props: { settings: Settings; onPlayers: (players: Regular[]) => void; onLook: () => void }) {
-  const { settings, onPlayers, onLook } = props
+function BackupCard(props: {
+  settings: Settings
+  linked: number // сменилось — игры переписаны, пока карточка открыта
+  onPlayers: (players: Regular[]) => void
+  onLook: () => void
+}) {
+  const { settings, linked, onPlayers, onLook } = props
   const [games, setGames] = useState<Game[] | null>(null)
   const [hands, setHands] = useState<SavedHand[]>([])
   const [charts, setCharts] = useState<OwnChart[]>([])
@@ -654,7 +778,7 @@ function BackupCard(props: { settings: Settings; onPlayers: (players: Regular[])
     void listGames().then(setGames)
     allHands().then(setHands, () => setHands([]))
     listCharts().then(setCharts, () => setCharts([]))
-  }, [])
+  }, [linked])
 
   // Отдана — запоминаем момент копии: игры, изменённые позже, — «после неё»
   function remember(at: string) {

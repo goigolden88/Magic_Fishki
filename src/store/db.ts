@@ -8,11 +8,15 @@
 import { eveningSummaries, isBotsEvening, type EveningCounts, type EveningSummary, type SavedHand } from '../calc/evenings'
 import { byName, type OwnChart } from '../calc/ownCharts'
 import {
+  addFound,
   editSettings,
+  findInGames,
   mergeSettings,
   movedRegulars,
   settingsView,
   withMovedRegulars,
+  type FoundAdded,
+  type FoundPlayer,
   type SettingsRecord,
 } from '../calc/regulars'
 import { linkRegulars, regularsFromNames, type Game, type Regular, type Settings } from '../model'
@@ -388,6 +392,43 @@ export async function saveSettings(settings: Settings, before?: Settings): Promi
     }
   })
   return settingsView(saved)
+}
+
+// «Найти в играх» (#454): люди из прошлых игр, которых статистика не видит (calc/regulars.ts, findInGames)
+export async function findPlayers(): Promise<FoundPlayer[]> {
+  const games = live<Game>(await run<(Game | Tombstone)[]>('games', 'readonly', (s) => s.getAll()))
+  return findInGames(await storedSettings(), games)
+}
+
+// Отмеченных из найденных — в список, их прошлые игры — за ними (addFound): список и игры одной транзакцией и одним
+// событием; поиск — заново по тому, что в базе сейчас. Переписываются и отмечаются «не отправлено» только игры, где
+// был гость. Вернёт, сколько человек добавлено и игр связано, и настройки, как легли
+export async function addFoundPlayers(names: readonly string[]): Promise<{ added: number; linked: number; settings: Settings }> {
+  let done: FoundAdded = { record: null, games: [], added: 0, linked: 0 }
+  await inTx(
+    ['games', 'settings', DIRTY],
+    (tx) => {
+      const settings = tx.objectStore('settings')
+      const games = tx.objectStore('games')
+      const old = settings.get(SETTINGS_KEY)
+      const all = games.getAll()
+      all.onsuccess = () => {
+        const stored = live<Game>(all.result as (Game | Tombstone)[])
+        done = addFound(old.result as SettingsRecord | undefined, stored, names, now(), () => ulid())
+        if (done.record) {
+          settings.put(done.record, SETTINGS_KEY)
+          markDirty(tx, { store: 'settings', key: SETTINGS_KEY })
+        }
+        for (const game of done.games) {
+          games.put(game)
+          markDirty(tx, { store: 'games', key: game.id })
+        }
+      }
+    },
+    null,
+  )
+  if (done.record || done.games.length > 0) changed('local')
+  return { added: done.added, linked: done.linked, settings: await getSettings() }
 }
 
 // Запись раздачи без времени правки — для сравнения «изменилась ли»

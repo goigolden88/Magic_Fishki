@@ -2,7 +2,7 @@
 // Экранам и копии видны прежние Settings (settingsView); служебное — время правки у каждого человека, у порядка
 // и у каждой настройки, метки убранных — лежит в той же записи необязательными полями. Старая версия их при
 // сохранении теряет, а время у людей оставляет: всё, чего в записи нет, имеет смысл и без них (stateOf)
-import { settingsWithDefaults, type Game, type Regular, type Settings } from '../model'
+import { settingsWithDefaults, type Game, type Player, type Regular, type Settings } from '../model'
 
 const FIELDS = ['defaultRate', 'quickAmounts', 'defaultBuyin', 'compareWindow'] as const
 type TimeKey = (typeof FIELDS)[number] | 'order'
@@ -287,4 +287,155 @@ export function withMovedRegulars(game: Game, moved: ReadonlyMap<string, string>
       return to === undefined ? p : { ...p, regularId: to }
     }),
   }
+}
+
+// ─── «Найти в играх» (#454, Р-165): люди из прошлых игр, которых статистика не видит ───
+
+// listed — имя уже в списке, а эти игры с ним не связаны; removed — убран из списка здесь же;
+// lost — связь ведёт на того, кого в списке нет; guest — связи не было
+export type FoundStatus = 'listed' | 'removed' | 'lost' | 'guest'
+
+export type FoundPlayer = {
+  name: string // без пробелов по краям; одно имя — одна строка
+  ids: string[] // потерянные id, ранний — первым; у гостя пусто
+  games: number // закрытых игр мимо статистики, без демо; дважды в игре — одна
+  status: FoundStatus
+  picked: boolean // отмечен сразу
+}
+
+// Гостя отмечать сразу — с двух закрытых игр
+const GUEST_GAMES = 2
+
+// Новые первыми, без демо (Р-04)
+const realGames = (games: readonly Game[]) =>
+  games.filter((g) => !g.demo).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))
+
+// Одно имя у двоих из списка (запись старой версии) — ранний id, как в joinSameNames
+function byListedName(people: readonly Person[]): Map<string, Person> {
+  const out = new Map<string, Person>()
+  for (const p of [...people].sort(byId)) if (!out.has(p.name.trim())) out.set(p.name.trim(), p)
+  return out
+}
+
+// Участник игры мимо списка — под каким именем его искать; связан с тем, кто в списке, — null.
+// У потерянного id имя одно: из последней по дате игры. У гостя — своё
+function strangers(stored: SettingsRecord | undefined, newestFirst: readonly Game[]) {
+  const live = new Set(idsOf(stateOf(stored).people))
+  const moved = movedRegulars(stored)
+  const lostId = (p: Player) => (p.regularId === undefined ? undefined : (moved.get(p.regularId) ?? p.regularId))
+  const names = new Map<string, string>()
+  for (const p of newestFirst.flatMap((g) => g.players)) {
+    const id = lostId(p)
+    const name = p.name.trim()
+    if (id !== undefined && name !== '' && !names.has(id)) names.set(id, name)
+  }
+  return (p: Player): { name: string; id: string | undefined } | null => {
+    const id = lostId(p)
+    if (id !== undefined && live.has(id)) return null
+    const name = id === undefined ? p.name.trim() : names.get(id)
+    return name ? { name, id } : null
+  }
+}
+
+// Кто играл чаще — сверху, поровну — кто играл позже. games — как лежат в базе или как их отдаёт listGames
+export function findInGames(stored: SettingsRecord | undefined, games: readonly Game[]): FoundPlayer[] {
+  const { people, gone } = stateOf(stored)
+  const listed = byListedName(people)
+  const marks = new Set(idsOf(gone))
+  const newestFirst = realGames(games)
+  const stranger = strangers(stored, newestFirst)
+  const found = new Map<string, { ids: Set<string>; games: number }>() // по порядку игр: кто играл позже — раньше
+  for (const game of newestFirst) {
+    const here = new Set<string>()
+    for (const p of game.players) {
+      const who = stranger(p)
+      if (!who) continue
+      const row = found.get(who.name) ?? { ids: new Set<string>(), games: 0 }
+      if (who.id !== undefined) row.ids.add(who.id)
+      if (game.closed && !here.has(who.name)) row.games += 1
+      here.add(who.name)
+      found.set(who.name, row)
+    }
+  }
+  return [...found]
+    .map(([name, row]): FoundPlayer => {
+      const ids = [...row.ids].sort()
+      const status: FoundStatus = listed.has(name)
+        ? 'listed'
+        : ids.some((id) => marks.has(id))
+          ? 'removed'
+          : ids.length > 0
+            ? 'lost'
+            : 'guest'
+      const picked = status === 'listed' || status === 'lost' || (status === 'guest' && row.games >= GUEST_GAMES)
+      return { name, ids, games: row.games, status, picked }
+    })
+    .sort((a, b) => b.games - a.games)
+}
+
+export type FoundAdded = {
+  record: SettingsRecord | null // null — список не изменился
+  games: Game[] // переписанные: в них был гость
+  added: number // новых в списке
+  linked: number // игр, что теперь видит статистика, — и открытых
+}
+
+// Отмеченные — в список, прошлые игры — за ними. Потерянный id возвращается (ранний, прочие указывают на него), и его
+// игры не переписываются; имя уже в списке — потерянные id указывают на того, кто в списке; гостю в играх ставится
+// regularId. Кого в играх уже не найти — мимо. games — как лежат в базе
+export function addFound(
+  stored: SettingsRecord | undefined,
+  games: readonly Game[],
+  names: readonly string[],
+  now: string,
+  makeId: () => string,
+): FoundAdded {
+  const state = stateOf(stored)
+  const at = after(now, state.updatedAt)
+  const live = new Map(state.people.map((p) => [p.id, p]))
+  const gone = new Map(state.gone.map((m) => [m.id, m]))
+  const listed = byListedName(state.people)
+  const target = new Map<string, string>()
+  const added: string[] = []
+  let changed = false
+  for (const { name, ids } of findInGames(stored, games)) {
+    if (!names.includes(name)) continue
+    const same = listed.get(name)
+    const id = same?.id ?? ids[0] ?? makeId()
+    target.set(name, id)
+    if (!same) added.push(id)
+    if (same && ids.length === 0) continue
+    changed = true
+    // Время — новое и у того, кто уже в списке: другое устройство могло тем временем признать его «тем же», что
+    // потерянный id, — встречные метки убрали бы обоих
+    live.set(id, { id, name: same?.name ?? name, updatedAt: at })
+    gone.delete(id)
+    for (const other of ids) if (other !== id) gone.set(other, { id: other, updatedAt: at, movedTo: id })
+  }
+
+  const stranger = strangers(stored, realGames(games))
+  const rewritten: Game[] = []
+  let linked = 0
+  for (const game of games) {
+    if (game.demo) continue
+    let hit = false
+    let guest = false
+    const players = game.players.map((p) => {
+      const who = stranger(p)
+      const regularId = who ? target.get(who.name) : undefined
+      if (!who || regularId === undefined) return p
+      hit = true
+      if (who.id !== undefined) return p
+      guest = true
+      return { ...p, regularId }
+    })
+    if (hit) linked += 1
+    if (guest) rewritten.push({ ...game, players, updatedAt: now })
+  }
+
+  if (!changed) return { record: null, games: rewritten, added: 0, linked }
+  joinSameNames(live, gone)
+  const people = inOrder([...idsOf(state.people), ...added], live, gone)
+  const record = recordOf({ ...state, updatedAt: at, legacy: false, people, gone: [...gone.values()].sort(byId) }, at)
+  return { record, games: rewritten, added: added.length, linked }
 }
