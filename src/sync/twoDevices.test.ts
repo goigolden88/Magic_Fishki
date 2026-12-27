@@ -342,6 +342,33 @@ describe('одно имя, разные id — один человек', () => {
   })
 })
 
+describe('«Найти в играх» (#454)', () => {
+  it('нашли на одном — после обмена на другом тот же список и те же итоги; нажали на обоих — человек один', async () => {
+    const repo = fakeRepo()
+    const phone = await device(repo)
+    const laptop = await device(repo)
+    await phone.db.saveGame(game('g1', ANYA, BORYA))
+    await phone.db.saveGame({ ...game('g2', VERA, ANYA), players: [{ id: 'g2-0', name: 'Вера' }, { id: 'g2-1', name: 'Аня', regularId: ANYA.id }] })
+    await meet(phone, laptop)
+    for (const d of [phone, laptop]) {
+      later()
+      expect(await d.db.addFoundPlayers(['Аня', 'Боря', 'Вера'])).toMatchObject({ added: 3, linked: 2 })
+    }
+    await meet(phone, laptop)
+    await meet(phone, laptop)
+    const lists = []
+    for (const d of [phone, laptop]) {
+      const { players } = await d.settings()
+      lists.push(players)
+      expect(players.map((p) => p.name).sort()).toEqual(['Аня', 'Боря', 'Вера'])
+      const rows = regularStats(players, await d.db.listGames()).rows
+      expect(rows.map((r) => [r.name, r.games, r.kopecks])).toEqual([['Вера', 1, 25000], ['Аня', 2, 0], ['Боря', 1, -25000]])
+      expect(await d.db.findPlayers()).toEqual([])
+    }
+    expect(lists[1]).toEqual(lists[0])
+  })
+})
+
 describe('рядом — устройство со старой версией', () => {
   it('старая запись приходит на новое и обратно — третий и четвёртый проходы тихие, список нового цел', async () => {
     const repo = fakeRepo()

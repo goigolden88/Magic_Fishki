@@ -975,6 +975,108 @@ async function regularsOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+// Прошлые игры для «Найти в играх» (#454) — прямо в IndexedDB: Аня — в списке, но в играх гостем; Боря — по связи
+// (его уберут из списка); длинное имя — связь с тем, кого в списке нет; Вера и Дима — гости; Юля — в незакрытой
+const FOUND_NAME = 'Константин Преображенский-Воскресенский'
+const FOUND_GAMES = `new Promise((resolve, reject) => {
+  const open = indexedDB.open('magic_fishki')
+  open.onerror = () => reject(open.error)
+  open.onsuccess = () => {
+    const tx = open.result.transaction(['games', 'settings'], 'readwrite')
+    const settings = tx.objectStore('settings').get('settings')
+    settings.onsuccess = () => {
+      const borya = settings.result.players.find((p) => p.name === 'Боря').id
+      const long = { name: ${JSON.stringify(FOUND_NAME)}, regularId: 'shots-lost' }
+      const nights = [
+        [{ name: 'Аня' }, { name: 'Боря', regularId: borya }, long, { name: 'Вера' }],
+        [{ name: 'Аня' }, { name: 'Вера' }, long],
+        [{ name: 'Вера' }, { name: 'Дима' }],
+        [{ name: 'Юля' }, { name: 'Вера' }],
+      ]
+      nights.forEach((who, i) => {
+        const id = 'shots-found-' + i
+        const at = '2026-10-0' + (i + 1) + 'T20:00:00.000Z'
+        const players = who.map((p, k) => ({ id: id + '-' + k, ...p }))
+        const entry = (p, kind, chips) => ({ id: p.id + kind, playerId: p.id, kind, chips, at })
+        const entries = players.flatMap((p, k) => [entry(p, 'buyin', 1000), entry(p, 'cashout', k === 0 ? 1500 : k === 1 ? 500 : 1000)])
+        tx.objectStore('games').put({ id, name: 'Вечер ' + (i + 1), date: at.slice(0, 10), rate: 0.5, players, entries, closed: i < 3, updatedAt: at })
+      })
+    }
+    tx.oncomplete = () => { open.result.close(); resolve(true) }
+    tx.onerror = () => reject(tx.error)
+  }
+})`
+
+// Развёрнутый «Найти в играх»: имена и подписи внутри своих строк и окна, строки и кнопки — от 44 px, прокрутки вбок
+// нет; на телефоне — на всех ширинах CHOICE_WIDTHS
+async function foundFit(d: Device): Promise<void> {
+  const widths = d.size.width < 600 ? CHOICE_WIDTHS : [d.size.width]
+  const bad: string[] = []
+  for (const width of widths) {
+    if (width !== d.size.width) await d.setWidth(width)
+    else await d.setWidth()
+    const lines = await d.eval<string[]>(`(() => {
+      const bad = []
+      const page = document.documentElement
+      if (page.scrollWidth > page.clientWidth) bad.push('прокрутка вбок: ' + (page.scrollWidth - page.clientWidth) + ' px')
+      const box = document.querySelector('.found-player').closest('fieldset')
+      const rows = [...box.querySelectorAll('.found-player, button')]
+      if (rows.length < 7) bad.push('строк и кнопок только ' + rows.length)
+      for (const el of [...rows, ...box.querySelectorAll('.found-player span')]) {
+        const r = el.getBoundingClientRect()
+        const text = '«' + el.innerText.trim().replace(/\\s+/g, ' ') + '»'
+        if (el.scrollWidth > el.clientWidth) bad.push(text + ' вылезает: ' + el.scrollWidth + ' из ' + el.clientWidth + ' px')
+        if (r.left < 0 || r.right > innerWidth) bad.push(text + ' за краем окна')
+        if (el.tagName !== 'SPAN' && r.height < 44) bad.push(text + ' ниже 44 px')
+      }
+      return bad
+    })()`)
+    bad.push(...lines.map((line) => `${width} px: ${line}`))
+  }
+  await d.setWidth()
+  console.log(`  «Найти в играх»: замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`«Найти в играх» не по содержимому:\n${bad.join('\n')}`)
+}
+
+// «Найти в играх» (#454): развёрнутый список (05zy), «Добавить отмеченных» (05zy-dobavleno) и «Игроки» с итогами прошлых
+// вечеров (07d); npm run shots -- naiti
+async function foundOnly(cdp: Cdp): Promise<void> {
+  for (const size of SIZES.slice(0, 2)) {
+    console.log(`Найти в играх, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await screen('Найти в играх', size, async () => {
+      await openSettings(d, 'Игроки')
+      await d.waitText('Постоянные игроки')
+      await pickTheme(d, runTheme)
+      for (const name of ['Аня', 'Боря']) {
+        await d.type('input[placeholder="Имя игрока"]', name)
+        await submit(d, 'input[placeholder="Имя игрока"]')
+        await d.waitText(name)
+      }
+      await d.eval(FOUND_GAMES)
+      await d.eval('(window.confirm = () => true, true)')
+      await d.eval(`(() => {
+        const row = [...document.querySelectorAll('li.item')].find((li) => li.firstElementChild.textContent === 'Боря')
+        row.querySelector('button[aria-label="Удалить"]').click()
+        return true
+      })()`)
+      await d.waitText('Найти в играх · 6')
+      await d.click('Найти в играх')
+      await d.waitText('отмечено 3 из 6')
+      for (const text of ['уже в списке — связать прошлые игры', 'убран из списка', 'закрытых игр нет']) await d.waitText(text)
+      await foundFit(d)
+      await d.shot('05zy-naiti-v-igrah')
+      await d.click('Добавить отмеченных: 3')
+      await d.waitText('Добавлено 2, связано игр: 4')
+      await d.waitText('Найти в играх · 3')
+      await d.shot('05zy-dobavleno')
+      await d.goto('#/players')
+      await d.waitText(FOUND_NAME)
+      await d.shot('07d-igroki-naydeny')
+    })
+  }
+}
+
 // Гамма — касанием в «Оформлении» на открытых «Настройках»; «Ночь» — как у того, кто не выбирал
 async function pickTheme(d: Device, theme: Theme): Promise<void> {
   if (theme === 'night') return
@@ -7862,7 +7964,9 @@ async function main(): Promise<void> {
     const onlyClock = process.argv.includes('chasy') // npm run shots -- chasy: «Часы турнира» (#425)
     const onlyClockGame = process.argv.includes('chasy-igroki') // npm run shots -- chasy-igroki: часы с игроками и деньгами (#426)
     const onlyRegulars = process.argv.includes('postoyannye') // npm run shots -- postoyannye: «Постоянные игроки» (#453)
+    const onlyFound = process.argv.includes('naiti') // npm run shots -- naiti: «Найти в играх» (#454)
     const part =
+      onlyFound ||
       onlyRegulars ||
       onlyClockGame ||
       onlyClock ||
@@ -7943,6 +8047,7 @@ async function main(): Promise<void> {
     if (onlyBomb) await bombOnly(cdp)
     if (onlyFixed) await fixedOnly(cdp)
     if (onlyRegulars) await regularsOnly(cdp)
+    if (onlyFound) await foundOnly(cdp)
     if (onlyYears) await playersYearsOnly(cdp)
     if (onlySitOut) await sitOutOnly(cdp)
     if (onlyShuffle) await shuffleOnly(cdp)
@@ -8001,6 +8106,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !part) await feedbackOnly(cdp)
     if (!onlyTable && !part) await playersYearsOnly(cdp)
     if (!onlyTable && !part) await regularsOnly(cdp)
+    if (!onlyTable && !part) await foundOnly(cdp)
     if (!onlyTable && !uchet && !part) await fixedOnly(cdp)
     if (!onlyTable && !uchet && !part) await bombOnly(cdp)
     if (!onlyTable && !uchet && !part) await pickOnly(cdp)
