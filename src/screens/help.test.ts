@@ -27,6 +27,16 @@ const PLACEHOLDERS: HelpValues = {
   clockBreakEvery: '‹уровней до перерыва›',
   clockBreakMinutes: '‹перерыв часов›',
   clockMinuteButtons: '‹кнопки минут›',
+  videoStart: '‹счёт сначала›',
+  videoBets: '‹ставка от и до›',
+  videoBetMax: '‹наибольшая ставка›',
+  videoPays: '‹выплаты›',
+  videoRoyal: '‹роял при наибольшей ставке›',
+  videoLoan: '‹взять ещё›',
+  videoKeys: '‹клавиши карт›',
+  videoChange: '‹кнопка обмена карт›',
+  videoWin: '‹строка выигрыша›',
+  videoAfter: '‹счёт после выигрыша›',
   rate: '‹курс›',
   buyin: '‹закуп›',
   amounts: '‹суммы›',
@@ -312,7 +322,7 @@ describe('справка', () => {
   it('группы и разделы в них — по экранам приложения', () => {
     expect(helpGroups(HELP_VALUES).map((g) => [g.title, g.sections.map((s) => s.title)])).toEqual([
       ['Учёт вечера', ['Игры', 'Из Телеграма', 'Игра', 'Казино', 'Игроки', 'Карточка игрока', 'Как считаются переводы']],
-      ['Покер: начать игру', ['Играть', 'Комната покера', 'Ведущий', 'Кэш и турнир', 'Стол на этом телефоне', 'Против ботов', 'Часы турнира']],
+      ['Покер: начать игру', ['Играть', 'Комната покера', 'Ведущий', 'Кэш и турнир', 'Стол на этом телефоне', 'Против ботов', 'Видеопокер', 'Часы турнира']],
       [
         'Покер: за столом',
         [
@@ -393,7 +403,7 @@ describe('справка', () => {
   // из «Пятницы у Бори», подробности с текстом
   it('все разделы — что это, шаги, пример, подробности', () => {
     const sections = allHelpSections(HELP_VALUES)
-    expect(sections.length).toBe(33)
+    expect(sections.length).toBe(34)
     for (const s of sections) {
       expect(s.about.length, s.title).toBeLessThanOrEqual(300)
       expect(s.about.length, s.title).toBeGreaterThan(0)
@@ -499,6 +509,17 @@ describe('справка', () => {
       clockBreakEvery: '4',
       clockBreakMinutes: '10',
       clockMinuteButtons: '«−1 мин» и «+1 мин»',
+      videoStart: '200',
+      videoBets: 'от 1 до 5',
+      videoBetMax: '5',
+      videoPays:
+        'роял-флеш — 250, стрит-флеш — 50, каре — 25, фулл-хаус — 9, флеш — 6, стрит — 4, тройка — 3, две пары — 2, валеты и старше — 1',
+      videoRoyal: '800',
+      videoLoan: '«Взять ещё 200»',
+      videoKeys: '1–5',
+      videoChange: '«Сменить 1 карту»',
+      videoWin: '«Флеш — выигрыш 30»',
+      videoAfter: '225',
       rate: '0,5',
       buyin: formatNumber(1000),
       amounts: [500, 1000, 2000].map(formatNumber).join(', '),

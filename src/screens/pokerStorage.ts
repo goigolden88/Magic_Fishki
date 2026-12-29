@@ -14,13 +14,14 @@ import { parseQuickBets, QUICK_BETS_DEFAULT, type QuickBets } from '../calc/quic
 import { parseQuickRoom, type QuickRoom } from '../calc/quickRoom'
 import { parseDockSize, parseTableSize, tableFitVars, type DockSize } from '../calc/tableFit'
 import { THEME_KEY } from '../calc/theme'
+import { parseVideoPoker } from '../calc/videoPoker'
 import type { Card } from '../poker/cards'
 import { parseOwnGames, type OwnGame } from '../poker/ownGame'
 import { markLocalDirty } from '../store/db'
 import type { CSSProperties } from 'react'
 
 // Покер онлайн: пароль компании, свой адрес сервера, места в комнатах, «кто я» ведущего, записанные итоги,
-// звук «ваш ход», «карты всегда открыты», «анимация карт», стол на этом телефоне и стол против ботов, «Часы турнира» (#425),
+// звук «ваш ход», «карты всегда открыты», «анимация карт», стол на этом телефоне и стол против ботов, «Часы турнира» (#425), «Видеопокер» (#458),
 // последняя открытая игра для «Продолжить» (#209), «HUD у мест: коротко / подробно» (#243), своя рубашка картинкой (#220),
 // своя аватарка картинкой и «Аватарки: показывать / не показывать» (#298) —
 // данные этого устройства,
@@ -59,6 +60,7 @@ const SEATED_KEY = 'fishki.poker.seated' // «Стол: как сидим» (#31
 const CLOCK_KEY = 'fishki.poker.clock' // «Часы турнира» (#425): идущие или законченные
 const CLOCK_DRAFT_KEY = 'fishki.poker.clockDraft' // их настройка до «Начать»
 const CLOCK_SOUND_KEY = 'fishki.poker.clockSound' // звук часов: 'off'
+const VIDEO_KEY = 'fishki.poker.video' // «Видеопокер» (#458): счёт и раздача
 
 // Синхронизация между устройствами (#264): ключи, что входят в копию, — при каждой смене значения время правки
 // в SYNC_STAMPS_KEY ({ ключ: ISO }) и отметка «не отправлено» в базе (store/db.ts). Слияние — по ключу целиком,
@@ -460,6 +462,13 @@ const clockDraft = sharedValue(CLOCK_DRAFT_KEY, parseClockDraft)
 export const loadClockDraft = clockDraft.load
 export const saveClockDraft = clockDraft.save
 export const subscribeClockDraft = clockDraft.subscribe
+
+// Видеопокер (#458, Р-166): счёт и последняя раздача с отметками — после каждого касания. Как часы: память читается
+// каждый раз, две вкладки видят одну раздачу; битая запись — null, экран начнёт новый счёт
+const videoPoker = sharedValue(VIDEO_KEY, parseVideoPoker)
+export const loadVideoPoker = videoPoker.load
+export const saveVideoPoker = videoPoker.save
+export const subscribeVideoPoker = videoPoker.subscribe
 
 // Звук часов — свой: «ваш ход» от него не зависит. Сначала — включён
 export const loadClockSound = () => read(CLOCK_SOUND_KEY) !== 'off'

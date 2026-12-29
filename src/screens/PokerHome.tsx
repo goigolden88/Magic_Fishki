@@ -48,7 +48,9 @@ import { BOTS_HASH, FINISH_BOTS } from './PokerBots'
 import { LOCAL_HASH, NO_STORAGE } from './PokerLocal'
 import { CLOCK_HASH, removeClock, useClock, useClockTick } from './TournamentClock'
 import { TRAINER_HASH } from './Trainer'
+import { useVideoPoker, VIDEO_HASH } from './VideoPoker'
 import { TRAINER_SIDES_MAX } from '../calc/trainerView'
+import { VIDEO_BET_MAX, videoLine } from '../calc/videoPoker'
 import { trainerHashOf } from '../calc/trainerFromHand'
 import { HandHistory } from './PokerRoom'
 import { SessionReport } from './SessionReport'
@@ -202,7 +204,7 @@ export function PokerHomeScreen() {
         </section>
       )}
 
-      <p className="muted lead">Комната по ссылке для всех телефонов, стол на одном телефоне, игра против ботов, казино, тренажёр или часы для живых фишек.</p>
+      <p className="muted lead">Комната по ссылке для всех телефонов, стол на одном телефоне, игра против ботов, казино, видеопокер, тренажёр или часы для живых фишек.</p>
 
       {creating === 'room' ? (
         <NewRoomCard first={firstTime} onCancel={() => setCreating(null)} />
@@ -213,7 +215,7 @@ export function PokerHomeScreen() {
       ) : creating === 'casino' ? (
         <CasinoPickCard onCancel={() => setCreating(null)} />
       ) : (
-        // Режимы карточками (#209): телефон — колонкой, от 600 px — по два, от 1024 px — по три (с «Часами турнира» — шесть)
+        // Режимы карточками (#209): телефон — колонкой, от 600 px — по два, от 1024 px — по три
         <div className="modes">
           <ModeCard suit="♠" title="Комната по ссылке" text="У каждого карты на своём телефоне">
             {quick && <p className="mode-note">{quickRoomText(quick.buyin, quick.room, loadOwnGames())}</p>}
@@ -291,6 +293,8 @@ export function PokerHomeScreen() {
             </div>
           </ModeCard>
 
+          <VideoCard />
+
           {/* #213: калькулятор эквити, без сети; за игровыми столами его нет (Р-73) */}
           <ModeCard suit="≈" title="Тренажёр" text="Сколько банка берёт рука или диапазон">
             <p className="mode-note">До {TRAINER_SIDES_MAX} сторон, сетка 13{' '}×{' '}13</p>
@@ -347,6 +351,21 @@ function ModeCard({ suit, red = false, title, text, children }: { suit: string; 
       <p className="mode-text">{text}</p>
       {children}
     </section>
+  )
+}
+
+// «Видеопокер» (#458): счёт уже есть — он и сыграно раздач, иначе — какие правила
+function VideoCard() {
+  const game = useVideoPoker()
+  return (
+    <ModeCard suit="★" title="Видеопокер" text="Один против таблицы выплат">
+      <p className="mode-note">{game ? videoLine(game) : `«Валеты или старше», ставка — до ${VIDEO_BET_MAX} фишек`}</p>
+      <div className="mode-buttons">
+        <a className="big primary button-link" href={VIDEO_HASH}>
+          Играть
+        </a>
+      </div>
+    </ModeCard>
   )
 }
 
