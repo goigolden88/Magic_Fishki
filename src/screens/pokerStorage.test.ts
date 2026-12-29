@@ -3,6 +3,7 @@ import { startBotTable } from '../calc/botTable'
 import { newDraft } from '../calc/clockForm'
 import { pauseClock, startClock } from '../calc/eveningClock'
 import { startLocalTable,type LocalTable } from '../calc/localTable'
+import { deal, newVideoPoker, toggleHeld } from '../calc/videoPoker'
 import type { OwnGame } from '../poker/ownGame'
 
 // Память браузера: обычная или та, что не принимает записей (приватный режим)
@@ -138,6 +139,22 @@ describe('стол на этом телефоне в памяти устройс
     s.saveClock(started.clock)
     s.updateClock((c) => pauseClock(c, c.startedAt + 1000))
     expect(s.loadClock()?.pausedAt).toBe(started.clock.startedAt + 1000)
+  })
+
+  it('видеопокер (#458): раздача с отметками переживает перезапуск; битая запись — нет счёта; в синхронизацию не идёт', async () => {
+    const storage = fakeStorage()
+    vi.stubGlobal('localStorage', storage)
+    const first = await reload()
+    expect(first.loadVideoPoker()).toBeNull()
+    const hand = toggleHeld(deal(newVideoPoker()), 1)
+    first.saveVideoPoker(hand)
+    expect(first.loadVideoPoker()).toBe(hand)
+    const second = await reload()
+    expect(second.loadVideoPoker()).toEqual(hand)
+    expect(second.syncedPrefs()).toEqual([])
+    expect([...storage.data.keys()]).toEqual(['fishki.poker.video'])
+    storage.data.set('fishki.poker.video', '{"v":1,"chips":-5}')
+    expect((await reload()).loadVideoPoker()).toBeNull()
   })
 
   it('«Карты всегда открыты»: сначала выключено,включённое помнится, выключенное следов не оставляет', async () => {

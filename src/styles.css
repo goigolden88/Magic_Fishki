@@ -1039,6 +1039,209 @@ a.button-link.primary {
   }
 }
 
+/* «Видеопокер» (#458): телефон — колонкой, главная кнопка у нижнего края; от 600 px (и телефон лёжа) — таблица слева,
+   карты и кнопки справа */
+.video-screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  padding: calc(env(safe-area-inset-top) + 0.25rem) calc(env(safe-area-inset-right) + 0.6rem) 0
+    calc(env(safe-area-inset-left) + 0.6rem);
+}
+
+.video-screen .bar {
+  min-height: 2.5rem;
+}
+
+.video-screen .bar-link {
+  padding: 0.5rem 0.25rem;
+}
+
+.video-title {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.video-layout {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 0.5rem 1.25rem;
+}
+
+.video-play {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.video-screen p {
+  margin: 0;
+}
+
+.video-small {
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+
+.video-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.6rem;
+}
+
+.video-chips strong {
+  font-size: 1.4rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.video-account .video-reset {
+  min-height: 2.5rem;
+  margin: 0 0 0 auto;
+  padding: 0 0.25rem;
+  font-size: 0.9rem;
+}
+
+/* Таблица выплат: столбец ставки — заливкой, выигравшая строка — рамкой и жирным */
+.video-pays {
+  width: 100%;
+  margin-top: 0.4rem;
+  border-collapse: collapse;
+  background: var(--card);
+  font-size: 0.85rem;
+  line-height: 1.2;
+}
+
+.video-pays th,
+.video-pays td {
+  padding: clamp(0.1rem, 0.35dvh, 0.35rem) 0.3rem;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+}
+
+.video-pays th:first-child {
+  text-align: left;
+}
+
+.video-pays thead th {
+  font-weight: 600;
+}
+
+.video-pays .on {
+  background: var(--picked);
+  font-weight: 700;
+}
+
+.video-pays .won {
+  outline: 2px solid var(--gold);
+  outline-offset: -1px;
+}
+
+.video-pays .won > * {
+  background: var(--picked);
+  font-weight: 700;
+}
+
+.video-line {
+  min-height: 1.4em;
+  font-size: 1.1rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* Пять карт в ряд — по ширине места, не шире 6 rem каждая; размеры внутри — от ширины ряда */
+.video-cards {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.25rem;
+  width: 100%;
+  max-width: 32rem;
+  margin-inline: auto;
+  container-type: inline-size;
+}
+
+.video-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0.15rem;
+  border: 2px solid transparent;
+  border-radius: 0.6rem;
+  background: none;
+}
+
+.video-card[aria-disabled='true'] {
+  cursor: default;
+}
+
+.video-card.on {
+  border-color: var(--gold);
+  background: var(--picked);
+}
+
+.video-card .playing-card.big {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 5 / 7;
+  font-size: 7.4cqi;
+}
+
+.video-cards.anim .playing-card:not(.back) {
+  animation: card-turn 0.2s ease-out;
+}
+
+.video-held {
+  font-size: min(0.85rem, 3.9cqi);
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.video-bet {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.video-bet .big {
+  flex: 1 1 0;
+  min-width: 2.75rem;
+  min-height: 2.5rem;
+  padding: 0;
+}
+
+.video-bet .big[aria-disabled='true']:not(.primary) {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.video-keys {
+  display: none;
+}
+
+/* Видна и там, где экран выше окна */
+.video-dock {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  padding: 0.3rem 0 calc(env(safe-area-inset-bottom) + 0.5rem);
+  background: var(--bg);
+}
+
+.video-dock .wide {
+  margin: 0;
+}
+
+@media (min-width: 600px) {
+  .video-layout {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-rows: auto;
+  }
+}
+
 /* «Часы турнира» (#425). Настройка и расписание: подписи полей разной длины — поля по нижнему краю */
 .clock-fields {
   align-items: end;
@@ -5317,7 +5520,21 @@ input.bet-amount {
   }
 
   .poker-home .modes {
-    grid-template-columns: repeat(3, minmax(0, 1fr)); /* шесть карточек (#425) — два ряда по три */
+    grid-template-columns: repeat(3, minmax(0, 1fr)); /* по три в ряд; с «Видеопокером» (#458) — семь карточек */
+  }
+
+  /* «Видеопокер» (#458): места больше — таблица крупнее, ниже кнопок — подсказка о клавишах */
+  .video-screen {
+    padding-top: 0.5rem;
+  }
+
+  .video-pays {
+    font-size: 1rem;
+    line-height: 1.4;
+  }
+
+  .video-keys {
+    display: block;
   }
 
   /* «Тренажёр» (#213) — шире колонки учёта: стороны по две в ряд */
