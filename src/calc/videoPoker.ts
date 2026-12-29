@@ -145,7 +145,7 @@ export function stepLabel(g: VideoPoker): string {
 
 // Строка над картами: до обмена — что уже собрано, после — итог раздачи
 export function handLine(g: VideoPoker): string {
-  if (!g.hand) return 'Раздайте и отметьте, какие карты оставить'
+  if (!g.hand) return 'Выберите ставку — и «Раздать»'
   const pay = payOf(handCards(g.hand))
   if (!g.hand.drawn) return pay ? `Уже есть: ${payName(pay)}` : 'Отметьте, какие карты оставить'
   return pay ? `${payName(pay)} — выигрыш ${formatNumber(payout(pay, g.hand.bet))}` : 'Нет выплаты'

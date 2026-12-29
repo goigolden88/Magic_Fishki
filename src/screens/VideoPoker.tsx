@@ -150,6 +150,7 @@ export function VideoPokerScreen() {
               ))}
             </tbody>
           </table>
+          <p className="muted video-small">{ROYAL_NOTE}</p>
         </section>
 
         <section className="video-play">
@@ -193,7 +194,6 @@ export function VideoPokerScreen() {
               </button>
             ))}
           </div>
-          <p className="muted video-small">{ROYAL_NOTE}</p>
           <p className="muted video-small video-keys">Клавиши: 1–5 — оставить карту, Enter — раздать и сменить</p>
           {!kept &&<p className="warn video-small">Память браузера недоступна — счёт пропадёт, когда закроете приложение</p>}
 

@@ -73,6 +73,8 @@
 // пауза, подписи), «⚙» и итог (20…) — на 390 × 844, 844 × 390 (телефон лёжа — только здесь), 1366 и 1920, с замером;
 // npm run shots -- chasy — только они. С игроками и деньгами (#426): настройка, «Игроки», победитель, места и призы, запись,
 // двадцать длинных имён, пауза в «Дне» (21…) — на тех же размерах; npm run shots -- chasy-igroki.
+// «Видеопокер» (#458): карточка на «Играть», до раздачи, карты отмечены, выигрыш, пустой счёт (22…) — на 360 × 740,
+// 390 × 844, 740 × 360 (телефон лёжа), 1366 и 1920, с замером и настоящими клавишами; npm run shots -- video.
 // Chrome — google-chrome, google-chrome-stable или chromium; свой путь — переменная CHROME
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -450,6 +452,19 @@ class Device {
     for (const type of ['mousePressed', 'mouseReleased']) {
       await this.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, this.session)
     }
+  }
+
+  // Настоящая клавиша (#458): цифра или Enter — с фокусом там, где он на странице
+  async key(key: string): Promise<void> {
+    const enter = key === 'Enter'
+    const code = { key, code: enter ? key : `Digit${key}`, windowsVirtualKeyCode: enter ? 13 : key.charCodeAt(0) }
+    await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: enter ? '\r' : key, ...code }, this.session)
+    await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...code }, this.session)
+  }
+
+  // Системное «Уменьшить движение» (#458)
+  async reduceMotion(on: boolean): Promise<void> {
+    await this.cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'reduce' : '' }] }, this.session)
   }
 
   private metrics(height: number, width = this.size.width): Promise<unknown> {
@@ -4622,6 +4637,163 @@ async function clockOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+const VIDEO_SIZES: Size[] = [{ name: '360', width: 360, height: 740 }, SIZES[0], { name: '740', width: 740, height: 360 }, SIZES[1], SIZES[2]]
+
+type VideoState = { chips: number; played: number; hand: { deck: string[]; bet: number; held: boolean[]; drawn: boolean } | null }
+
+// Замер «Видеопокера» (#458): прокрутки вбок нет, а на своей ширине — и вниз; надписи, карты и числа таблицы — внутри своего
+// места и окна, кнопки — от 44 px, части экрана не налезают. На телефоне стоя — ещё на 320, 360, 390 и 768 px
+async function videoFits(d: Device, where: string): Promise<void> {
+  const widths = d.size.width < 600 ? CHOICE_WIDTHS : [d.size.width]
+  const bad: string[] = []
+  await d.eval('document.fonts.ready.then(() => true)')
+  for (const width of [...widths, d.size.width]) {
+    await d.setWidth(width)
+    const lines = await d.eval<string[]>(`(() => {
+      const bad = []
+      const page = document.documentElement
+      if (page.scrollWidth > page.clientWidth) bad.push('прокрутка вбок: ' + (page.scrollWidth - page.clientWidth) + ' px')
+      if (innerWidth === ${d.size.width} && page.scrollHeight > innerHeight) bad.push('прокрутка вниз: ' + (page.scrollHeight - innerHeight) + ' px')
+      const seen = (selector) => [...document.querySelectorAll(selector)].filter((el) => el.offsetParent !== null)
+      for (const el of seen('.video-screen :is(button, a, th, td, p, h1, .playing-card, .video-held)')) {
+        const label = '«' + (el.innerText.trim() || el.className).replace(/\\s+/g, ' ') + '»'
+        const box = el.getBoundingClientRect()
+        if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline') bad.push(label + ' вылезает: ' + el.scrollWidth + ' из ' + el.clientWidth + ' px')
+        if (box.right > innerWidth + 0.5 || box.left < -0.5) bad.push(label + ' за краем окна')
+        if (el.matches('button, a') && box.height < 44) bad.push(label + ' ниже 44 px: ' + Math.round(box.height))
+      }
+      const heights = seen('.video-bet button').map((b) => Math.round(b.getBoundingClientRect().height))
+      if (Math.max(...heights) !== Math.min(...heights)) bad.push('ставки разной высоты: ' + heights.join(', '))
+      const cards = seen('.video-card').map((c) => c.getBoundingClientRect())
+      if (cards.length !== 5 || cards.some((c) => Math.abs(c.top - cards[0].top) > 1)) bad.push('карты не в один ряд')
+      const parts = seen('.video-account, .video-side > p, .video-pays, .video-line, .video-cards, .video-bet, .video-play > p:not(.video-line), .video-dock')
+      const boxes = parts.map((el) => el.getBoundingClientRect())
+      // Прокрутка вниз на чужой ширине бывает — панель тогда поверх, как и задумано
+      if (page.scrollHeight <= innerHeight) boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b, k) => {
+        if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) bad.push('налезают: ' + parts[i].className + ' и ' + parts[i + 1 + k].className)
+      }))
+      return bad
+    })()`)
+    bad.push(...lines.map((line) => `${width} px: ${line}`))
+  }
+  console.log(`  видеопокер, ${where}: замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`видеопокер (${where}):\n${bad.join('\n')}`)
+}
+
+// Счёт видеопокера — прямо в память браузера, и страница заново: как вернулся человек
+async function putVideo(d: Device, state: object): Promise<void> {
+  const full = { v: 1, chips: 195, bet: 5, loans: 0, played: 11, best: 'fullHouse', hand: null, ...state }
+  await d.eval(`(localStorage.setItem('fishki.poker.video', ${JSON.stringify(JSON.stringify(full))}), true)`)
+  await d.goto('#/poker/video')
+  await d.reload()
+  await d.waitFor('.video-card')
+}
+
+const videoState = (d: Device) => d.eval<VideoState>(`JSON.parse(localStorage.getItem('fishki.poker.video'))`)
+
+async function videoIs(d: Device, what: string, ok: (s: VideoState) => boolean): Promise<void> {
+  const s = await videoState(d)
+  if (!ok(s)) throw new Error(`${what}: ${JSON.stringify(s)}`)
+}
+
+// npm run shots -- video (#458): «Видеопокер». Карточка на «Играть»; до раздачи; двойное касание «Раздать» — раздача одна;
+// отмеченные карты, перезагрузка — те же; клавиши 1–5 и Enter, второй Enter подряд не в счёт; выигрыш; пустой счёт и
+// «Взять ещё 200»; «Уменьшить движение» — без анимации. Телефон стоя и лёжа, ноутбук, монитор, с замером
+async function videoOnly(cdp: Cdp): Promise<void> {
+  // Четыре червы и пика; на замену — червовый валет
+  const deck = ['Ah', '9h', '6h', '2h', 'Ks', 'Jh', '3c', '4d', '8s', 'Tc']
+  const four = [true, true, true, true, false]
+  const main = '.video-dock button'
+  for (const size of VIDEO_SIZES) {
+    console.log(`Видеопокер, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await screen('Видеопокер: до раздачи', size, async () => {
+      await themeOnly(d)
+      await d.goto('#/poker')
+      await d.waitText('Один против таблицы выплат')
+      if (size.height > 700) await d.shot('22-igrat-videopoker')
+      await d.eval(`(document.querySelector('a[href="#/poker/video"]').click(), true)`)
+      await d.waitFor('.video-pays')
+      await d.shot('22a-video-do-razdachi', false)
+      await videoFits(d, 'до раздачи')
+    })
+    await screen('Видеопокер: двойное касание', size, async () => {
+      await d.eval(`(() => { const b = document.querySelector('${main}'); b.click(); b.click(); return true })()`)
+      await sleep(150)
+      await d.eval(`(document.querySelector('${main}').click(), true)`)
+      await videoIs(d, 'двойное касание «Раздать» — не одна раздача', (s) => s.chips === 195 && s.played === 0 && s.hand?.drawn === false)
+      const anim = await d.eval<string>(`getComputedStyle(document.querySelector('.video-card .playing-card')).animationName`)
+      if (anim !== 'card-turn') throw new Error('карты не переворачиваются: ' + anim)
+    })
+    await screen('Видеопокер: карты отмечены', size, async () => {
+      await putVideo(d, { hand: { deck, bet: 5, held: [true, true, true, false, false], drawn: false } })
+      await d.touch(...(await center(d, '.video-card:nth-child(4)'))) // касанием — последняя из четырёх
+      await d.waitText('Сменить 1 карту')
+      await d.shot('22b-video-otmecheny', false)
+      await videoFits(d, 'карты отмечены')
+      const before = JSON.stringify(await videoState(d))
+      await d.reload()
+      await d.waitText('Сменить 1 карту')
+      const pressed = await d.eval<string>(`[...document.querySelectorAll('.video-card')].map((c) => c.getAttribute('aria-pressed')).join()`)
+      if (pressed !== four.join() || JSON.stringify(await videoState(d)) !== before) throw new Error('после перезагрузки раздача другая: ' + pressed)
+    })
+    await screen('Видеопокер: клавиши и выигрыш', size, async () => {
+      await d.key('5')
+      await d.waitText('Ничего не менять')
+      await d.touch(...(await center(d, '.video-card:nth-child(5)'))) // фокус — на карте, Enter всё равно меняет
+      await d.waitText('Сменить 1 карту')
+      await d.key('Enter')
+      await d.key('Enter')
+      await videoIs(d, 'Enter — не один обмен', (s) => s.hand?.drawn === true && s.chips === 225 && s.played === 12)
+      await d.waitText('Флеш — выигрыш 30')
+      if (!(await d.eval<boolean>(`document.querySelector('.video-pays .won th')?.innerText === 'Флеш'`))) throw new Error('строка «Флеш» не выделена')
+      await d.shot('22c-video-vyigrysh', false)
+      await videoFits(d, 'выигрыш')
+      await d.touch(...(await center(d, '.video-bet button:nth-of-type(2)')))
+      await d.key('Enter')
+      await videoIs(d, 'ставка 2 и Enter — раздача', (s) => s.hand?.drawn === false && s.hand.bet === 2 && s.chips === 223)
+    })
+    await screen('Видеопокер: пустой счёт', size, async () => {
+      await putVideo(d, { chips: 0, loans: 1, played: 40, hand: { deck, bet: 5, held: [true, false, true, false, true], drawn: true } })
+      await d.waitText('Нет выплаты')
+      await d.shot('22d-video-pustoy-schet', false)
+      await videoFits(d, 'пустой счёт')
+      await d.reduceMotion(true)
+      await d.click('Взять ещё 200')
+      await d.waitText('брали ещё: 2')
+      await sleep(500)
+      await d.click('Раздать')
+      await d.waitText('Сменить 5 карт')
+      const anim = await d.eval<string>(`getComputedStyle(document.querySelector('.video-card .playing-card')).animationName`)
+      if (anim !== 'none') throw new Error('«Уменьшить движение», а карты переворачиваются')
+      await d.reduceMotion(false)
+      await d.goto('#/poker')
+      await d.waitText('Счёт 195 · раздач 40')
+      if (size.height > 700) await d.shot('22e-igrat-schet')
+      await d.goto('#/help/video')
+      await d.waitText('один обмен, выигрыш')
+      if (size.height > 700) await d.shot('22f-spravka-videopoker')
+    })
+  }
+  for (const other of ['club', 'day'] as const) {
+    const d = await Device.open(cdp, SIZES[0], `${other}-`)
+    await screen(`Видеопокер: ${other}`, SIZES[0], async () => {
+      await openSettings(d)
+      await pickTheme(d, other)
+      await putVideo(d, { chips: 225, played: 12, hand: { deck, bet: 5, held: four, drawn: true } })
+      await d.shot('22c-video-vyigrysh', false)
+    })
+  }
+}
+
+// Середина элемента — для настоящего касания
+async function center(d: Device, selector: string): Promise<[number, number]> {
+  return d.eval<[number, number]>(`(() => {
+    const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()
+    return [r.left + r.width / 2, r.top + r.height / 2]
+  })()`)
+}
+
 // Полный стол часов (#426): двадцать игроков, длинные имена, крупные суммы; вылетели left…20, у двоих ребаи, аддон
 const CROWD_NAMES = ['Константин Константинопольский', 'Анна-Мария Преображенская', 'Тот самый Гриша со второго этажа']
 function crowd(left: number): object {
@@ -7965,7 +8137,9 @@ async function main(): Promise<void> {
     const onlyClockGame = process.argv.includes('chasy-igroki') // npm run shots -- chasy-igroki: часы с игроками и деньгами (#426)
     const onlyRegulars = process.argv.includes('postoyannye') // npm run shots -- postoyannye: «Постоянные игроки» (#453)
     const onlyFound = process.argv.includes('naiti') // npm run shots -- naiti: «Найти в играх» (#454)
+    const onlyVideo = process.argv.includes('video') // npm run shots -- video: «Видеопокер» (#458)
     const part =
+      onlyVideo ||
       onlyFound ||
       onlyRegulars ||
       onlyClockGame ||
@@ -8022,6 +8196,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyVideo) await videoOnly(cdp)
     if (onlyProgram) await programOnly(cdp)
     if (onlyProgramSet) await programSetOnly(cdp)
     if (onlyClock) await clockOnly(cdp)
@@ -8107,6 +8282,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !part) await playersYearsOnly(cdp)
     if (!onlyTable && !part) await regularsOnly(cdp)
     if (!onlyTable && !part) await foundOnly(cdp)
+    if (!onlyTable && !uchet && !part) await videoOnly(cdp)
     if (!onlyTable && !uchet && !part) await fixedOnly(cdp)
     if (!onlyTable && !uchet && !part) await bombOnly(cdp)
     if (!onlyTable && !uchet && !part) await pickOnly(cdp)
