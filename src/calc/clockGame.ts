@@ -290,14 +290,18 @@ export function gameFromClock(clock: EveningClock, input: { name: string; date: 
     else if (e.kind === 'addon') add(e.playerId, 'rebuy', game.addon?.price ?? 0, iso(e.at))
   }
   const end = clock.endedAt === null ? input.now : iso(clock.endedAt)
-  for (const r of clockResults(game)) add(r.player.id, 'cashout', r.prize, end)
+  const places = new Map<string, number>()
+  for (const r of clockResults(game)) {
+    places.set(r.player.id, r.place)
+    add(r.player.id, 'cashout', r.prize, end)
+  }
   const closed = balance(playerTotals(game.players, entries, TOURNAMENT_RATE)).ok
   return {
     id: game.id,
     name: input.name,
     date: input.date,
     rate: TOURNAMENT_RATE,
-    players: game.players,
+    players: game.players.map((p) => ({ ...p, place: places.get(p.id) })), // место (Р-168) — копии: в часах его нет
     entries,
     ...(closed ? { closed } : {}),
     updatedAt: input.now,

@@ -108,6 +108,15 @@ describe('раунд в игре', () => {
     expect(res.ok).toBe(true)
   })
 
+  it('место в турнире (Р-168) раунд не трогает, новый участник — без места', () => {
+    const game = makeGame(1, [['А', 1000, 1000]])
+    game.players[0].place = 1
+    expect(addRound(game, parseRound('А +300\nВ -300'), [], idMaker(), NOW).players).toEqual([
+      { id: 'А', name: 'А', place: 1 },
+      { id: 'id1', name: 'В' },
+    ])
+  })
+
   it('доля, сложившаяся в ноль, не пишется', () => {
     const game = makeGame(1, [])
     const next = addRound(game, parseRound('А 100\nА -100\nБ 50\nВ -50'), [], idMaker(), NOW)

@@ -3,8 +3,9 @@
 export type EntryKind = 'buyin' | 'rebuy' | 'cashout'
 
 // Участник игры; имя — копия, правка постоянных его не трогает (Р-07).
-// regularId — id постоянного игрока, если это он (Р-12); нет — гость
-export type Player = { id: string; name: string; regularId?: string }
+// regularId — id постоянного игрока, если это он (Р-12); нет — гость.
+// place — место в турнире, целое от 1 (Р-168); нет — игра не турнир, записана раньше или участника добавили руками
+export type Player = { id: string; name: string; regularId?: string; place?: number }
 
 // Постоянный игрок — один человек во всех играх: id не меняется при переименовании (Р-12)
 export type Regular = { id: string; name: string }
