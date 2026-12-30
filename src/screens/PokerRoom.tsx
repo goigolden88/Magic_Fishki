@@ -127,11 +127,13 @@ import {
   loadRecordedGame,
   loadSeat,
   loadSeatedView,
+  loadSignaled,
   loadTurnSound,
   saveBigBlinds,
   saveLastGame,
   saveOpenCards,
   saveRecordedGame,
+  saveSignaled,
   loadBetStep,
   lookVersionNow,
   subscribeBetStep,
@@ -361,7 +363,8 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
   const { room, table, me, code, gameId, onFinish } = props
   const [, setTick] = useState(0)
   const [amounts, setAmounts] = useState<number[]>(DEFAULT_QUICK_AMOUNTS)
-  const signaled = useRef<string | null>(null)
+  const [signaledBefore] = useState(() => loadSignaled(code, me)) // до перезагрузки и прошлого выхода из комнаты (#460)
+  const signaled = useRef(signaledBefore)
   const [open, setOpen] = useState(loadOpenCards) // «Карты всегда открыты» на этом устройстве (#86) — сохраняется сразу
   const onOpen = (on: boolean) => {
     setOpen(on)
@@ -386,11 +389,12 @@ function TableCard(props: { room: Room; table: TableState; me: string; code: str
   }, [])
 
   // Стол начал ждать меня — мой ход или мой выбор со сроком (#442) — знак: звук (если не выключен на этом устройстве)
-  // и вибрация; раз на каждое ожидание
+  // и вибрация; раз на каждое ожидание, и после перезагрузки и возврата в комнату (#460); ждать перестали — забыто
   const signal = signalMark(table, me)
   useEffect(() => {
     if (signal !== null && signal !== signaled.current) signalTurn(loadTurnSound())
     signaled.current = signal
+    saveSignaled(code, me, signal)
   }, [signal])
 
   // История раздач (#113) — у сервера: взять при входе, и заново, когда окончилась раздача, кто-то «Показал»

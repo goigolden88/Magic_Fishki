@@ -380,9 +380,18 @@ export type FoundAdded = {
   linked: number // игр, что теперь видит статистика, — и открытых
 }
 
+// Время игры, которой поставили связь (Р-167): прежнее и миллисекунда — другое устройство связь примет, а правка человека,
+// ещё не доехавшая оттуда, победит. Слияние сравнивает время строкой: прежнее без миллисекунд или не разобрать — now
+function justAfter(before: string, now: string): string {
+  const next = new Date(Date.parse(before) + 1)
+  if (Number.isNaN(next.getTime())) return now
+  const text = next.toISOString()
+  return text > before ? text : now
+}
+
 // Отмеченные — в список, прошлые игры — за ними. Потерянный id возвращается (ранний, прочие указывают на него), и его
 // игры не переписываются; имя уже в списке — потерянные id указывают на того, кто в списке; гостю в играх ставится
-// regularId. Кого в играх уже не найти — мимо. games — как лежат в базе
+// regularId, а игре — время justAfter.Кого в играх уже не найти — мимо. games — как лежат в базе
 export function addFound(
   stored: SettingsRecord | undefined,
   games: readonly Game[],
@@ -430,7 +439,7 @@ export function addFound(
       return { ...p, regularId }
     })
     if (hit) linked += 1
-    if (guest) rewritten.push({ ...game, players, updatedAt: now })
+    if (guest) rewritten.push({ ...game, players, updatedAt: justAfter(game.updatedAt, now) })
   }
 
   if (!changed) return { record: null, games: rewritten, added: 0, linked }

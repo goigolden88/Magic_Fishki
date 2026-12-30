@@ -367,6 +367,63 @@ describe('«Найти в играх» (#454)', () => {
     }
     expect(lists[1]).toEqual(lists[0])
   })
+
+  // Игра, где Вера — гость; лежит на обоих устройствах
+  async function withGuest() {
+    const repo = fakeRepo()
+    const phone = await device(repo)
+    const laptop = await device(repo)
+    await phone.db.saveGame({ ...game('g1', VERA, ANYA), players: [{ id: 'g1-0', name: 'Вера' }, { id: 'g1-1', name: 'Аня' }] })
+    await meet(phone, laptop)
+    const stored = async (d: typeof phone) => (await d.db.syncSnapshot()).games
+    return { repo, phone, laptop, stored }
+  }
+
+  it.each(['телефон', 'ноутбук'])('правка на ноутбуке без сети, позже «Найти в играх» на телефоне (#460) — правка на обоих, связь ставится снова; первым — %s', async (first) => {
+    const { phone, laptop, stored } = await withGuest()
+    later()
+    const old = (await laptop.db.getGame('g1'))!
+    await laptop.db.saveGame({ ...old, name: 'Пятница у Бори' })
+    later()
+    expect(await phone.db.addFoundPlayers(['Вера'])).toMatchObject({ added: 1, linked: 1 })
+    if (first === 'телефон') await meet(phone, laptop)
+    else await meet(laptop, phone)
+    await meet(phone, laptop)
+    for (const d of [phone, laptop]) {
+      const games = await d.db.listGames()
+      expect(games.map((g) => [g.id, g.name, g.entries.length])).toEqual([['g1', 'Пятница у Бори', 4]])
+      expect(await d.names()).toEqual(['Вера'])
+    }
+    // Связь проиграла правке — человек снова в списке найденных, второе нажатие её ставит, и она доезжает
+    expect(await phone.db.findPlayers()).toMatchObject([{ name: 'Вера', status: 'listed', picked: true }, { name: 'Аня' }])
+    later()
+    expect(await phone.db.addFoundPlayers(['Вера'])).toMatchObject({ added: 0, linked: 1 })
+    await meet(phone, laptop)
+    const [{ id }] = (await phone.settings()).players
+    for (const d of [phone, laptop]) {
+      expect((await d.db.getGame('g1'))).toMatchObject({ name: 'Пятница у Бори', players: [{ regularId: id }, { name: 'Аня' }] })
+    }
+    expect(await stored(laptop)).toEqual(await stored(phone))
+  })
+
+  it('нажали на обоих до обмена (#460): время у копий равно, связь разная — после обмена игра одна и та же, дальше тихо', async () => {
+    const { repo, phone, laptop, stored } = await withGuest()
+    for (const d of [phone, laptop]) {
+      later()
+      await d.db.addFoundPlayers(['Вера'])
+    }
+    const [here] = await stored(phone)
+    const [there] = await stored(laptop)
+    expect(there.updatedAt).toBe(here.updatedAt)
+    expect(there.players).not.toEqual(here.players)
+
+    await meet(phone, laptop)
+    expect(await stored(laptop)).toEqual(await stored(phone))
+    await meet(phone, laptop)
+    repo.calls.length = 0
+    for (const d of [phone, laptop]) expect(await d.sync()).toMatchObject({ pulled: 0, pushed: 0 })
+    expect(repo.calls).not.toContain('commit')
+  })
 })
 
 describe('рядом — устройство со старой версией', () => {

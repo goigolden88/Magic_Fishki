@@ -208,7 +208,22 @@ describe('«Найти в играх»: отмеченные — в список
     expect(movedRegulars(done.record!)).toEqual(new Map([['05', '03']]))
     expect(done).toMatchObject({ added: 2, linked: 3 })
     expect(done.games.map((g) => g.id)).toEqual(['g01', 'g02'])
-    expect(done.games[0]).toEqual({ ...games[0], updatedAt: at(9), players: [games[0].players[0], { ...games[0].players[1], regularId: 'new1' }] })
+    expect(done.games[0]).toEqual({
+      ...games[0],
+      updatedAt: new Date(Date.parse(at(0)) + 1).toISOString(),
+      players: [games[0].players[0], { ...games[0].players[1], regularId: 'new1' }],
+    })
+  })
+
+  it('время связанной игры (#460) — прежнее и миллисекунда, строкой — позже прежнего; иначе — время нажатия', () => {
+    const linkedAt = (updatedAt: unknown) =>
+      addFound(undefined, [played(1, ['Ира'], { updatedAt: updatedAt as string })], ['Ира'], at(9), ids()).games[0].updatedAt
+    expect(linkedAt('2026-10-02T19:00:00.000Z')).toBe('2026-10-02T19:00:00.001Z')
+    expect(linkedAt('2026-10-02T19:59:59.999Z')).toBe('2026-10-02T20:00:00.000Z')
+    // «…00.001Z» как строка меньше «…00Z»
+    for (const before of ['2026-10-02T19:00:00Z', '2026-10-02T19:00:00+03:00', 'вчера', '', undefined, '+275760-09-13T00:00:00.000Z']) {
+      expect(linkedAt(before), String(before)).toBe(at(9))
+    }
   })
 
   it('имя уже в списке: потерянный id указывает на человека из списка, имя в списке — прежнее', () => {

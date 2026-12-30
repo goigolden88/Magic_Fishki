@@ -3539,7 +3539,7 @@ async function discardOnly(cdp: Cdp): Promise<void> {
 // (09x-obmen-posle) и «Ход раздачи» (09x-obmen-hod), он же без «Мои карты всегда открыты» — свой обмен без карт
 // (09x-obmen-hod-zakryt, #427); раздача из истории (09x-obmen-istoriya). Банк круга до первого хода (09x-obmen-novyy-krug),
 // слова кругов в «Отборе» — одна игра (09x-obmen-otbor) и вместе с холдемом (09x-otbor-raznye-igry), #441. Знак «стол ждёт
-// вас» (#442) — в мой черёд один, в чужой — ни одного. Замер — pickFit, noBoardFit, места (drawSeatsFit) и кнопки «Отбора» (choicesFit)
+// вас» (#442) — в мой черёд один, и после выхода и перезагрузки не повторяется (#460), в чужой — ни одного. Замер — pickFit, noBoardFit, места (drawSeatsFit) и кнопки «Отбора» (choicesFit)
 async function drawOnly(cdp: Cdp): Promise<void> {
   for (const size of SIZES) {
     console.log(`Обмен карт, ${size.width} × ${size.height}`)
@@ -3585,6 +3585,19 @@ async function drawOnly(cdp: Cdp): Promise<void> {
       })()`)
       if (r.sent.length !== 1 || r.sent[0].cards.join() !== '3,4' || r.sent[0].draw !== 1 || !r.off) throw new Error(`ответ обмена ушёл не один раз или не тот: ${JSON.stringify(r)}`)
       await signaled(1)
+      // Вышел из комнаты и вернулся, а ждут того же (#460) — знака больше нет
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.goto(`#/poker/${SHOW_CODE}`)
+      await d.waitText('Ваш обмен · ')
+      await sleep(500)
+      await signaled(1)
+      // И перезагрузка: соединение и вибрация подменяются заново
+      await d.reload()
+      await open('mine')
+      await d.waitText('Ваш обмен · ')
+      await sleep(500)
+      await signaled(0)
     })
     await screen('Комната: чужой обмен', size, async () => {
       await open('other')
@@ -4696,9 +4709,21 @@ async function videoIs(d: Device, what: string, ok: (s: VideoState) => boolean):
   if (!ok(s)) throw new Error(`${what}: ${JSON.stringify(s)}`)
 }
 
+// Две пары уже на руках: валеты и двойки; остальное — на замену
+const PAIRS = ['Js', 'Jh', '2d', '2c', '9s', '3h', '5h', '6c', '8d', 'Td']
+
+// Что выделено (#460): столбец таблицы, нажатая ставка и в выигравшей строке — её имя и число в этом столбце
+async function videoPaysAre(d: Device, what: string, column: string, bet: string, won: string | null): Promise<void> {
+  const got = await d.eval<(string | null)[]>(`(() => {
+    const text = (selector) => [...document.querySelectorAll(selector)].map((x) => x.innerText.trim()).join(' ') || null
+    return [text('.video-pays thead .on'), text('.video-bet [aria-pressed="true"]'), text('.video-pays .won > :is(th, .on)')]
+  })()`)
+  if (JSON.stringify(got) !== JSON.stringify([column, bet, won])) throw new Error(`${what}: выделено ${JSON.stringify(got)}, а должно ${JSON.stringify([column, bet, won])}`)
+}
+
 // npm run shots -- video (#458): «Видеопокер». Карточка на «Играть»; до раздачи; двойное касание «Раздать» — раздача одна;
-// отмеченные карты, перезагрузка — те же; клавиши 1–5 и Enter, второй Enter подряд не в счёт; выигрыш; пустой счёт и
-// «Взять ещё 200»; «Уменьшить движение» — без анимации. Телефон стоя и лёжа, ноутбук, монитор, с замером
+// отмеченные карты, перезагрузка — те же; клавиши 1–5 и Enter, второй Enter подряд не в счёт; выигрыш — выделена сыгранная
+// ставка, пока не тронули другую (#460); пустой счёт и «Взять ещё 200»; «Уменьшить движение» — без анимации. Телефон стоя и лёжа, ноутбук, монитор, с замером
 async function videoOnly(cdp: Cdp): Promise<void> {
   // Четыре червы и пика; на замену — червовый валет
   const deck = ['Ah', '9h', '6h', '2h', 'Ks', 'Jh', '3c', '4d', '8s', 'Tc']
@@ -4747,11 +4772,34 @@ async function videoOnly(cdp: Cdp): Promise<void> {
       await videoIs(d, 'Enter — не один обмен', (s) => s.hand?.drawn === true && s.chips === 225 && s.played === 12)
       await d.waitText('Флеш — выигрыш 30')
       if (!(await d.eval<boolean>(`document.querySelector('.video-pays .won th')?.innerText === 'Флеш'`))) throw new Error('строка «Флеш» не выделена')
-      await d.shot('22c-video-vyigrysh', false)
       await videoFits(d, 'выигрыш')
       await d.touch(...(await center(d, '.video-bet button:nth-of-type(2)')))
       await d.key('Enter')
       await videoIs(d, 'ставка 2 и Enter — раздача', (s) => s.hand?.drawn === false && s.hand.bet === 2 && s.chips === 223)
+    })
+    // #460: выбрано 5, а фишек было 3 — сыграно по 3; рядом с выигрышем — выплаченное, пока ставку не тронули
+    await screen('Видеопокер: выигрыш сыгранной ставкой', size, async () => {
+      await putVideo(d, { chips: 0, hand: { deck: PAIRS, bet: 3, held: [true, true, true, true, true], drawn: false } })
+      await videoPaysAre(d, 'раздача идёт', '3', '3', null)
+      await d.click('Ничего не менять')
+      await d.waitText('Две пары — выигрыш 6')
+      await videoIs(d, 'счёт после выигрыша', (s) => s.chips === 6)
+      await videoPaysAre(d, 'после выигрыша', '3', '5', 'Две пары 6')
+      await d.shot('22c-video-vyigrysh', false)
+      await videoFits(d, 'выигрыш сыгранной ставкой')
+      await d.touch(...(await center(d, '.video-bet button:nth-of-type(5)'))) // уже выбранная
+      await sleep(100)
+      await videoPaysAre(d, 'коснулись выбранной ставки', '5', '5', null)
+      await d.waitText('Две пары — выигрыш 6')
+      await d.reload()
+      await d.waitFor('.video-card')
+      await videoPaysAre(d, 'после перезагрузки', '3', '5', 'Две пары 6')
+      await d.touch(...(await center(d, '.video-bet button:nth-of-type(2)')))
+      await sleep(100)
+      await videoPaysAre(d, 'коснулись другой ставки', '2', '2', null)
+      await d.click('Раздать')
+      await d.waitText('Сменить 5 карт')
+      await videoPaysAre(d, 'новая раздача', '2', '2', null)
     })
     await screen('Видеопокер: пустой счёт', size, async () => {
       await putVideo(d, { chips: 0, loans: 1, played: 40, hand: { deck, bet: 5, held: [true, false, true, false, true], drawn: true } })
@@ -4780,7 +4828,7 @@ async function videoOnly(cdp: Cdp): Promise<void> {
     await screen(`Видеопокер: ${other}`, SIZES[0], async () => {
       await openSettings(d)
       await pickTheme(d, other)
-      await putVideo(d, { chips: 225, played: 12, hand: { deck, bet: 5, held: four, drawn: true } })
+      await putVideo(d, { chips: 6, played: 12, hand: { deck: PAIRS, bet: 3, held: [true, true, true, true, true], drawn: true } })
       await d.shot('22c-video-vyigrysh', false)
     })
   }

@@ -706,8 +706,18 @@ async function mergeRemoteSettings(records: readonly StoredRecord[], at: number)
   return count
 }
 
-// Влить пришедшее с другого устройства — одной транзакцией: по ключу побеждает поздний updatedAt; настройки —
-// mergeRemoteSettings. Демо-игра здесь не перезаписывается, пришедшая демо — мимо. Метка старше TOMBSTONE_DAYS — не пишется: она стёрта и на том устройстве; но если она
+// Время равно, а содержимое разное («Найти в играх» нажали на обоих устройствах до обмена, Р-167) — побеждает запись,
+// которая больше как строка: на любом устройстве одна и та же. У раздачи сначала — та, где есть свои карты: их больше
+// взять неоткуда. Метку удаления время не решает — здешнее остаётся
+function sameTimeRemoteWins(local: StoredRecord, remote: StoredRecord): boolean {
+  if (isMark(local) || isMark(remote)) return false
+  const mine = local.mine !== undefined
+  if (mine !== (remote.mine !== undefined)) return !mine
+  return JSON.stringify(remote) > JSON.stringify(local)
+}
+
+// Влить пришедшее с другого устройства — одной транзакцией: по ключу побеждает поздний updatedAt, при равном —
+// sameTimeRemoteWins; настройки — mergeRemoteSettings. Демо-игра здесь не перезаписывается, пришедшая демо — мимо. Метка старше TOMBSTONE_DAYS — не пишется: она стёрта и на том устройстве; но если она
 // позже здешней записи — здешняя стирается совсем (удаление случилось после её правки). Отметок «не отправлено»
 // слияние не ставит. Вернёт, сколько записей изменилось; изменилось — событие remote
 export async function mergeRemote(store: SyncedStore, records: readonly StoredRecord[], at = Date.now()): Promise<number> {
@@ -726,7 +736,10 @@ export async function mergeRemote(store: SyncedStore, records: readonly StoredRe
         old.onsuccess = () => {
           const local = old.result as StoredRecord | undefined
           if (local?.demo === true) return
-          if (local && typeof local.updatedAt === 'string' && local.updatedAt >= remoteAt) return
+          if (local && typeof local.updatedAt === 'string') {
+            if (local.updatedAt > remoteAt) return
+            if (local.updatedAt === remoteAt && !sameTimeRemoteWins(local, record)) return
+          }
           let value: unknown = record
           if (isMark(record)) {
             if (expired(remoteAt, at)) {
