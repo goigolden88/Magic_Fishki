@@ -175,6 +175,20 @@ describe('файл-копия: разбор', () => {
     expect(parse(JSON.stringify({ ...backupOf([]), games: [bad] })).ok).toBe(false)
   })
 
+  it('место в турнире (Р-168): в копии и обратно, и с переводом id постоянного; негодное — ошибка; формат тот же', () => {
+    const cup = game('g1', { players: game('g1').players.map((p, i) => ({ ...p, place: 2 - i })) })
+    const parsed = parse(backupText(backupOf([cup, game('g2')])))
+    if (!parsed.ok) throw new Error(parsed.error)
+    expect(parsed.backup.format).toBe(BACKUP_FORMAT)
+    expect(planRestore([], [], parsed.backup).added).toEqual([cup, game('g2')])
+    const relinked = planRestore([], [{ id: 'my-anya', name: 'Аня' }], parsed.backup).added[0]
+    expect(relinked.players.map((p) => [p.regularId, p.place])).toEqual([['my-anya', 2], ['r-borya', 1]])
+    for (const place of [0, -1, 1.5, '1', null]) {
+      const bad = { ...cup, players: [{ ...cup.players[0], place }] }
+      expect(parse(JSON.stringify({ ...backupOf([]), games: [bad] })), String(place)).toEqual({ ok: false, error: 'Копия повреждена: игра № 1 не читается' })
+    }
+  })
+
   it('нет списка игр или настроек — ошибка', () => {
     const { games: _games, ...noGames } = backupOf([])
     expect(parse(JSON.stringify(noGames)).ok).toBe(false)

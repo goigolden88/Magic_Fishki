@@ -266,6 +266,39 @@ describe('Вечер в «Игры»', () => {
     expect(bare(second)).toEqual(bare(first))
   })
 
+  // Место каждого в записанной игре — то же, что на экране итогов (Р-168)
+  const placesOf = (clock: EveningClock) => Object.fromEntries(record(clock)!.players.map((p) => [p.name, p.place]))
+  const onScreen = (game: ClockGame) => Object.fromEntries(clockResults(game).map((r) => [r.player.name, r.place]))
+
+  it('места — как на экране итогов: ребай, «Вернуть», снятый ребай, опоздавший, порядок ведущего, поровну, призы руками', () => {
+    expect(placesOf(clockOf(finished()))).toEqual({ А: 3, Б: 1, В: 4, Г: 2, Д: 5 })
+    const base = () => gameWith('АБВГ')
+    const games = [
+      finished(),
+      play(base(), '-А +А -Б -А -В'),
+      play(base(), '-А -Б ^А -В -А'),
+      undo(play(base(), '-А +А -Б -А -В'), '+А'),
+      movePlace(play(base(), '-Б'), 'Г', -1),
+      splitPayouts(movePlace(play(base(), '-Б'), 'Г', -1)),
+      setPayout(setPayout(play(base(), '-Б -В -Г'), 0, '0'), 3, '400'),
+    ]
+    for (const game of games) {
+      expect(placesOf(clockOf(game))).toEqual(onScreen(game))
+      expect(Object.values(placesOf(clockOf(game))).sort()).toEqual(game.players.map((_, i) => i + 1))
+    }
+  })
+
+  it('повторная запись после правки вылета — места свежие, людей не прибавилось; в самих часах мест нет', () => {
+    const clock = clockOf(play(gameWith('АБВ'), '-А -Б'))
+    const before = structuredClone(clock)
+    expect(placesOf(clock)).toEqual({ А: 3, Б: 2, В: 1 })
+    expect(clock).toEqual(before)
+    const fixed = clockOf(play(clock.game!, '^А -А'))
+    expect(record(fixed)!.id).toBe(record(clock)!.id)
+    expect(placesOf(fixed)).toEqual(onScreen(fixed.game!))
+    expect(placesOf(fixed)).not.toEqual(placesOf(clock))
+  })
+
   it('записывать нечего или призы не сошлись — игры нет', () => {
     expect(record(clockOf(gameWith('АБ', { buyIn: 0 })))).toBeNull()
     expect(record(clockOf(setPayout(gameWith('АБ'), 0, '5')))).toBeNull()

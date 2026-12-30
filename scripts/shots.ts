@@ -440,7 +440,8 @@ class Device {
     const done = await this.eval<boolean>(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)})
       if (!el) return false
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(text)})
+      const kind = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement
+      Object.getOwnPropertyDescriptor(kind.prototype, 'value').set.call(el, ${JSON.stringify(text)})
       el.dispatchEvent(new Event('input', { bubbles: true }))
       return true
     })()`)
@@ -4863,10 +4864,48 @@ const SAVED_GAMES = `new Promise((resolve, reject) => {
     const db = req.result
     const all = db.transaction('games').objectStore('games').getAll()
     all.onsuccess = () => (db.close(), resolve(all.result.map((g) => ({
-      name: g.name, closed: !!g.closed, entries: g.entries.map((e) => g.players.find((p) => p.id === e.playerId).name + ' ' + e.kind + ' ' + e.chips).sort(),
+      name: g.name, closed: !!g.closed, places: g.players.map((p) => p.name + ' ' + p.place).sort(), entries: g.entries.map((e) => g.players.find((p) => p.id === e.playerId).name + ' ' + e.kind + ' ' + e.chips).sort(),
     }))))
   }
 })`
+
+// «Итог» игры из турнира (#461): want — имена с местами сверху вниз. Замер: прокрутки вбок нет, имя, место и числа —
+// внутри своей ячейки и окна, число — в одну строку; на телефоне — ещё на 320, 360 и 768 px
+async function placesFit(d: Device, where: string, want: string[]): Promise<void> {
+  const widths = d.size.width < 600 ? CHOICE_WIDTHS : [d.size.width]
+  const bad: string[] = []
+  await d.eval('document.fonts.ready.then(() => true)')
+  const names = await d.eval<string[]>(`[...document.querySelectorAll('.placed-name')].map((el) => el.innerText.replace(/\\s+/g, ' ').trim())`)
+  if (names.join() !== want.join()) throw new Error(`«Итог» (${where}) не в том порядке: ${names.join(' | ')}`)
+  for (const width of widths) {
+    if (widths.length > 1) await d.setWidth(width)
+    const lines = await d.eval<string[]>(`(() => {
+      const bad = []
+      const page = document.documentElement
+      if (page.scrollWidth > page.clientWidth) bad.push('прокрутка вбок: ' + (page.scrollWidth - page.clientWidth) + ' px')
+      for (const cell of document.querySelectorAll('.placed-name, .placed-place, .placed-nums .num, .summary .transfers li > *, .player-head > *')) {
+        const card = cell.closest('.card').getBoundingClientRect()
+        const label = '«' + cell.innerText.trim().replace(/\\s+/g, ' ') + '»'
+        const range = document.createRange()
+        range.selectNodeContents(cell)
+        const text = range.getBoundingClientRect()
+        const box = cell.getBoundingClientRect()
+        if (text.right > box.right + 1 || text.left < box.left - 1) bad.push(label + ' вылезает из ячейки')
+        if (text.right > card.right || text.left < card.left) bad.push(label + ' за краем карточки')
+        if (cell.matches('.num, .placed-place') && text.height > 32) bad.push(label + ' в две строки')
+      }
+      for (const nums of document.querySelectorAll('.placed-nums')) {
+        const tops = [...nums.children].map((el) => Math.round(el.getBoundingClientRect().bottom))
+        if (Math.max(...tops) - Math.min(...tops) > 2) bad.push('числа не в одной строке: «' + nums.innerText.replace(/\\s+/g, ' ') + '»')
+      }
+      return bad
+    })()`)
+    bad.push(...lines.map((line) => `${width} px: ${line}`))
+  }
+  if (widths.length > 1) await d.setWidth()
+  console.log(`  «Итог» с местами, ${where}: замер на ${widths.join(', ')} px`)
+  if (bad.length > 0) throw new Error(`«Итог» с местами (${where}):\n${bad.join('\n')}`)
+}
 
 // Кнопка строки игрока — по подписи для чтения с экрана: «Вылетел: Боря». times — столько касаний подряд, без паузы
 async function tapPlayer(d: Device, label: string, times = 1): Promise<void> {
@@ -4982,8 +5021,10 @@ async function clockGameOnly(cdp: Cdp): Promise<void> {
       })()`)
       await d.waitText('Вечер записан')
       await d.shot('21d-chasy-zapisano')
-      const games = await d.eval<{ name: string; closed: boolean; entries: string[] }[]>(SAVED_GAMES)
+      const games = await d.eval<{ name: string; closed: boolean; places: string[]; entries: string[] }[]>(SAVED_GAMES)
       const long = CROWD_NAMES[0]
+      const places = ['Аня 1', 'Боря 4', 'Вика 3', `${long} 2`]
+      if (games[0]?.places.join() !== places.join()) throw new Error(`места записаны не те: ${JSON.stringify(games)}`)
       const want = ['Аня buyin 100', 'Аня cashout 550', 'Аня rebuy 100', 'Боря buyin 100', 'Боря rebuy 100', 'Вика buyin 100', `${long} buyin 100`, `${long} cashout 50`]
       if (games.length !== 1 || !games[0].closed || !games[0].name.startsWith('Турнир ') || games[0].entries.join() !== want.join()) {
         throw new Error(`записано не то: ${JSON.stringify(games)}`)
@@ -4993,6 +5034,31 @@ async function clockGameOnly(cdp: Cdp): Promise<void> {
       await d.waitText('Турнир ')
       await sleep(500)
       await d.shot('21e-igra-iz-chasov')
+      await placesFit(d, 'четверо', ['Аня 1-е место', `${long} 2-е место`, 'Вика 3-е место', 'Боря 4-е место'])
+      // С казино — по «итого», место у имени остаётся
+      await d.click('Открыть снова')
+      await d.click('Добавить казино')
+      await d.click('Добавить раунд')
+      await d.type('textarea.round', 'Боря +5000\nВика -5000')
+      await sleep(100)
+      await d.click('Добавить раунд')
+      await d.waitText('Казино сходится')
+      await placesFit(d, 'с казино', ['Боря 4-е место', 'Аня 1-е место', `${long} 2-е место`, 'Вика 3-е место'])
+      await d.eval(`(document.querySelector('.summary').scrollIntoView({ block: 'center' }), true)`)
+      await d.shot('21v-igra-mesta-i-kazino', false)
+    })
+    // #461: длинные имена и крупные суммы — «Итог» с местами на узком телефоне
+    await screen('Часы: игра двадцати с местами', size, async () => {
+      await putClock(d, 65, { game: crowd(1), ended: true })
+      await d.click('Записать вечер')
+      await d.waitText('Вечер записан')
+      await d.click('Открыть игру')
+      await d.waitFor('.placed-totals')
+      await sleep(500)
+      await placesFit(d, 'двадцать', Array.from({ length: 20 }, (_, i) => `${CROWD_NAMES[i] ?? `Игрок ${i + 1}`} ${i + 1}-е место`))
+      if (d.size.width < 600) await d.setWidth(320)
+      await d.shot('21u-igra-dvadtsati', false)
+      if (d.size.width < 600) await d.setWidth()
     })
     await screen('Часы: двадцать игроков', size, async () => {
       for (const [minutes, name, wait, paused] of [

@@ -215,6 +215,17 @@ describe('«Найти в играх»: отмеченные — в список
     })
   })
 
+  it('место в турнире (Р-168) переживает и новую связь, и перевод на «того же человека»', () => {
+    const game = played(1, ['Ира', ['Аня', '05']])
+    game.players = game.players.map((p, i) => ({ ...p, place: 2 - i }))
+    const linked = addFound(withPlayers(1, ANYA), [game], ['Ира'], at(9), ids()).games[0]
+    expect(linked.players).toEqual([
+      { id: 'g01-0', name: 'Ира', regularId: 'new1', place: 2 },
+      { id: 'g01-1', name: 'Аня', regularId: '05', place: 1 },
+    ])
+    expect(withMovedRegulars(linked, new Map([['05', ANYA.id]])).players[1]).toEqual({ id: 'g01-1', name: 'Аня', regularId: ANYA.id, place: 1 })
+  })
+
   it('время связанной игры (#460) — прежнее и миллисекунда, строкой — позже прежнего; иначе — время нажатия', () => {
     const linkedAt = (updatedAt: unknown) =>
       addFound(undefined, [played(1, ['Ира'], { updatedAt: updatedAt as string })], ['Ира'], at(9), ids()).games[0].updatedAt

@@ -714,6 +714,46 @@ button.icon {
   padding-left: 12px;
 }
 
+/* «Итог» игры из турнира (Р-168): имя с местом и числа. Имени — всё, что осталось от чисел (width: min-content — не уже
+   самого длинного слова); слово не входит — числа целой группой уходят под имя */
+.placed-totals {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.placed-totals li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.placed-totals li:first-child.muted {
+  padding: 0 0 4px;
+  border-top: 0;
+}
+
+.placed-name {
+  flex: 1 1 auto;
+  width: min-content;
+}
+
+.placed-place {
+  font-size: 0.9rem;
+  white-space: nowrap; /* «1-е место» — как одно слово: не рвётся, а уходит на строку ниже */
+}
+
+.placed-nums {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 12px;
+  margin-left: auto;
+}
+
 .transfers li {
   display: flex;
   justify-content: space-between;
@@ -721,6 +761,24 @@ button.icon {
   padding: 10px 0;
   border-top: 1px solid var(--line);
   font-size: 1.1rem;
+}
+
+/* Экран игры: длинное слово в имени не входит рядом с суммой — сумма под ним, а не за краем (#461) */
+.summary .transfers li,
+.player .player-head {
+  flex-wrap: wrap;
+}
+
+.summary .transfers li > span,
+.player .player-head > strong {
+  flex: 1 1 auto;
+  width: min-content;
+}
+
+.summary .transfers li > strong,
+.player .player-head > span {
+  margin-left: auto;
+  text-align: right;
 }
 
 .transfers strong {

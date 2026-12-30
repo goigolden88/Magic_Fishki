@@ -24,6 +24,10 @@ function rows(g: Game): [string | undefined, string, number][] {
   return g.entries.map((e) => [names.get(e.playerId), e.kind, e.chips])
 }
 
+// Имя → место: в игре и на экране итогов турнира
+const placesOf = (g: Game) => Object.fromEntries(g.players.map((p) => [p.name, p.place]))
+const onScreen = (t: TableState) => Object.fromEntries(tournamentResults(t).map((r) => [r.name, r.place]))
+
 const totals = (g: Game) => playerTotals(g.players, g.entries, g.rate)
 const rebuy = (from: string, amount: number, now = 0): Step => ({ from, msg: { type: 'rebuy', amount }, now })
 const approve = (host: string, playerId: string, now = 0): Step => ({
@@ -282,5 +286,45 @@ describe('итог турнира со сделкой (#359) → игра', () =
       ['A', 'cashout', 300],
       ['C', 'cashout', 100],
     ])
+    expect(placesOf(g)).toEqual({ B: 1, H: 2, A: 3, C: 4 })
+    expect(placesOf(g)).toEqual(onScreen(s))
+  })
+})
+
+describe('место в турнире (Р-168) → участнику игры', () => {
+  const MIN = 60_000
+  // Четверо по местам h, a, b, c; у a и b стеки меньше — выбывают в одной раздаче, ребай открыт
+  function table(): TableState {
+    const tournament = { ...DEFAULT_TOURNAMENT, buyIn: 500, levelMinutes: 10, rebuyLevels: 1 }
+    const s = structuredClone(newTable(['h', 'a', 'b', 'c'], { sb: 10, bb: 20, startingStack: 1000, format: 'tournament', tournament }))
+    s.players.find((p) => p.id === 'a')!.chips = 300
+    s.players.find((p) => p.id === 'b')!.chips = 500
+    return s
+  }
+  // Все, чей ход, — олл-ин, кроме названных; банки берёт winner, а где его нет — первый из банка
+  function busted(s: TableState, winner: string, now: number, folds: string[] = []): TableState {
+    s = play(s, [{ ...start('h'), now }], false)
+    while (s.hand && s.hand.stage !== 'showdown') {
+      const id = s.hand.seats[s.hand.toAct].id
+      s = play(s, [{ ...(folds.includes(id) ? fold(id) : allin(id)), now }], false)
+    }
+    return play(s, [award('h', s.hand!.pots.map((p) => (p.eligible.includes(winner) ? [winner] : [p.eligible[0]])), now)], false)
+  }
+  const toTournament = (s: TableState) => gameFromTournament(s, { name: 'Турнир', date: '2026-12-30', now: NOW }, ids())
+
+  it('ушёл посреди турнира, двое выбыли в одной раздаче, один сделал ребай и выбыл снова — места как на экране итогов', () => {
+    let s = busted(table(), 'h', MIN, ['c'])
+    expect(s.tournament?.out.map((x) => x.playerId)).toEqual(['a', 'b'])
+    s = play(s, [{ from: 'a', msg: { type: 'tournamentRebuy' }, now: 2 * MIN }, remove('h', 'c', 3 * MIN)], false)
+    s = busted(s, 'h', 4 * MIN)
+    s = play(s, [{ from: 'h', msg: { type: 'endTournament' }, now: 5 * MIN }], false)
+    expect(s.tournament?.endedAt).toBe(5 * MIN)
+    const g = toTournament(s)
+    expect(placesOf(g)).toEqual({ H: 1, A: 2, C: 3, B: 4 })
+    expect(placesOf(g)).toEqual(onScreen(s))
+  })
+
+  it('кэш-игра — без мест', () => {
+    expect(toGame(newTable(['p0', 'p1'])).players.some((p) => 'place' in p)).toBe(false)
   })
 })

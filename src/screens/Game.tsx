@@ -4,6 +4,7 @@ import { balanceText, formatChips, formatNumber, formatRate, formatRub, parseChi
 import { clockText, gameClock } from '../calc/duration'
 import { addCasino, addPoker, gameMode } from '../calc/gameMode'
 import { shareText } from '../calc/share'
+import { summaryOrder } from '../calc/summaryOrder'
 import { formatDate, formatTime } from '../dates'
 import {
   DEFAULT_RATE,
@@ -145,11 +146,8 @@ export function GameScreen({ id }: { id: string }) {
 
   const duplicate = current.players.some((p) => p.name === newPlayer.trim())
   const onlyCasino = mode === 'casino'
-  // С казино — по «итого», без него — по фишкам, как было
-  const sorted =
-    result.hasCasino || onlyCasino
-      ? [...result.players].sort((x, y) => y.kopecks - x.kopecks)
-      : [...result.players].sort((x, y) => y.poker.chips - x.poker.chips)
+  const sorted = summaryOrder(result.players, current.players, result.hasCasino || onlyCasino)
+  const placed = current.players.some((p) => p.place !== undefined) // игра из турнира (Р-168)
 
   // «Итог» с «Переводами»: у открытой игры — после записей, у закрытой — наверху, под курсом (#327)
   const summary = (
@@ -164,7 +162,9 @@ export function GameScreen({ id }: { id: string }) {
         </p>
       )}
       {current.players.length > 0 &&
-        (onlyCasino ? (
+        (placed ? (
+          <PlacedTotals players={current.players} results={sorted} casino={result.hasCasino || onlyCasino} />
+        ) : onlyCasino ? (
           <table className="totals">
             <tbody>
               {sorted.map((r) => (
@@ -369,6 +369,64 @@ export function GameScreen({ id }: { id: string }) {
         </button>
       )}
     </main>
+  )
+}
+
+// «Итог» игры из турнира (Р-168): те же числа, у имени — место. Строками, а не таблицей: длинное слово в имени не входит
+// рядом с числами — они уходят под имя. Ширина столбца — по самому длинному числу, поэтому столбцы ровные
+function PlacedTotals({ players, results, casino }: { players: Player[]; results: PlayerResult[]; casino: boolean }) {
+  const byId = new Map(players.map((p) => [p.id, p]))
+  const rub = (kopecks: number) => formatRub(kopecks, true)
+  const columns: { title: string; text: (r: PlayerResult) => string; of?: (r: PlayerResult) => number }[] = casino
+    ? [
+        { title: 'покер', text: (r) => (r.inPoker ? rub(r.poker.kopecks) : '—') },
+        { title: 'казино', text: (r) => (r.inCasino ? rub(r.casino) : '—') },
+        { title: 'итого', text: (r) => rub(r.kopecks), of: (r) => r.kopecks },
+      ]
+    : [
+        { title: '', text: (r) => formatChips(r.poker.chips, true) },
+        { title: '', text: (r) => rub(r.poker.kopecks), of: (r) => r.poker.kopecks },
+      ]
+  // Пробел между разрядами вдвое уже цифры
+  const width = (text: string) => text.length - (text.match(/\s/g)?.length ?? 0) / 2
+  const widths = columns.map((c) => ({ minWidth: `${Math.max(width(c.title), ...results.map((r) => width(c.text(r))))}ch` }))
+  return (
+    <ul className="placed-totals">
+      {casino && (
+        <li className="muted">
+          <span className="placed-nums">
+            {columns.map((c, i) => (
+              <span key={i} className="num" style={widths[i]}>
+                {c.title}
+              </span>
+            ))}
+          </span>
+        </li>
+      )}
+      {results.map((r) => {
+        const player = byId.get(r.playerId)
+        return (
+          <li key={r.playerId}>
+            <span className="placed-name">
+              {player?.name}
+              {player?.place !== undefined && (
+                <>
+                  {' '}
+                  <span className="placed-place muted">{player.place}-е место</span>
+                </>
+              )}
+            </span>
+            <span className="placed-nums">
+              {columns.map((c, i) => (
+                <span key={i} className={'num ' + (c.of ? sign(c.of(r)) : '')} style={widths[i]}>
+                  {casino && c.of ? <strong>{c.text(r)}</strong> : c.text(r)}
+                </span>
+              ))}
+            </span>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 

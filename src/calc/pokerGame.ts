@@ -129,9 +129,13 @@ export function gameFromTournament(table: TableState, input: Omit<TableGameInput
       if (e.kind === 'rebuy') add(e.playerId, 'rebuy', t.buyIn, new Date(e.at).toISOString())
       else if (e.kind === 'addon') add(e.playerId, 'rebuy', e.price, new Date(e.at).toISOString())
     }
-    // Приз — по местам, со сделкой (#359) — доли её участников (payouts)
+    // Место — участнику (Р-168); приз — по местам, со сделкой (#359) — доли её участников (payouts)
     const prizes = payouts(table)
-    standings(table).forEach((s, i) => add(s.playerId, 'cashout', prizes[i] ?? 0, input.now))
+    standings(table).forEach((s, i) => {
+      const player = byTableId.get(s.playerId)
+      if (player) player.place = s.place
+      add(s.playerId, 'cashout', prizes[i] ?? 0, input.now)
+    })
   }
 
   const closed = balance(playerTotals(players, entries, TOURNAMENT_RATE)).ok

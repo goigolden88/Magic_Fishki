@@ -221,7 +221,12 @@ function isRegular(v: unknown): v is Regular {
 }
 
 function isPlayer(v: unknown): v is Player {
-  return isObject(v) && (v.regularId === undefined || (isText(v.regularId) && v.regularId !== '')) && isRegular(v)
+  return (
+    isObject(v) &&
+    (v.regularId === undefined || (isText(v.regularId) && v.regularId !== '')) &&
+    (v.place === undefined || (Number.isSafeInteger(v.place) && (v.place as number) >= 1)) && // место в турнире (Р-168)
+    isRegular(v)
+  )
 }
 
 function isEntry(v: unknown): v is Entry {
