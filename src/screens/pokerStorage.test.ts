@@ -186,6 +186,43 @@ describe('стол на этом телефоне в памяти устройс
     expect(s.loadOpenCards()).toBe(false)
   })
 
+  it('поданный знак (#460): помнится после перезагрузки, своя память у комнаты и игрока; стёрт — пусто; в localStorage не идёт', async () => {
+    const storage = fakeStorage()
+    const local = fakeStorage()
+    vi.stubGlobal('sessionStorage', storage)
+    vi.stubGlobal('localStorage', local)
+    let s = await reload()
+    expect(s.loadSignaled('KQ7MZP', 'id1')).toBeNull()
+    s.saveSignaled('KQ7MZP', 'id1', '5-3')
+    s = await reload()
+    expect(s.loadSignaled('KQ7MZP', 'id1')).toBe('5-3')
+    expect(s.loadSignaled('AB12CD', 'id1')).toBeNull()
+    expect(s.loadSignaled('KQ7MZP', 'id2')).toBeNull()
+
+    s.saveSignaled('AB12CD', 'id1', '5-3')
+    s.saveSignaled('KQ7MZP', 'id1', null)
+    expect(s.loadSignaled('KQ7MZP', 'id1')).toBeNull()
+    expect(s.loadSignaled('AB12CD', 'id1')).toBe('5-3')
+    s.saveSignaled('AB12CD', 'id1', null)
+    expect(storage.data.size).toBe(0)
+    expect(local.data.size).toBe(0)
+  })
+
+  it('поданный знак: память браузера недоступна — null, без падения', async () => {
+    vi.stubGlobal('sessionStorage', fakeStorage(true))
+    let s = await reload()
+    s.saveSignaled('KQ7MZP', 'id1', '5-3')
+    expect(s.loadSignaled('KQ7MZP', 'id1')).toBeNull()
+    const denied = () => {
+      throw new DOMException('запрещено', 'SecurityError')
+    }
+    vi.stubGlobal('sessionStorage', { getItem: denied, setItem: denied, removeItem: denied })
+    s = await reload()
+    s.saveSignaled('KQ7MZP', 'id1', '5-3')
+    s.saveSignaled('KQ7MZP', 'id1', null)
+    expect(s.loadSignaled('KQ7MZP', 'id1')).toBeNull()
+  })
+
   it('места в комнатах: старое — без сервера — читается как было, новое помнит сервер (#83)', async () => {
     const storage = fakeStorage()
     vi.stubGlobal('localStorage', storage)

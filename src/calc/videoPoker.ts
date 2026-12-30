@@ -131,6 +131,12 @@ export function wonPay(g: VideoPoker): PayId | null {
   return g.hand?.drawn ? payOf(handCards(g.hand)) : null
 }
 
+// Столбец таблицы, выделенный ставкой: после выигрыша — сыгранной, чтобы рядом со строкой стояло выплаченное (Р-167),
+// иначе — как на кнопках
+export function columnBet(g: VideoPoker): number {
+  return g.hand && wonPay(g) ? g.hand.bet : betOf(g)
+}
+
 // ─── Слова экрана ────────────────────────────────────────────────────────────
 
 export const LOAN_LABEL = `Взять ещё ${formatNumber(VIDEO_LOAN)}`

@@ -3,6 +3,7 @@ import { formatNumber } from '../calc/format'
 import { cardFace } from '../calc/pokerView'
 import {
   betOf,
+  columnBet,
   deal,
   draw,
   handCards,
@@ -60,12 +61,20 @@ export function VideoPokerScreen() {
   const steppedAt = useRef(-STEP_PAUSE_MS)
   // Карты переворачиваются, только когда сданы на глазах, а не при возврате на экран
   const [turned, setTurned] = useState(false)
+  // Ставку тронули после раздачи: таблица — уже про следующую, выигравшая строка не выделена (Р-167)
+  const [betTouched, setBetTouched] = useState(false)
 
   function press() {
     if (performance.now() - steppedAt.current < STEP_PAUSE_MS) return
     if (!change((g) => STEPS[nextStep(g)](g))) return
     steppedAt.current = performance.now()
     setTurned(true)
+    setBetTouched(false)
+  }
+
+  function chooseBet(bet: number) {
+    change((g) => setBet(g, bet))
+    setBetTouched(true)
   }
 
   function restart() {
@@ -95,6 +104,7 @@ export function VideoPokerScreen() {
   const playing = inHand(game)
   const bet = betOf(game)
   const won = wonPay(game)
+  const column = betTouched ? bet : columnBet(game)
   const cards = game.hand ? handCards(game.hand) : NO_CARDS
   const anim = turned && loadCardAnim() && !reducedMotion()
 
@@ -131,7 +141,7 @@ export function VideoPokerScreen() {
               <tr>
                 <th scope="col">Ставка</th>
                 {VIDEO_BETS.map((b) => (
-                  <th key={b} scope="col" className={b === bet ? 'num on' : 'num'}>
+                  <th key={b} scope="col" className={b === column ? 'num on' : 'num'}>
                     {b}
                   </th>
                 ))}
@@ -139,10 +149,10 @@ export function VideoPokerScreen() {
             </thead>
             <tbody>
               {PAY_TABLE.map((line) => (
-                <tr key={line.id} className={line.id === won ? 'won' : undefined}>
+                <tr key={line.id} className={line.id === won && !betTouched ? 'won' : undefined}>
                   <th scope="row">{line.name}</th>
                   {VIDEO_BETS.map((b) => (
-                    <td key={b} className={b === bet ? 'num on' : 'num'}>
+                    <td key={b} className={b === column ? 'num on' : 'num'}>
                       {formatNumber(payout(line.id, b))}
                     </td>
                   ))}
@@ -181,18 +191,21 @@ export function VideoPokerScreen() {
 
           <div className="video-bet" role="group" aria-label="Ставка">
             <span className="video-bet-label">Ставка</span>
-            {VIDEO_BETS.map((b) => (
-              <button
-                key={b}
-                type="button"
-                className={b === bet ? 'big primary' : 'big'}
-                aria-pressed={b === bet}
-                aria-disabled={playing || b > game.chips}
-                onClick={() => change((g) => setBet(g, b))}
-              >
-                {b}
-              </button>
-            ))}
+            {VIDEO_BETS.map((b) => {
+              const off = playing || b > game.chips
+              return (
+                <button
+                  key={b}
+                  type="button"
+                  className={b === bet ? 'big primary' : 'big'}
+                  aria-pressed={b === bet}
+                  aria-disabled={off}
+                  onClick={() => !off && chooseBet(b)}
+                >
+                  {b}
+                </button>
+              )
+            })}
           </div>
           <p className="muted video-small video-keys">Клавиши: 1–5 — оставить карту, Enter — раздать и сменить</p>
           {!kept &&<p className="warn video-small">Память браузера недоступна — счёт пропадёт, когда закроете приложение</p>}

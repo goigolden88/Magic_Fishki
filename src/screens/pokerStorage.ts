@@ -61,6 +61,7 @@ const CLOCK_KEY = 'fishki.poker.clock' // «Часы турнира» (#425): и
 const CLOCK_DRAFT_KEY = 'fishki.poker.clockDraft' // их настройка до «Начать»
 const CLOCK_SOUND_KEY = 'fishki.poker.clockSound' // звук часов: 'off'
 const VIDEO_KEY = 'fishki.poker.video' // «Видеопокер» (#458): счёт и раздача
+const SIGNALED_KEY = 'fishki.poker.signaled' // поданный знак «стол ждёт вас» (#460): в sessionStorage, не в localStorage
 
 // Синхронизация между устройствами (#264): ключи, что входят в копию, — при каждой смене значения время правки
 // в SYNC_STAMPS_KEY ({ ключ: ISO }) и отметка «не отправлено» в базе (store/db.ts). Слияние — по ключу целиком,
@@ -195,6 +196,27 @@ export const saveServer = (server: string) => write(SERVER_KEY, server.trim())
 // Звук «ваш ход» на этом устройстве (#75); сначала — включён
 export const loadTurnSound = () => read(SOUND_KEY) !== 'off'
 export const saveTurnSound = (on: boolean) => write(SOUND_KEY, on ? '' : 'off')
+
+// О чём знак «стол ждёт вас» уже подан (#460, Р-167): метка signalMark — на комнату и игрока, null — не ждут, ключа нет.
+// В sessionStorage: перезагрузку и выход из комнаты переживает, у второй вкладки — своя. Память недоступна — null
+const signaledKey = (code: string, playerId: string) => `${SIGNALED_KEY}.${code}/${playerId}`
+
+export function loadSignaled(code: string, playerId: string): string | null {
+  try {
+    return sessionStorage.getItem(signaledKey(code, playerId))
+  } catch {
+    return null
+  }
+}
+
+export function saveSignaled(code: string, playerId: string, mark: string | null) {
+  try {
+    if (mark === null) sessionStorage.removeItem(signaledKey(code, playerId))
+    else sessionStorage.setItem(signaledKey(code, playerId), mark)
+  } catch {
+    // запрещено или нет места — до ухода с экрана помнит сам экран
+  }
+}
 
 // «Карты всегда открыты» на этом устройстве (#86): свои карты лицом без пальца; сначала — выключено
 export const loadOpenCards = () => read(OPEN_KEY) === 'on'

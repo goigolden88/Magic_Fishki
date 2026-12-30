@@ -84,6 +84,39 @@ describe('mergeRemote', () => {
     expect((await getSettings()).defaultRate).toBe(3)
   })
 
+  it('время равно (#460): две живые копии — остаётся одна и та же, с какой стороны ни влить; то же самое не переписывается', async () => {
+    const a = game('g1', { players: [{ id: 'p', name: 'Вера', regularId: '01' }] })
+    const b = game('g1', { players: [{ id: 'p', name: 'Вера', regularId: '02' }] })
+    const result = async (here: Game, came: Game) => {
+      await request(indexedDB.deleteDatabase('magic_fishki'))
+      await mergeRemote('games', [here])
+      const count = await mergeRemote('games', [came])
+      return [count, (await getGame('g1'))?.players[0].regularId]
+    }
+    expect(await result(a, b)).toEqual([1, '02'])
+    expect(await result(b, a)).toEqual([0, '02'])
+    expect(await result(a, a)).toEqual([0, '01'])
+  })
+
+  it('время равно, но одна из двух — метка удаления: здешнее остаётся', async () => {
+    const mark = { id: 'g1', deleted: true, updatedAt: iso(Date.now()) }
+    const live = game('g1', { updatedAt: mark.updatedAt })
+    await mergeRemote('games', [live])
+    expect(await mergeRemote('games', [mark])).toBe(0)
+    expect(await getGame('g1')).toEqual(live)
+    await mergeRemote('games', [{ ...mark, id: 'g2' }])
+    expect(await mergeRemote('games', [{ ...live, id: 'g2' }])).toBe(0)
+    expect(await getGame('g2')).toBeUndefined()
+  })
+
+  it('время равно у двух копий раздачи — остаётся та, где есть свои карты', async () => {
+    const hand = { evening: 'local-1', code: null, startedAt: 1, updatedAt: iso(1000) }
+    const mine = ['As', 'Kd']
+    await mergeRemote('hands', [{ ...hand, number: 1, hand: { number: 1 }, mine }, { ...hand, number: 2, hand: { number: 2 } }])
+    await mergeRemote('hands', [{ ...hand, number: 1, hand: { number: 1, zz: 1 } }, { ...hand, number: 2, hand: { number: 2 }, mine }])
+    expect((await eveningRecords('local-1')).map((h) => h.mine)).toEqual([mine, mine])
+  })
+
   it('демо-игры не уходят и не перезаписываются', async () => {
     await saveGame(game('d1', { demo: true }))
     expect((await syncSnapshot()).games).toEqual([])

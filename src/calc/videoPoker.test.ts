@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildDeck, HOLDEM, type Card } from '../poker/cards'
 import {
   betOf,
+  columnBet,
   deal,
   draw,
   handCards,
@@ -206,6 +207,25 @@ describe('видеопокер: счёт', () => {
     const won = draw(keepAll(dealt))
     expect(won.chips).toBe(6)
     expect(betOf(won)).toBe(5)
+  })
+
+  it('столбец таблицы (#460): после выигрыша — сыгранная ставка, число в нём — выплата; иначе — ставка с кнопок', () => {
+    const dealt = deal(game({ chips: 3 }), deck('Js Jh 2d 2c 9s'))
+    expect(columnBet(dealt)).toBe(3) // раздача идёт — её ставка
+    const won = draw(keepAll(dealt))
+    expect(won.chips).toBe(6)
+    expect(betOf(won)).toBe(5)
+    expect(columnBet(won)).toBe(3)
+    expect(payout('twoPair', columnBet(won))).toBe(6)
+    expect(handLine(won)).toBe('Две пары — выигрыш 6')
+    const back = parseVideoPoker(JSON.stringify(won))
+    expect(back && columnBet(back)).toBe(3)
+
+    // Без выплаты — ставка следующей раздачи: сыграли по 5, осталось 2
+    const lost = draw(keepAll(deal(game({ chips: 7 }), deck(LOSING))))
+    expect(lost.hand?.bet).toBe(5)
+    expect(columnBet(lost)).toBe(2)
+    expect(columnBet(game())).toBe(5)
   })
 
   it('в минус не уходит: играем до нуля, потом берём ещё', () => {
