@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { addRound, gameResult, newNames, parseRound, type PlayerResult } from '../calc/casino'
+import { addRound, gameResult, newNames, parseRound, sharedNames, unclearNames, type PlayerResult } from '../calc/casino'
 import { balanceText, formatChips, formatNumber, formatRate, formatRub, parseChips, parseRate } from '../calc/format'
 import { clockText, gameClock } from '../calc/duration'
 import { addCasino, addPoker, gameMode } from '../calc/gameMode'
@@ -473,7 +473,11 @@ function CasinoBlock({ rounds, nameById, players, closed, onAdd, onDelete, onDea
 
   const parsed = text === null ? null : parseRound(text)
   const fresh = parsed === null ? [] : newNames(parsed, players)
-  const canAdd = parsed !== null && parsed.amounts.length > 0 && parsed.sum === 0 && parsed.bad.length === 0
+  // Тёзки (Р-170): в строке — с номером; просто имя двоих — неясно, чьи деньги, раунд не добавить
+  const shared = sharedNames(players)
+  const unclear = parsed === null ? [] : unclearNames(parsed, players)
+  const canAdd =
+    parsed !== null && parsed.amounts.length > 0 && parsed.sum === 0 && parsed.bad.length === 0 && unclear.length === 0
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -507,6 +511,12 @@ function CasinoBlock({ rounds, nameById, players, closed, onAdd, onDelete, onDea
               onChange={(e) => setText(e.target.value)}
             />
             <p className="muted">Каждый названный получает число строки в рублях; без знака — плюс</p>
+            {shared.length > 0 && (
+              <p className="muted">
+                С одинаковым именем — пишите с номером, по порядку карточек ниже:{' '}
+                {shared.flatMap((s) => s.labels.map((l) => `«${l}»`)).join(', ')}
+              </p>
+            )}
             {parsed !== null && parsed.amounts.length > 0 && (
               <ul className="transfers">
                 {parsed.amounts.map((a) => (
@@ -523,6 +533,11 @@ function CasinoBlock({ rounds, nameById, players, closed, onAdd, onDelete, onDea
             {parsed !== null && parsed.bad.length > 0 && (
               <p className="warn">Не разобрано: {parsed.bad.map((l) => `«${l}»`).join(', ')}</p>
             )}
+            {unclear.map((s) => (
+              <p key={s.name} className="warn">
+                Имя «{s.name}» в игре у нескольких — неясно, чьи это деньги. Напишите {s.labels.map((l) => `«${l}»`).join(' или ')}
+              </p>
+            ))}
             {parsed !== null && parsed.sum !== 0 && (
               <p className="warn">Раунд не сходится на {formatRub(Math.abs(parsed.sum))}</p>
             )}

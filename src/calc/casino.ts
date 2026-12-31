@@ -39,28 +39,80 @@ export function parseRound(text: string): ParsedRound {
   return { amounts, sum: amounts.reduce((s, a) => s + a.kopecks, 0), bad }
 }
 
-// Имена раунда, которых нет среди участников, — станут участниками только казино
-export function newNames(round: ParsedRound, players: Player[]): string[] {
-  const known = new Set(players.map((p) => p.name))
-  return round.amounts.map((a) => a.name).filter((n) => !known.has(n))
+// Имя, которое в игре носят несколько участников, и как назвать каждого в строке раунда (Р-170)
+export type SharedName = { name: string; labels: string[] }
+
+// Как в строке раунда назвать участника. ids — имя или подпись → участник; shared — имена тёзок: само такое имя
+// ни на кого не указывает, у каждого своя подпись «Саша (1)», «Саша (2)» — по порядку в игре.
+// Подпись — только для ввода; занята чьим-то именем — номер пропускается
+function roundNames(players: Player[]): { ids: Map<string, string>; shared: SharedName[] } {
+  const byName = new Map<string, Player[]>()
+  for (const p of players) byName.set(p.name, [...(byName.get(p.name) ?? []), p])
+  const ids = new Map<string, string>()
+  const shared: SharedName[] = []
+  for (const [name, same] of byName) {
+    if (same.length === 1) {
+      ids.set(name, same[0].id)
+      continue
+    }
+    let n = 0
+    const labels = same.map((p) => {
+      do n++
+      while (byName.has(`${name} (${n})`))
+      const label = `${name} (${n})`
+      ids.set(label, p.id)
+      return label
+    })
+    shared.push({ name, labels })
+  }
+  return { ids, shared }
 }
 
-// Раунд в игру: новые имена — участниками (связь с постоянным по имени, Р-12), без покерных записей.
-// Доли, сложившиеся в ноль, не пишутся
+// Тёзки игры — для подписей рядом с полем раунда
+export function sharedNames(players: Player[]): SharedName[] {
+  return roundNames(players).shared
+}
+
+// Имена раунда, которые носят несколько участников, — кому деньги, неясно: раунд с ними не добавить
+export function unclearNames(round: ParsedRound, players: Player[]): SharedName[] {
+  const named = new Set(round.amounts.map((a) => a.name))
+  return sharedNames(players).filter((s) => named.has(s.name))
+}
+
+// Имена раунда, которых нет среди участников, — станут участниками только казино
+export function newNames(round: ParsedRound, players: Player[]): string[] {
+  const { ids, shared } = roundNames(players)
+  return round.amounts.map((a) => a.name).filter((n) => !ids.has(n) && !shared.some((s) => s.name === n))
+}
+
+// Раунд, введённый строками, — в игру: новые имена — участниками (связь с постоянным по имени, Р-12), без покерных
+// записей. Имя тёзок (unclearNames) — ошибка: участник не угадывается
 export function addRound(game: Game, round: ParsedRound, regulars: Regular[], makeId: () => string, now: string): Game {
+  const unclear = unclearNames(round, game.players)
+  if (unclear.length > 0) throw new Error(`Неясно, кто в раунде: ${unclear.map((s) => s.name).join(', ')}`)
+  const { ids } = roundNames(game.players)
   const players = [...game.players]
   const amounts = round.amounts
     .filter((a) => a.kopecks !== 0)
     .map((a) => {
-      let p = players.find((x) => x.name === a.name)
-      if (!p) {
-        p = playerByName(a.name, regulars, makeId())
+      let playerId = ids.get(a.name)
+      if (playerId === undefined) {
+        const p = playerByName(a.name, regulars, makeId())
         players.push(p)
+        playerId = p.id
       }
-      return { playerId: p.id, kopecks: a.kopecks }
+      return { playerId, kopecks: a.kopecks }
     })
-  const next: CasinoRound = { id: makeId(), amounts, at: now }
-  return { ...game, players, casino: [...(game.casino ?? []), next] }
+  return addAmounts({ ...game, players }, amounts, makeId, now)
+}
+
+// Раунд по участникам — в игру; доли, сложившиеся в ноль, не пишутся. Участника нет в игре — ошибка: его деньги
+// пропали бы из итога
+export function addAmounts(game: Game, amounts: CasinoRound['amounts'], makeId: () => string, now: string): Game {
+  const own = amounts.filter((a) => a.kopecks !== 0)
+  if (own.some((a) => !game.players.some((p) => p.id === a.playerId))) throw new Error('Участника раунда нет в игре')
+  const next: CasinoRound = { id: makeId(), amounts: own, at: now }
+  return { ...game, casino: [...(game.casino ?? []), next] }
 }
 
 export function roundSum(round: CasinoRound): number {

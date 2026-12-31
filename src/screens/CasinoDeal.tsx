@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type MouseEvent,
 } from 'react'
-import { addRound, gameResult } from '../calc/casino'
+import { addAmounts, gameResult } from '../calc/casino'
 import {
   allShown,
   AUTO_OPEN_CHOICES,
@@ -42,7 +42,7 @@ import {
   MIN_DEAL_PLAYERS,
   newDeal,
   roundShares,
-  sharesToRound,
+  shareAmounts,
   tableParts,
   type BoardResult,
   type Deal,
@@ -275,10 +275,8 @@ export function CasinoDealScreen({ id }: { id: string }) {
         d.results.map((r) => r.winners),
       )
       if (shares.some((s) => s.net !== 0)) {
-        const names = new Map(fresh.players.map((p) => [p.id, p.name]))
-        const { players: regulars } = await getSettings()
         // Игра «покер», выбранная из «Играть» → «Казино», становится «покер и казино» — как «Добавить казино» (Р-29)
-        const next = addRound(addCasino(fresh), sharesToRound(shares, names), regulars, ulid, new Date().toISOString())
+        const next = addAmounts(addCasino(fresh), shareAmounts(shares), ulid, new Date().toISOString())
         await saveGame(next)
         setGame(next)
       }

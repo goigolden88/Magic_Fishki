@@ -1,9 +1,9 @@
 // Раунд казино с картами (#76): программа раздаёт участникам карты в открытую и N столов по 5 карт
 // из одной колоды; часть банка каждого стола — лучшей руке на нём. Итог — обычный раунд казино (Р-13)
+import type { CasinoRound } from '../model'
 import { bestHand, buildDeck, HOLDEM, OMAHA, winners, type Card, type Variant } from '../poker/cards'
 import { shuffle } from '../poker/game'
 import type { RandomBytes } from '../poker/tokens'
-import type { ParsedRound } from './casino'
 
 export type DealKind = 'holdem' | 'omaha'
 
@@ -104,8 +104,7 @@ export function roundShares(stake: number, ids: string[], boardWinners: string[]
   return ids.map((id) => ({ id, won: won.get(id) ?? 0, net: (won.get(id) ?? 0) - stake }))
 }
 
-// Раунд по именам — для addRound, как введённый строкой
-export function sharesToRound(shares: RoundShare[], nameById: Map<string, string>): ParsedRound {
-  const amounts = shares.map((s) => ({ name: nameById.get(s.id) ?? '', kopecks: s.net }))
-  return { amounts, sum: amounts.reduce((s, a) => s + a.kopecks, 0), bad: [] }
+// Доли раунда по участникам — для addAmounts: id в раздаче — это id участников игры, имя не нужно (Р-170)
+export function shareAmounts(shares: RoundShare[]): CasinoRound['amounts'] {
+  return shares.map((s) => ({ playerId: s.id, kopecks: s.net }))
 }
