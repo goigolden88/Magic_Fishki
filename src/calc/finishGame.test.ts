@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { allin, award, call, fold, newTable, play, raise, start, type Step } from '../poker/testing'
 import type { TableState } from '../poker/table'
 import { DEFAULT_TOURNAMENT } from '../poker/tournament'
-import { chipsBought, handsPlayed, handsText, roomFinish } from './finishGame'
+import { botsFinish, casinoFinish, chipsBought, handsPlayed, handsText, roomFinish } from './finishGame'
 
 const NBSP = ' '
 const MIN = 60_000
@@ -112,5 +112,43 @@ describe('окно «Закончить игру» (#465)', () => {
     expect(ask.save).toBe('Записать')
     expect(ask.lines[1]).toBe('«Записать» — турнир ляжет в историю на этом телефоне.')
     expect(ask.erase?.at(-1)).toBe('Играли на деньги — сначала нажмите «Назад» и «Записать».')
+  })
+
+  it('против ботов (#466): сколько сыграно, второго шага нет', () => {
+    expect(botsFinish(43)).toEqual({
+      title: 'Закончить игру?',
+      lines: [
+        'Сыграно: 43 раздачи. Недоигранная раздача пропадёт.',
+        '«Закончить» — стол сотрётся, раздачи останутся в «Прошлых вечерах».',
+        '«Не сохранять» — сотрутся и стол, и раздачи этой игры. Вернуть будет нельзя.',
+      ],
+      save: 'Закончить',
+      erase: null,
+    })
+  })
+
+  it('казино с раундами (#466): второй шаг — сколько раундов и участников сотрётся', () => {
+    const ask = casinoFinish(3, 5, false)
+    expect(ask).toMatchObject({ title: 'Закончить игру?', save: 'Записать' })
+    expect(ask.lines).toEqual([
+      '«Записать» — игра закроется, откроется её итог. В ней 3 раунда.',
+      '«Не сохранять» — игра удалится, в «Играх» её не будет.',
+    ])
+    expect(ask.erase).toEqual([
+      'Сотрётся игра: 3 раунда, 5 участников.',
+      'Итога и «кто кому должен» не останется нигде. Вернуть будет нельзя.',
+      'Играли на деньги — сначала нажмите «Назад» и «Записать».',
+    ])
+  })
+
+  it('казино без раундов — второго шага нет; незаписанный раунд — первой строкой', () => {
+    const ask = casinoFinish(0, 2, true)
+    expect(ask.erase).toBeNull()
+    expect(ask.lines).toEqual([
+      'Раунд на столе не записан — он пропадёт в обоих случаях.',
+      '«Записать» — игра закроется, откроется её итог. Записанных раундов в ней нет.',
+      '«Не сохранять» — игра удалится, в «Играх» её не будет.',
+    ])
+    expect(casinoFinish(1, 21, true).erase?.[0]).toBe('Сотрётся игра: 1 раунд, 21 участник.')
   })
 })

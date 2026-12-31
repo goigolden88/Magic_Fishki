@@ -58,12 +58,13 @@ import {
 } from '../calc/casinoLayout'
 import { topOdds, type CasinoOdds } from '../calc/casinoOdds'
 import { formatNumber, formatRub, parseChips, pluralForm } from '../calc/format'
-import { addCasino } from '../calc/gameMode'
+import { casinoFinish } from '../calc/finishGame'
+import { addCasino, gameMode } from '../calc/gameMode'
 import { allPicked, toggleAll } from '../calc/pick'
 import { lookClass, type Look } from '../calc/pokerLook'
 import { SAME_NAME, withGuest, type Game } from '../model'
 import type { Card } from '../poker/cards'
-import { getGame, getSettings, saveGame } from '../store/db'
+import { deleteGame, getGame, getSettings, saveGame } from '../store/db'
 import { ulid } from '../ulid'
 import { useCasinoOdds } from './casinoOddsClient'
 import { casinoLine, lastCasino, lastCasinoPicked, restoredReveal, savedCasinoRound } from '../calc/savedCasino'
@@ -82,6 +83,7 @@ import {
   saveStake,
 } from './casinoStake'
 import { playFlights, useLandOnHide } from './cardFly'
+import { FinishPop } from './FinishPop'
 import { GuestField } from './GuestField'
 import { casinoBoardSpecial, casinoPreflop } from '../calc/specialHand'
 import { HandBurst } from './HandBurst'
@@ -127,6 +129,10 @@ export function CasinoDealScreen({ id }: { id: string }) {
   const [scope, setScope] = useState<SummaryScope>('round')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [asking, setAsking] = useState(false) // окно «Закончить игру» (#466)
+  const askingNow = useRef(false)
+  askingNow.current = asking
+  const [finishError, setFinishError] = useState<string | null>(null)
 
   // Незаписанный раунд этой игры на устройстве (#151) — тот же раунд: карты уже лежат, без анимации раздачи,
   // столы сами — на паузе до касания. Игры нет или закрыта — сохранённый стирается
@@ -177,9 +183,13 @@ export function CasinoDealScreen({ id }: { id: string }) {
     return () => clearTimeout(timer)
   }, [reveal, now])
 
-  // Свернули приложение или ушли на другую вкладку — отсчёт стоит; вернулись — с того же места
+  // Свернули приложение или ушли на другую вкладку — отсчёт стоит; вернулись — с того же места.
+  // Открыто окно «Закончить игру» (#466) — стоит и после возврата
   useEffect(() => {
-    const onVisibility = () => act(document.visibilityState === 'hidden' ? revealHold : revealRelease)
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') act(revealHold)
+      else if (!askingNow.current) act(revealRelease)
+    }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [])
@@ -291,14 +301,86 @@ export function CasinoDealScreen({ id }: { id: string }) {
     }
   }
 
+  // «Закончить» (#466) — окно вместо «Бросить раунд?»: пока открыто, отсчёт стоит, «Отмена» — с того же места
+  function askFinish() {
+    act(revealHold)
+    setFinishError(null)
+    setAsking(true)
+  }
+
+  function closeFinish() {
+    if (busy) return
+    setAsking(false)
+    act(revealRelease)
+  }
+
+  // Перед записью и удалением игра перечитывается. Удалена или закрыта на другом устройстве — экран это и скажет, заново
+  // её не пишем; стала другой (раунды, участники, добавили покер) — в окне новые числа, решать ещё раз.
+  // null — дальше делать нечего
+  async function gameToFinish(shown: Game): Promise<Game | null> {
+    const fresh = await getGame(id)
+    if (!fresh || fresh.closed) {
+      clearRound(id)
+      setAsking(false)
+      setGame(fresh ?? null)
+      return null
+    }
+    const roundIds = (g: Game) => (g.casino ?? []).map((r) => r.id).join()
+    if (gameMode(fresh) !== 'casino' || roundIds(fresh) !== roundIds(shown) || fresh.players.length !== shown.players.length) {
+      setGame(fresh)
+      setFinishError('Игра изменилась на другом устройстве — проверьте и нажмите ещё раз')
+      return null
+    }
+    return fresh
+  }
+
+  // «Записать» — игра закрыта, открывается её экран с итогом
+  async function closeGame(shown: Game) {
+    setBusy(true)
+    try {
+      const fresh = await gameToFinish(shown)
+      if (!fresh) return
+      await saveGame({ ...fresh, mode: 'casino', closed: true })
+      clearRound(id)
+      location.hash = gameHash
+    } catch {
+      setFinishError('Не удалось записать игру — попробуйте ещё раз')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // «Не сохранять» — игра удалена; «прошлый раз» остаётся: «Как в прошлый раз» начнёт новую из тех же людей
+  async function eraseGame(shown: Game) {
+    setBusy(true)
+    try {
+      if (!(await gameToFinish(shown))) return
+      await deleteGame(id)
+      clearRound(id)
+      location.hash = '#/poker'
+    } catch {
+      setFinishError('Не удалось удалить игру — попробуйте ещё раз')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const bar = (
     <header className="bar">
       <a className="bar-link" href={gameHash} onClick={(e) => leave(e)}>
         ← Игра
       </a>
-      <a className="bar-link" href="#/help" aria-label="Справка">
-        ?
-      </a>
+      <div className="bar-end">
+        {/* Только «только казино» (#466): в игре с покером удалился бы и покер вечера */}
+        {game && !game.closed && gameMode(game) === 'casino' && (
+          <button type="button" className="bar-button" disabled={busy} aria-haspopup="dialog" onClick={askFinish}>
+            Закончить
+          </button>
+        )}
+        <a className="bar-link" href="#/help" aria-label="Справка">
+          ?
+        </a>
+      </div>
     </header>
   )
 
@@ -676,6 +758,18 @@ export function CasinoDealScreen({ id }: { id: string }) {
           </>
         )}
       </div>
+
+      {asking && (
+        <FinishPop
+          ask={casinoFinish(game.casino?.length ?? 0, game.players.length, pending)}
+          eraseOff={null}
+          busy={busy}
+          error={finishError}
+          onSave={() => void closeGame(game)}
+          onErase={() => void eraseGame(game)}
+          onClose={closeFinish}
+        />
+      )}
     </main>
   )
 }
