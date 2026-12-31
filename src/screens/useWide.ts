@@ -7,6 +7,10 @@ export const WIDE_QUERY = '(min-width: 1024px)'
 // тот же запрос, что у @media стола в styles.css
 export const WIDE_TABLE_QUERY = '(min-width: 1024px) and (min-aspect-ratio: 1/1)'
 
+// Телефон боком (Р-172): низкое лежачее окно — стол слева, панель хода справа. Тот же запрос, что у @media в конце
+// styles.css; телефон стоя с открытой клавиатурой под него не попадает — он не шире полутора своих высот
+export const LOW_QUERY = '(max-width: 1023px) and (max-height: 500px) and (min-aspect-ratio: 3/2)'
+
 // Узкий телефон (#467): уже 390 px — тот же запрос, что у @media в styles.css
 export const NARROW_QUERY = '(max-width: 389.98px)'
 

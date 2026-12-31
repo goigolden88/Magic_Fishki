@@ -8,9 +8,9 @@ export type Spot = { x: number; y: number } // проценты слоя мес�
 // точка 0 (внизу), дальше по номерам мест по часовой. Меня за столом нет — внизу место 0.
 // Элемент k — точка места k: пересел — точка другая, остальные стоят где стояли.
 // wide — широкое окно с панелью хода у стола (#210): точки seatSpotsWide, иначе — seatSpots; у стада (stud, #395) на
-// телефоне — seatSpotsStud
-export function spotsBySeat(maxSeats: number, mySeat: number | null, wide = false, stud = false): Spot[] {
-  const spots = wide ? seatSpotsWide(maxSeats) : stud ? seatSpotsStud(maxSeats) : seatSpots(maxSeats)
+// телефоне — seatSpotsStud; low — телефон боком (Р-172): точки seatSpotsLow, и у стада
+export function spotsBySeat(maxSeats: number, mySeat: number | null, wide = false, stud = false, low = false): Spot[] {
+  const spots = wide ? seatSpotsWide(maxSeats) : low ? seatSpotsLow(maxSeats) : stud ? seatSpotsStud(maxSeats) : seatSpots(maxSeats)
   const n = spots.length
   const shift = mySeat ?? 0
   return spots.map((_, k) => spots[(((k - shift) % n) + n) % n])
@@ -76,6 +76,41 @@ export function seatSpotsStud(n: number): Spot[] {
   const set = SPOTS_STUD[k - 1]
   if (!set) return seatSpots(k)
   return [{ x: 50, y: 100 }, ...set.left.map((y) => ({ x: 0, y })), ...set.right.map((y) => ({ x: 100, y }))]
+}
+
+// Телефон боком (Р-172): стол низкий и широкий, панель хода — рядом. До семи мест соседи — только столбиками у боков, не
+// больше трёх в каждом: середина целиком — бордам, банку и моему месту. Больше семи — ещё и по верху; между верхними —
+// не меньше LOW_TOP_W ширины слоя мест. y 100 — место стоит на нижнем краю стола (.seat.low)
+export const LOW_ROW_H = 44
+export const LOW_TOP_W = 25
+
+const SPOTS_LOW: { left: number[]; top: number[]; right: number[] }[] = [
+  { left: [], top: [], right: [] }, // 1 — только я
+  { left: [40], top: [], right: [] },
+  { left: [40], top: [], right: [40] },
+  { left: [72, 15], top: [], right: [40] },
+  { left: [72, 15], top: [], right: [15, 72] },
+  { left: [100, 44, 0], top: [], right: [15, 72] },
+  { left: [100, 44, 0], top: [], right: [0, 44, 100] },
+  { left: [100, 44, 0], top: [50], right: [0, 44, 100] },
+  { left: [100, 44, 0], top: [25, 75], right: [0, 44, 100] },
+  { left: [100, 44, 0], top: [25, 50, 75], right: [0, 44, 100] },
+]
+
+// С этого числа мест в столбике по три — место у стола только на имя, стек и карты
+export const LOW_DENSE = 6
+
+// Точки n мест на телефоне боком: 0 — я внизу по центру, дальше по часовой. Мест больше десяти — как на телефоне стоя
+export function seatSpotsLow(n: number): Spot[] {
+  const k = Math.max(1, Math.round(n))
+  const set = SPOTS_LOW[k - 1]
+  if (!set) return seatSpots(k)
+  return [
+    { x: 50, y: 100 },
+    ...set.left.map((y) => ({ x: 0, y })),
+    ...set.top.map((x) => ({ x, y: 0 })),
+    ...set.right.map((y) => ({ x: 100, y })),
+  ]
 }
 
 // Широкое окно (#210): панель хода стоит у правого нижнего угла стола, поверх его края, — моё место левее
@@ -162,7 +197,7 @@ export function dockOf(v: {
 }
 
 // Докрутка стола до моего места на телефоне, где стол под панелью листается. 'turn' — мой ход у стада (#395) и у стола с
-// «Программой вечера» (#422), и у бордов, которым не хватило высоты (boards, #467). 'end' — раздача кончилась (#451): только с программой, у ведущего внизу её кнопки; раз на
+// «Программой вечера» (#422), и у бордов, которым не хватило высоты (boards, #467; боком — у любого стола). 'end' — раздача кончилась (#451): только с программой, у ведущего внизу её кнопки; раз на
 // раздачу (scrolled — номер раздачи, после которой уже докрутили): пролистал сам — обратно не дёргает. null — не трогать
 export function seatScroll(v: {
   wide: boolean

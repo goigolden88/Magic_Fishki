@@ -8,6 +8,9 @@ import {
   boardsFit,
   boardsPlace,
   dockOf,
+  LOW_DENSE,
+  LOW_ROW_H,
+  LOW_TOP_W,
   MAX_RIGHT_Y,
   MY_SPOT_WIDE,
   parseBetStep,
@@ -18,6 +21,7 @@ import {
   SEAT_W_WIDE,
   seatScroll,
   seatSpots,
+  seatSpotsLow,
   seatSpotsStud,
   seatSpotsWide,
   SLIDER_TRACK,
@@ -151,6 +155,32 @@ describe('рассадка вокруг стола', () => {
     }
     expect(spotsBySeat(7, 2, false, true)).toEqual(Array.from({ length: 7 }, (_, k) => seatSpotsStud(7)[(k + 5) % 7]))
     expect(spotsBySeat(7, 2, true, true)).toEqual(spotsBySeat(7, 2, true))
+  })
+
+  it('телефон боком (Р-172): по часовой, до семи мест — только у боков, ряды и верхние места не ближе своего', () => {
+    for (let n = 1; n <= 10; n++) {
+      const [me, ...rest] = seatSpotsLow(n)
+      expect(me).toEqual({ x: 50, y: 100 })
+      expect(rest).toHaveLength(n - 1)
+      const left = rest.filter((p) => p.x === 0)
+      const right = rest.filter((p) => p.x === 100)
+      const top = rest.filter((p) => p.x > 0 && p.x < 100)
+      // Вверх по левому краю, по верху слева направо, вниз по правому
+      expect(rest).toEqual([...left, ...top, ...right])
+      if (n <= 7) expect(top).toEqual([])
+      expect(top.every((p) => p.y === 0)).toBe(true)
+      for (const column of [left.map((p) => -p.y), right.map((p) => p.y)]) {
+        expect(column.length).toBeLessThanOrEqual(3)
+        for (let i = 1; i < column.length; i++) expect(column[i] - column[i - 1]).toBeGreaterThanOrEqual(LOW_ROW_H)
+        if (column.length === 3) expect(n).toBeGreaterThanOrEqual(LOW_DENSE)
+      }
+      const row = [0, ...top.map((p) => p.x), 100]
+      for (let i = 1; i < row.length; i++) expect(row[i] - row[i - 1]).toBeGreaterThanOrEqual(LOW_TOP_W)
+    }
+    // И у стада; широкое окно — по-своему
+    expect(spotsBySeat(7, 0, false, true, true)).toEqual(seatSpotsLow(7))
+    expect(spotsBySeat(9, 2, false, false, true)).toEqual(Array.from({ length: 9 }, (_, k) => seatSpotsLow(9)[(k + 7) % 9]))
+    expect(spotsBySeat(6, 2, true, false, true)).toEqual(spotsBySeat(6, 2, true))
   })
 
   it('больше десяти — по кругу овала', () => {
