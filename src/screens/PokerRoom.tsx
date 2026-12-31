@@ -25,6 +25,7 @@ import {
   boardsFit,
   boardsPlace,
   dockOf,
+  LOW_DENSE,
   seatScroll,
   secondsText,
   SLIDER_TRACK,
@@ -150,7 +151,7 @@ import { TimerFields, timerForm, type TimerForm } from './TimerFields'
 import { dealEachText, PrizeFields, TournamentPanel, TournamentResults } from './Tournament'
 import { signalTurn, unlockSound } from './turnSignal'
 import { useRoom, type Lobby, type Room } from './useRoom'
-import { NARROW_QUERY, useWide, WIDE_TABLE_QUERY } from './useWide'
+import { LOW_QUERY, NARROW_QUERY, useWide, WIDE_TABLE_QUERY } from './useWide'
 
 // Стол покера онлайн (Р-14, Р-19): вход по ссылке, ставки с телефонов, кнопки ведущего.
 // Карты живые — на столе; экран ведёт фишки, банки и очередь хода. Карты на телефонах (Р-23) —
@@ -1902,9 +1903,10 @@ function ShowCard(props: {
 // Доля высоты стола, где середина центра (.felt-center в styles.css): борды игры в раздаче и борды после неё
 const BOARDS_BASE = 0.4
 const RUNS_BASE = 0.48
+const LOW_BASE = 0.42 // телефон боком (Р-172) — у любого центра
 
 // Высота стола, какой она была бы без --boards-min (#474): видимая часть над панелью — не ниже 18rem, как у
-// .table-stage, — без строк над столом, но не ниже --felt-min (программа вечера)
+// .table-stage, — без строк над столом, но не ниже --felt-min (программа вечера). Боком (Р-172) не нужна: там always
 function naturalHeight(el: HTMLElement, height: number, rem: number): number {
   const stage = el.closest('.table-stage')
   const area = el.closest('.table-scroll')
@@ -1915,7 +1917,7 @@ function naturalHeight(el: HTMLElement, height: number, rem: number): number {
 
 // Несколько бордов в центре (#467): сколько высоты им оставляют места сверху и снизу — замером, сдвиг и предел —
 // boardsPlace. Моё место выше на строку руки за каждый борд, поэтому числом его не задать. base null — борд
-// один или окно широкое: центр по стилю. always — узкий телефон; шире (#474) — только когда борды сами не помещаются
+// один или окно широкое: центр по стилю. always — узкий телефон и телефон боком (Р-172: и с одним бордом); шире (#474) — только когда борды сами не помещаются
 // (boardsFit), иначе null: стол как без замера
 function useBoardsPlace(wrap: RefObject<HTMLDivElement | null>, base: number | null, always: boolean): BoardsPlace | null {
   const [place, setPlace] = useState<BoardsPlace | null>(null)
@@ -2014,11 +2016,14 @@ export function PokerTable(props: {
   const bottom = mySeat ?? 0
   // Широкое окно (#210): панель хода — у правого нижнего угла стола, точки мест — свои, справа внизу мест нет
   const wide = useWide(WIDE_TABLE_QUERY)
-  const spots = spotsBySeat(v.maxSeats, mySeat, wide, v.stud !== null)
+  // Телефон боком (Р-172): панель хода справа от стола, соседи — столбиками у боков; по три в столбике — места теснее
+  const low = useWide(LOW_QUERY)
+  const spots = spotsBySeat(v.maxSeats, mySeat, wide, v.stud !== null, low)
+  const dense = low && v.maxSeats >= LOW_DENSE
   // Уже 390 px — всегда (#467), шире — когда бордам не хватает места (#474); широкое окно — как было
   const narrow = useWide(NARROW_QUERY)
   const desktop = useWide()
-  const boards = useBoardsPlace(wrap, desktop ? null : v.boards ? BOARDS_BASE : v.runs ? RUNS_BASE : null, narrow)
+  const boards = useBoardsPlace(wrap, desktop ? null : low ? LOW_BASE : v.boards ? BOARDS_BASE : v.runs ? RUNS_BASE : null, narrow || low)
   // Стад (#395) на низком телефоне, стол со строкой программы вечера (#422) и борды, которым тесно (#467): в мой ход и после раздачи (#451) панель
   // высокая, стол под ней листается — показать моё место целиком
   const scrolled = useRef<number | null>(null) // раздача, после которой уже докрутили
@@ -2026,7 +2031,7 @@ export function PokerTable(props: {
     wide,
     stud: v.stud !== null,
     program: table?.program !== undefined,
-    boards: boards?.tight === true,
+    boards: low || boards?.tight === true, // боком — у любого стола: не поместился — моё место на виду
     myTurn: v.actions?.myTurn === true,
     stage: v.stage,
     handNumber: v.handNumber,
@@ -2042,7 +2047,7 @@ export function PokerTable(props: {
       if (area && seat.getBoundingClientRect().bottom <= area.getBoundingClientRect().bottom) return
     }
     seat.scrollIntoView({ block: 'nearest' })
-  }, [scroll, boards?.min]) // стол с бордами подрос, пока ход мой, — место снова над панелью
+  }, [scroll, boards?.min, low]) // телефон повернули, стол с бордами подрос, пока ход мой, — место снова над панелью
   const hudSeat = v.seats.find((s) => s.id === hudOf && s.hud !== null)
   const showNote = (name: string, edit: boolean) => {
     setHudOf(null)
@@ -2055,7 +2060,7 @@ export function PokerTable(props: {
   )
   // Рамка стола (Р-63): на широком окне стол — по центру неё, своего размера из «Настроек»; на телефоне — во всю рамку
   const feltBox = (
-    <div className={boards ? 'felt-box boards-room' : 'felt-box'} style={boards ? ({ '--boards-min': `${boards.min}px` } as CSSProperties) : undefined}>
+    <div className={`felt-box${boards ? ' boards-room' : ''}${dense ? ' dense' : ''}`} style={boards ? ({ '--boards-min': `${boards.min}px` } as CSSProperties) : undefined}>
       <div className={v.stud ? 'felt-wrap stud' : 'felt-wrap'} ref={wrap}>
         <div className="felt" />
         <div
@@ -2702,8 +2707,22 @@ export function ActionsCard(props: {
     act({ type: 'act', action: to === r.max && r.allIn ? { type: 'allin' } : { type: 'raise', to } })
   }
 
+  // Телефон боком (Р-172): клавиатура оставляет от окна полоску — поле суммы докрутить в неё, когда окно сжалось
+  const amountField = useRef<HTMLInputElement>(null)
+  const low = useWide(LOW_QUERY)
+  useEffect(() => {
+    if (!low) return
+    const show = () => {
+      const field = amountField.current
+      if (field && document.activeElement === field) field.scrollIntoView({ block: 'nearest' })
+    }
+    show()
+    window.addEventListener('resize', show)
+    return () => window.removeEventListener('resize', show)
+  }, [low])
+
   const setAmount = (n: number) => setText(String(n))
-  const off = !a.myTurn || !online
+  const off =!a.myTurn || !online
   const raiseLabel = r && to === r.max && r.allIn ? 'Олл-ин' : r?.label === 'Ставка' ? 'Ставка' : 'Рейз до'
   return (
     <section className="dock actions">
@@ -2726,6 +2745,7 @@ export function ActionsCard(props: {
           {r.potLimit !== null && <p className="muted dock-note">Не больше банка: {money(r.potLimit)}</p>}
           <div className="dock-row">
             <input
+              ref={amountField}
               className="bet-amount"
               inputMode="numeric"
               pattern="[0-9 ]*"
