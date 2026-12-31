@@ -239,6 +239,7 @@ const PLACEHOLDERS: HelpValues = {
   syncRetry: '‹повтор гонки›',
   tokenWarnDays: '‹предупреждение о токене›',
   tombstoneDays: '‹метка живёт›',
+  erasedDays: '‹помнит стёртое›',
   fridayEntries: '‹записи пятницы›',
   fridaySummary: '‹строка пятницы в играх›',
   fridayAnnaOut: '‹выход Ани›',
@@ -731,6 +732,7 @@ describe('справка', () => {
       syncRetry: 'минуту',
       tokenWarnDays: '30',
       tombstoneDays: '30',
+      erasedDays: '30',
       chartsRounding: 'доли округлены до 25 % (у пар — до 1/6)',
       // Группы «Чартов» (#375): кнопка ситуации — соперник и размер, олл-ин — на что
       chartGroups: '«Против открытия», «Я открылся — против 3-бета», «Я сделал 3-бет — против 4-бета» и «Против олл-ина»',

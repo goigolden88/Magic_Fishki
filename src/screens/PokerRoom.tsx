@@ -13,6 +13,7 @@ import {
 } from '../calc/dealAnimation'
 import type { Cooler } from '../calc/cooler'
 import { bombPotForm, bombPotOf, bombPotShown, bombSettingsError } from '../calc/bombPot'
+import { ERASE_OFFLINE, roomFinish } from '../calc/finishGame'
 import type { SpecialHand } from '../calc/specialHand'
 import { HandBurst } from './HandBurst'
 import { formatChips, formatNumber, formatRub, parseChips, signedStackText, stackText } from '../calc/format'
@@ -102,7 +103,8 @@ import { CLOSED_ERROR, limitFor, ownGameOf, type MuckMode, type TableState } fro
 import { limitText } from '../calc/ownGameForm'
 import { getSettings, saveGame } from '../store/db'
 import { ulid } from '../ulid'
-import { NO_COPY, useHandCopy, useMyCards } from './handCopy'
+import { FinishPop } from './FinishPop'
+import { NO_COPY, useEraseCopy, useHandCopy, useMyCards, type CopyErase } from './handCopy'
 import { openGameYear } from './openYears'
 import { HudCard, HudFields, HudLine, useHudDetailed } from './Hud'
 import { TableInfo } from './GameRules'
@@ -171,7 +173,11 @@ export function PokerRoomScreen({ code, server }: { code: string; server?: strin
     setNote(closed ? `${note ? `${note}. ` : ''}Стол закрыт ведущим — новые по ссылке не сядут, пока его не откроют` : note)
   }
 
-  // «Закончить игру» (Р-20): итог — игрой в историю на этом телефоне, затем комната закрывается у всех.
+  // Закончили без записи (#465, Р-169) — копия вечера стирается у каждого, и у вернувшегося позже, и у стоящего на «Кто вы?»
+  const erased = room.ended?.erased ?? null
+  const erase = useEraseCopy(code, erased)
+
+  // «Закончить игру» → «Записать» (Р-20): итог — игрой в историю на этом телефоне, затем комната закрывается у всех.
   // Без связи игра всё равно записывается — из стола, который уже есть; повтор второй игры не пишет.
   // Турнир (#78) пишется, только когда окончен, — по курсу 1 ₽ за фишку; не окончен — комната закрывается без записи
   async function finish(table: TableState): Promise<string | null> {
@@ -235,7 +241,7 @@ export function PokerRoomScreen({ code, server }: { code: string; server?: strin
       {room.phase === 'seated' && room.table && room.me && (
         <TableCard room={room} table={room.table} me={room.me} code={code} gameId={gameId} onFinish={finish} />
       )}
-      {room.phase === 'closed' && <ClosedCard ended={room.ended} gameId={gameId} />}
+      {room.phase === 'closed' && <ClosedCard ended={room.ended} gameId={gameId} erase={erased === null ? null : (erase ?? 'going')} />}
       {room.phase === 'update' &&
         (room.versionGap === 'app' ? (
           <section className="card">
@@ -2947,6 +2953,8 @@ function HostCard(props: {
   const [note, setNote] = useState<string | null>(null)
   const [finishError, setFinishError] = useState<string | null>(null)
   const [finishing, setFinishing] = useState(false)
+  const [asking, setAsking] = useState(false) // окно «Закончить игру» (#465)
+  const [erasing, setErasing] = useState(false) // «Стереть» ушло на сервер, ответа ещё нет
   const hand = table.hand
 
   const reseatedName = room.reseated ? table.players.find((p) => p.id === room.reseated?.playerId)?.name : undefined
@@ -2957,20 +2965,30 @@ function HostCard(props: {
   }
 
   const t = v.tournament
-  async function finish() {
-    const question = gameId
-      ? 'Игра уже записана в историю. Закрыть комнату у всех?'
-      : t && !t.ended
-        ? 'Турнир не окончен — в историю он не запишется. Закрыть комнату у всех?'
-        : t
-          ? 'Записать турнир в историю на этом телефоне? Комната закроется у всех.'
-          : 'Закончить игру? Итог запишется в историю на этом телефоне, комната закроется у всех.' +
-            (hand ? ' Раздача не доиграна — она отменится, в итог пойдут стеки до неё.' : '')
-    if (finishing || !confirm(question)) return
-    setFinishing(true)
-    setFinishError(await onFinish(table))
-    setFinishing(false)
+  // «Закончить игру» — окно с выбором (#465); игра уже записана (закончили без связи) — выбирать нечего, вопрос
+  function askFinish() {
+    setFinishError(null)
+    if (!gameId) setAsking(true)
+    else if (!finishing && confirm('Игра уже записана в историю. Закрыть комнату у всех?')) void finish()
   }
+
+  async function finish() {
+    if (finishing) return
+    setFinishing(true)
+    const error = await onFinish(table)
+    setFinishing(false)
+    setFinishError(error)
+    if (error === null) setAsking(false)
+  }
+
+  // «Не сохранять» (#465): стирает сервер — у всех сразу; своя копия — тоже по его ответу (useEraseCopy), не раньше
+  // Пока ответа нет, кнопки ждут: «Записать» вдогонку легло бы игрой, которую уже стёрли. Обрыв или отказ — снова можно
+  function eraseGame() {
+    if (!erasing && room.send({ type: 'finish', erase: true })) setErasing(true)
+  }
+  useEffect(() => {
+    if (!room.online || room.error) setErasing(false)
+  }, [room.online, room.error])
 
   return (
     <section className="card host">
@@ -3211,15 +3229,27 @@ function HostCard(props: {
           </a>
         </>
       )}
-      {finishError && <p className="warn">{finishError}</p>}
+      {finishError && !asking && <p className="warn">{finishError}</p>}
       <button
         type="button"
         className={t?.ended && !gameId ? 'big wide primary' : 'big wide danger'}
-        disabled={finishing}
-        onClick={() => void finish()}
+        disabled={finishing || erasing}
+        aria-haspopup={gameId ? undefined : 'dialog'}
+        onClick={askFinish}
       >
-        {t?.ended && !gameId ? 'Записать игру' : 'Закончить игру'}
+        Закончить игру
       </button>
+      {asking && (
+        <FinishPop
+          ask={roomFinish(table)}
+          eraseOff={room.online ? null : ERASE_OFFLINE}
+          busy={finishing || erasing}
+          error={finishError}
+          onSave={() => void finish()}
+          onErase={eraseGame}
+          onClose={() => setAsking(false)}
+        />
+      )}
     </section>
   )
 }
@@ -3465,17 +3495,27 @@ export function FinalStacks({ table }: { table: TableState }) {
   )
 }
 
-// Ведущий, записавший итог, — «Игра записана в историю»; игроки после «Закончить игру» — «итог — у ведущего»
-function ClosedCard({ ended, gameId }: { ended: Room['ended']; gameId: string | null }) {
+// Закончили без записи (#465): что стало с раздачами вечера на этом телефоне — у ведущего те же слова
+const ERASE_TEXT: Record<CopyErase, string> = {
+  going: 'Ведущий закончил игру без записи — стираем раздачи этого вечера…',
+  done: 'Ведущий закончил игру без записи — раздачи этого вечера стёрты и на этом телефоне',
+  failed:
+    'Ведущий закончил игру без записи, но на этом телефоне раздачи вечера остались: память браузера недоступна. Удалить их — «Играть» → «Прошлые вечера», «Удалить» у этого вечера.',
+}
+
+// Ведущий, записавший итог, — «Игра записана в историю»; игроки после «Закончить игру» — «итог — у ведущего».
+// erase — игра закончена без записи (#465): стирается ли копия раздач
+function ClosedCard({ ended, gameId, erase }: { ended: Room['ended']; gameId: string | null; erase: CopyErase | null }) {
   return (
     <section className="card">
       <h2>{ROOM_CLOSED}</h2>
+      {erase && <p className={erase === 'failed' ? 'warn' : undefined}>{ERASE_TEXT[erase]}</p>}
       {gameId ? (
         <p className="ok">Игра записана в историю</p>
       ) : ended?.reason === FINISHED ? (
         <p>Игра закончена, итог — у ведущего</p>
       ) : (
-        ended?.reason && <p className="muted">{ended.reason}</p>
+        !erase && ended?.reason && <p className="muted">{ended.reason}</p>
       )}
       {ended?.table && <FinalStacks table={ended.table} />}
       {gameId && (
