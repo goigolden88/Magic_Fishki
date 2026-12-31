@@ -75,6 +75,8 @@
 // двадцать длинных имён, пауза в «Дне» (21…) — на тех же размерах; npm run shots -- chasy-igroki.
 // «Видеопокер» (#458): карточка на «Играть», до раздачи, карты отмечены, выигрыш, пустой счёт (22…) — на 360 × 740,
 // 390 × 844, 740 × 360 (телефон лёжа), 1366 и 1920, с замером и настоящими клавишами; npm run shots -- video.
+// «Закончить игру» без записи (#465): окно ведущего, второй шаг, экран ведущего и гостя после стирания (23…), на 390 и
+// 1366, с замером и проверкой, что копия раздач стёрта; npm run shots -- konec.
 // Chrome — google-chrome, google-chrome-stable или chromium; свой путь — переменная CHROME
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -2642,6 +2644,131 @@ async function closedOnly(cdp: Cdp): Promise<void> {
   }
 }
 
+// npm run shots -- konec (#465): «Закончить игру» без записи. Ведущий (я), сыграны две раздачи: окно с «Записать» и «Не
+// сохранять» (23a) — касание сразу после открытия и Esc проверены; второй шаг с числом раздач и суммой (23b); «Стереть» —
+// «без записи» и у ведущего (23c), раздач в «Прошлых вечерах» нет. Гость: ведущий стёр — то же и стеки (23d). Соединение
+// подменено, как у «Показать»; замер — кнопки (choicesFit) и окно (noSideScroll), на телефоне и на 320 и 360 px
+async function finishOnly(cdp: Cdp): Promise<void> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const { finishedHand, handFor } = await load('history.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const build = (host: string) => {
+    const now = Date.now()
+    const names: Record<string, string> = { me: 'Борис', vera: 'Вера', gosha: 'Гоша' }
+    const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off' }
+    const created = table.createTable(host, names[host], settings, now)
+    if (!created.ok) throw new Error(created.error)
+    let state = created.state
+    const hands: unknown[] = []
+    const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+      const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+      if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+      const done = finishedHand(state, r.state)
+      if (done) hands.push(handFor(done, 'me'))
+      state = r.state
+    }
+    for (const id of Object.keys(names)) if (id !== host) send(id, { type: 'sit', name: names[id] })
+    send('vera', { type: 'rebuy', amount: 500 })
+    send(host, { type: 'rebuyAnswer', playerId: 'vera', approve: true })
+    let seed = 465
+    const bytes = (b: Uint8Array) => {
+      for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+      return b
+    }
+    // Две раздачи: первый ходящий поднимает, остальные сбрасывают
+    for (let n = 0; n < 2; n++) {
+      send(host, { type: 'start' }, rules.shuffle(rules.deckFor(rules.HOLDEM_GAME), bytes))
+      send(state.hand.seats[state.hand.toAct].id, { type: 'act', action: { type: 'raise', to: 30 } })
+      while (state.hand) send(state.hand.seats[state.hand.toAct].id, { type: 'act', action: { type: 'fold' } })
+    }
+    if (hands.length !== 2) throw new Error(`раздач сыграно ${hands.length}, а не две`)
+    return { view: table.viewFor(state, 'me'), hands }
+  }
+  const enter = async (d: Device, room: { view: unknown; hands: unknown[] }) => {
+    await d.goto('#/poker')
+    await d.waitText('Войти по ссылке')
+    await d.eval(`(localStorage.setItem('fishki.poker.seats', ${JSON.stringify(JSON.stringify({ [SHOW_CODE]: { playerId: 'me', token: 'shots' } }))}), true)`)
+    await d.eval(`(${fakeRoomSocket.toString()})(${JSON.stringify(room.view)}, ${JSON.stringify(room.hands)}), true`)
+    await d.goto(`#/poker/${SHOW_CODE}`)
+    await d.waitText('История раздач')
+    await sleep(700) // копия раздач легла в память браузера
+  }
+  // Раздач этого стола на телефоне: живые записи и метки удалённых
+  const saved = (d: Device) =>
+    d.eval<{ live: number; marks: number }>(`new Promise((resolve, reject) => {
+      const open = indexedDB.open('magic_fishki')
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const all = open.result.transaction('hands').objectStore('hands').getAll()
+        all.onsuccess = () => {
+          const mine = all.result.filter((h) => h.evening.startsWith('${SHOW_CODE}-'))
+          resolve({ live: mine.filter((h) => !h.deleted).length, marks: mine.filter((h) => h.deleted).length })
+          open.result.close()
+        }
+      }
+    })`)
+  const title = (d: Device) => d.eval<string>(`document.querySelector('.finish-shade h2')?.innerText ?? ''`)
+  const erasedText = 'раздачи этого вечера стёрты и на этом телефоне'
+  const POP = '.finish-shade .gear-pop'
+  for (const size of SIZES.slice(0, 2)) {
+    console.log(`«Закончить игру» без записи, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Комната: ведущий заканчивает без записи', size, async () => {
+      await enter(d, build('me'))
+      if ((await saved(d)).live !== 2) throw new Error('копии двух раздач на телефоне нет')
+      // Второе касание двойного — по каждой кнопке окна и мимо: ничего не нажалось
+      await d.eval(`(async () => {
+        const open = [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Закончить игру')
+        open.scrollIntoView({ block: 'center' })
+        open.click()
+        await new Promise((r) => setTimeout(r, 60))
+        for (const b of document.querySelectorAll('.finish-buttons button')) b.click()
+        document.querySelector('.finish-shade').click()
+        return true
+      })()`)
+      await sleep(700)
+      if ((await title(d)) !== 'Закончить игру?') throw new Error('двойное касание нажало кнопку окна')
+      await choicesFit(d, 'Закончить игру', '.finish-buttons')
+      await noSideScroll(d, POP)
+      await d.shot('23a-zakonchit-okno', false)
+      await d.eval(`(document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })), true)`)
+      await sleep(200)
+      if (await title(d)) throw new Error('Esc не закрыл окно')
+      await d.click('Закончить игру')
+      await sleep(700)
+      await d.click('Не сохранять')
+      await d.waitText('2 раздачи')
+      await sleep(700)
+      await choicesFit(d, 'Стереть игру', '.finish-buttons')
+      await noSideScroll(d, POP)
+      await d.shot('23b-zakonchit-steret', false)
+      await d.click('Стереть')
+      await d.waitText(erasedText)
+      if ((await d.eval<string>(`JSON.stringify(window.__finish.map((m) => m.erase))`)) !== '[true]') throw new Error('на сервер ушла не одна просьба стереть')
+      if (await d.eval<boolean>(`document.body.innerText.includes('Открыть игру')`)) throw new Error('«Открыть игру» у стёртой игры')
+      const left = await saved(d)
+      if (left.live !== 0 || left.marks !== 2) throw new Error(`раздач осталось ${left.live}, меток ${left.marks}`)
+      await d.shot('23c-bez-zapisi-veduschiy', false)
+    })
+    const g = await Device.open(cdp, size)
+    await themeOnly(g)
+    await screen('Комната: у гостя раздачи стёрты', size, async () => {
+      await enter(g, build('vera'))
+      if ((await saved(g)).live !== 2) throw new Error('копии двух раздач на телефоне нет')
+      await g.eval(`(window.__erase(), true)`)
+      await g.waitText(erasedText)
+      const left = await saved(g)
+      if (left.live !== 0 || left.marks !== 2) throw new Error(`раздач осталось ${left.live}, меток ${left.marks}`)
+      await noSideScroll(g, 'main .card')
+      await g.shot('23d-bez-zapisi-gost', false)
+    })
+  }
+}
+
 // npm run shots -- otoiti (#323): «Отойти» по правилам румов, карточка «Мои фишки» в комнате. Кэш: я (Борис) отметил
 // «Отойду перед своим BB» (09s); я пропускал, а раздача прошла — «Поставить BB и играть» и «Ждать свой BB» (09t).
 // Турнир: я отошёл — «Вы отошли…» и «Вернуться» (09u). Соединение подменено, как у «Показать»; на 390 и 1366
@@ -4188,13 +4315,17 @@ async function muckTable(mode: 'auto' | 'manual' = 'auto'): Promise<unknown> {
 
 // Соединение комнаты на странице вместо WebSocket: открывается сразу, на «join» — «welcome» и стол, на «history» —
 // hands (по умолчанию пусто). Ответы на паузе выбора карт (pickCards) копятся в window.__picks: на них стол молчит.
-// window.__push(стол) — прислать следующий вид стола (#422)
+// window.__push(стол) — прислать следующий вид стола (#422). Конец комнаты (#465): на «finish» с erase и на
+// window.__erase() — ответ истории и сразу «ended» с отметкой, как у сервера; присланные «finish» — в window.__finish
 function fakeRoomSocket(table: unknown, hands: unknown[] = []): void {
   const w = window as unknown as Record<string, unknown>
   const picks: unknown[] = []
   w.__picks = picks
   let push: ((next: unknown) => void) | null = null
   w.__push = (next: unknown) => push?.(next)
+  const finishes: unknown[] = []
+  w.__finish = finishes
+  const startedAt = (table as { chipLog: { at: number }[] }).chipLog[0].at
   class FakeSocket {
     static CONNECTING = 0
     static OPEN = 1
@@ -4218,6 +4349,15 @@ function fakeRoomSocket(table: unknown, hands: unknown[] = []): void {
         reply({ type: 'welcome', playerId: 'me', token: 'shots' })
         reply({ type: 'state', table, now: Date.now() })
         push = (next) => reply({ type: 'state', table: next, now: Date.now() })
+      }
+      const erase = () => {
+        reply({ type: 'history', hands })
+        reply({ type: 'ended', table, reason: 'Ведущий закончил игру без записи', erased: startedAt })
+      }
+      if (msg.type === 'join') w.__erase = erase
+      if (msg.type === 'finish') {
+        finishes.push(msg)
+        if ((msg as { erase?: boolean }).erase) erase()
       }
       if (msg.type === 'history') reply({ type: 'history', hands })
       if (msg.type === 'pickCards') picks.push(msg)
@@ -8221,6 +8361,7 @@ async function main(): Promise<void> {
     const onlyAvatars = process.argv.includes('avatarki') // npm run shots -- avatarki: аватарки за столом (#298)
     const onlyLateReg = process.argv.includes('pozdnyaya') // npm run shots -- pozdnyaya: поздняя регистрация турнира (#312)
     const onlyClosed = process.argv.includes('zakryt') // npm run shots -- zakryt: «Стол закрыт» (#313)
+    const onlyFinish = process.argv.includes('konec') // npm run shots -- konec: «Закончить игру» без записи (#465)
     const onlySeated = process.argv.includes('sidim') // npm run shots -- sidim: «Стол: я внизу / как сидим» (#315)
     const onlyShuffle = process.argv.includes('peremeshat') // npm run shots -- peremeshat: «Перемешать места» (#316)
     const onlySitOut = process.argv.includes('otoiti') // npm run shots -- otoiti: «Отойти» по правилам румов (#323)
@@ -8285,6 +8426,7 @@ async function main(): Promise<void> {
       onlyShuffle ||
       onlySeated ||
       onlyClosed ||
+      onlyFinish ||
       onlyLateReg ||
       onlyAvatars ||
       onlyRunout ||
@@ -8342,6 +8484,7 @@ async function main(): Promise<void> {
     if (onlyShuffle) await shuffleOnly(cdp)
     if (onlySeated) await seatedOnly(cdp)
     if (onlyClosed) await closedOnly(cdp)
+    if (onlyFinish) await finishOnly(cdp)
     if (onlyLateReg) for (const size of SIZES) await lateRegStep(cdp, size)
     if (onlyAvatars) await avatarsOnly(cdp)
     if (onlyRunout) await runoutOnly(cdp)
@@ -8387,6 +8530,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await showOnly(cdp)
     if (!onlyTable && !uchet && !part) await muckOnly(cdp)
     if (!onlyTable && !uchet && !part) await closedOnly(cdp)
+    if (!onlyTable && !uchet && !part) await finishOnly(cdp)
     if (!onlyTable && !uchet && !part) await seatedOnly(cdp)
     if (!onlyTable && !uchet && !part) await shuffleOnly(cdp)
     if (!onlyTable && !uchet && !part) await sitOutOnly(cdp)

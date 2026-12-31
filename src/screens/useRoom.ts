@@ -37,7 +37,8 @@ export type Room = {
   lobby: Lobby | null
   table: TableState | null
   me: string | null
-  ended: { table: TableState | null; reason: string } | null
+  // erased (#465) — ведущий закончил игру без записи: начало вечера, чьи раздачи стереть на этом телефоне; иначе null
+  ended: { table: TableState | null; reason: string; erased: number | null } | null
   error: string | null // отказ сервера на последнее действие
   reseated: { playerId: string; token: string } | null // ведущему: новое место для «Пересадить»
   history: HistoryHand[] | null // история раздач вечера (#113) — последний ответ сервера; null — ещё не приходила
@@ -151,7 +152,11 @@ export function useRoom(code: string, linkServer?: string): Room {
       }
       case 'ended':
         forgetSeat()
-        setEnded({ table: msg.table as TableState, reason: String(msg.reason) })
+        setEnded({
+          table: (msg.table ?? null) as TableState | null,
+          reason: String(msg.reason),
+          erased: typeof msg.erased === 'number' ? msg.erased : null,
+        })
         stop('closed')
         return
       case 'error': {
@@ -159,7 +164,7 @@ export function useRoom(code: string, linkServer?: string): Room {
         const kind = errorKind(text)
         if (kind === 'closed') {
           forgetSeat()
-          setEnded((e) => e ?? { table: null, reason: '' })
+          setEnded((e) => e ?? { table: null, reason: '', erased: null })
           return stop('closed')
         }
         if (kind === 'update') return stop('update')
@@ -240,7 +245,7 @@ export function useRoom(code: string, linkServer?: string): Room {
       const kind = closeKind(e.code)
       if (kind === 'closed') {
         forgetSeat()
-        setEnded((x) => x ?? { table: null, reason: '' })
+        setEnded((x) => x ?? { table: null, reason: '', erased: null })
         return stop('closed')
       }
       if (kind === 'update') return stop('update')

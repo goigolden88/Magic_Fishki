@@ -112,7 +112,9 @@ import type { AutoStart, BombPot, CardBack, Felt, MuckMode, Settings, TableState
 // 55 — «Программа вечера» (#421, Р-153): настройка program при создании, поле стола program (какая игра, что дальше,
 //      счёт и отметки), сообщения ведущего programSkip и programHold с номером шага; лимит раздачи — в её записи
 //      (record.limit). Телефон до 55 о смене игры не сказал бы, а раздачу выгрузил бы с лимитом последней игры
-export const PROTOCOL_VERSION = 55
+// 56 — «Не сохранять» (#465, Р-169): просьба erase у finish, отметка erased (начало вечера) у ended, стол в ней может
+//      быть null. Телефон до 56 показал бы «закончил без записи», а раздачи оставил; сервер до 56 закончил бы как обычно
+export const PROTOCOL_VERSION = 56
 
 export const VERSION_ERROR = 'Другая версия приложения — обновите приложение'
 
@@ -129,6 +131,10 @@ export const WRONG_PASSWORD = 'Неверный пароль'
 
 // Причина конца комнаты, когда ведущий нажал «Закончить игру»: игроки видят «итог — у ведущего»
 export const FINISHED = 'Ведущий завершил игру'
+// То же с «Не сохранять» (#465): раздачи вечера стираются у всех, кто был за столом
+export const ERASED = 'Ведущий закончил игру без записи'
+// Сколько дней сервер помнит, что вечер стёрт (#465): вернувшийся к столу за это время стирает и свою копию
+export const ERASED_DAYS = 30
 
 // Коды закрытия соединения сервером комнат
 export const CLOSE_ENDED = 4000 // комната стёрта
@@ -233,7 +239,8 @@ export type ClientMessage = ClientBody & { v: number }
 export type RoomMessage = { v: number } & (
   | { type: 'join'; name?: string; regularId?: string; playerId?: string; token?: string; avatar?: string | null }
   | { type: 'avatar'; avatar: string | null } // вошедший сменил аватарку; null — по умолчанию
-  | { type: 'finish' } // ведущий: игра окончена — комната стирается
+  // ведущий: игра окончена — комната стирается; erase (#465) — «Не сохранять»: стереть и раздачи вечера на телефонах
+  | { type: 'finish'; erase?: true }
   | { type: 'reseat'; playerId: string } // ведущий: новый токен игроку — для другого устройства, старый больше не пускает
   | { type: 'history' } // вошедший: прислать историю раздач вечера
 )
@@ -262,7 +269,9 @@ export type ServerMessage = { v: number } & (
   // Стол — в виде для этого телефона (viewFor): без колоды и чужих закрытых карт
   // now — время сервера при отправке: отсчёт хода на экране — от остатка (deadline − now), не от часов телефона
   | { type: 'state'; table: TableState; now: number }
-  | { type: 'ended'; table: TableState; reason: string } // комната стёрта; table — стол на момент конца, тоже в виде телефона
+  // Комната стёрта; table — стол на момент конца, тоже в виде телефона. erased (#465) — игру закончили без записи: начало
+  // вечера, мс (tableStartedAt) — стереть его раздачи на этом телефоне; вернувшемуся позже стола уже нет — null
+  | { type: 'ended'; table: TableState | null; reason: string; erased?: number }
   // Ответ на history: все раздачи вечера по номерам, с первой; карты взявшего без вскрытия — только ему (handFor)
   | { type: 'history'; hands: HistoryHand[] }
   // Аватарки (#298): вошедшему — все заданные в комнате (id игрока → аватарка; у кого нет — по умолчанию);

@@ -868,6 +868,12 @@ export function recordFor(record: HandRecord, playerId: string | null): HandReco
   }
 }
 
+// Начало вечера, мс, — первая запись журнала фишек: закуп ведущего при создании (createTable). По нему и коду комнаты
+// назван вечер на телефоне (roomEvening), его же сервер шлёт в отметке «без записи» (#465)
+export function tableStartedAt(table: TableState): number {
+  return table.chipLog[0]?.at ?? 0
+}
+
 // Соединение игрока открылось или закрылось (зовёт сервер)
 export function setOnline(state: TableState, playerId: string, online: boolean, now: number): TableState {
   const next = structuredClone(state)

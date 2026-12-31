@@ -5,10 +5,11 @@ import { drawSeats, SHUFFLE_BETWEEN } from '../../src/poker/seatDraw'
 import type { RandomBytes } from '../../src/poker/tokens'
 import type { HistoryHand } from '../../src/poker/history'
 import type { OwnGame } from '../../src/poker/ownGame'
-import { PING_MS, PROTOCOL_VERSION, VERSION_ERROR } from '../../src/poker/protocol'
+import { ERASED, FINISHED, PING_MS, PROTOCOL_VERSION, VERSION_ERROR } from '../../src/poker/protocol'
 import { RUN_VOTE_MS } from '../../src/poker/runs'
 import { AUTO_START_MS, hiddenOf, HOST_TAKEOVER_MS, SHOWDOWN_MIN_MS, type Settings, type TableState } from '../../src/poker/table'
 import { STREET_TOTAL_MS } from '../../src/calc/dealAnimation'
+import { roomEvening, roomEveningId } from '../../src/calc/evenings'
 import {
   alarm,
   CHECK_MS,
@@ -18,10 +19,12 @@ import {
   CLOSE_REPLACED,
   CLOSE_SILENT,
   CLOSE_VERSION,
+  ERASED_MS,
   HAND_PREFIX,
   handKey,
   IDLE_MS,
   initRoom,
+  isAlive,
   message,
   NO_ROOM,
   open,
@@ -231,6 +234,74 @@ describe('комната', () => {
     expect(r.released).toEqual(['ABCDEF'])
   })
 
+  it('«Не сохранять» (#465): только ведущий; всем — начало вечера, тот же вечер, что у телефона; вернувшийся получает его же', async () => {
+    const r = fakeRoom()
+    const created = await initRoom(r.env, 'ABCDEF', 'Ведущий', {}, 7000)
+    if (!created.ok) throw new Error(created.error)
+    const host = await connect(r)
+    await send(r, host, { type: 'join', playerId: created.playerId, token: created.token }, 8000)
+    const guest = await connect(r)
+    await send(r, guest, { type: 'join', name: 'Гость' }, 9000)
+    const stranger = await connect(r) // ещё на «Кто вы?»
+    const evening = roomEvening('ABCDEF', tableOf(guest), guest.playerId())
+    const now = 60_000
+
+    await send(r, guest, { type: 'finish', erase: true }, now)
+    expect(guest.last()).toEqual({ v: PROTOCOL_VERSION, type: 'error', error: 'Это может только ведущий' })
+    expect(await stored(r)).toBeDefined()
+
+    await send(r, host, { type: 'finish', erase: true }, now)
+    for (const peer of [host, guest, stranger]) {
+      const last = peer.last() as { type: string; erased: number; table: TableState }
+      expect(last).toMatchObject({ type: 'ended', reason: ERASED })
+      expect(roomEveningId('ABCDEF', last.erased)).toBe(evening.id)
+      expect(last.table.players).toHaveLength(2)
+      expect(peer.closed?.code).toBe(CLOSE_ENDED)
+    }
+    // Место в реестре свободно сразу, комнаты нет, в хранилище — одна отметка
+    expect(r.released).toEqual(['ABCDEF'])
+    expect(await isAlive(r.env)).toBe(false)
+    expect([...r.storage.data.keys()]).toEqual(['erased'])
+    expect(r.storage.alarmAt).toBe(now + ERASED_MS)
+
+    // Не был на связи — вернулся за 30 дней: то же, без стола
+    const late = await connect(r)
+    expect(late.sent).toEqual([{ v: PROTOCOL_VERSION, type: 'ended', table: null, reason: ERASED, erased: evening.startedAt }])
+    expect(late.closed?.code).toBe(CLOSE_ENDED)
+
+    // Будильник раньше срока отметку не стирает, в срок — хранилище пустое, дальше — «Комнаты нет»
+    await alarm(r.env, now + IDLE_MS)
+    expect(r.storage.data.size).toBe(1)
+    expect(r.storage.alarmAt).toBe(now + ERASED_MS)
+    await alarm(r.env, now + ERASED_MS)
+    expect(r.storage.data.size).toBe(0)
+    expect((await connect(r)).sent).toEqual([{ v: PROTOCOL_VERSION, type: 'error', error: NO_ROOM }])
+    expect(r.released).toEqual(['ABCDEF'])
+  })
+
+  it('«Не сохранять» (#465): новая комната с тем же кодом живёт, старая отметка ей не мешает', async () => {
+    const { r, host } = await twoPlayers()
+    await send(r, host, { type: 'finish', erase: true }, 1000)
+    // Кривые настройки — комнаты нет, отметка на месте
+    expect((await initRoom(r.env, 'ABCDEF', 'Новый', { sb: 20, bb: 10 }, 2000)).ok).toBe(false)
+    expect([...r.storage.data.keys()]).toEqual(['erased'])
+
+    const created = await initRoom(r.env, 'ABCDEF', 'Новый', {}, 2000)
+    if (!created.ok) throw new Error(created.error)
+    expect(await isAlive(r.env)).toBe(true)
+    expect([...r.storage.data.keys()]).toEqual(['room'])
+    expect(r.storage.alarmAt).toBe(2000 + IDLE_MS)
+    const next = await connect(r)
+    expect(next.sent[0]).toMatchObject({ type: 'lobby' })
+    await send(r, next, { type: 'join', playerId: created.playerId, token: created.token }, 3000)
+    // Обычный конец — без отметки, хранилище пустое
+    await send(r, next, { type: 'finish' }, 4000)
+    expect(next.last()).toMatchObject({ type: 'ended', reason: FINISHED })
+    expect(next.last()).not.toHaveProperty('erased')
+    expect(r.storage.data.size).toBe(0)
+    expect(r.storage.alarmAt).toBeNull()
+  })
+
   it('сутки без ходов — комната стирается; ход был — будильник переносится', async () => {
     const { r, host, guest } = await twoPlayers()
     await send(r, host, { type: 'start' }, 1000)
@@ -244,6 +315,8 @@ describe('комната', () => {
     await alarm(r.env, 1000 + IDLE_MS)
     expect(await stored(r)).toBeUndefined()
     expect(host.last()).toMatchObject({ type: 'ended' })
+    expect(host.last()).not.toHaveProperty('erased') // раздачи на телефонах остаются (#465)
+    expect(r.storage.data.size).toBe(0)
     expect(r.released).toEqual(['ABCDEF'])
     // Повтор будильника — комнаты уже нет, ничего не ломается
     await alarm(r.env, 2 * IDLE_MS)

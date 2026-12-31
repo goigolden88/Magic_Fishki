@@ -8,6 +8,8 @@ import {
   CLOSE_REPLACED,
   CLOSE_SILENT,
   CLOSE_VERSION,
+  ERASED,
+  ERASED_DAYS,
   FINISHED,
   NO_ROOM,
   PING,
@@ -28,6 +30,7 @@ import {
   nextDeadline,
   onTime,
   setOnline,
+  tableStartedAt,
   viewFor,
   type Settings,
   type TableState,
@@ -94,6 +97,12 @@ export const handKey = (number: number) => HAND_PREFIX + String(number).padStart
 export const AVATARS_KEY = 'avatars'
 type Avatars = Record<string, string>
 
+// «Не сохранять» (#465): от комнаты остаётся одна отметка — какой вечер стёрт (startedAt — начало, как у телефона) и до
+// какого мига её помнить. Вернувшийся к столу по ней стирает свою копию раздач; комнаты при этом нет (isAlive)
+export const ERASED_KEY = 'erased'
+export const ERASED_MS = ERASED_DAYS * 24 * 60 * 60 * 1000
+export type ErasedMark = { startedAt: number; until: number }
+
 export async function initRoom(
   env: RoomEnv,
   code: string,
@@ -113,6 +122,8 @@ export async function initRoom(
   const token = issueToken()
   // Ведущий ещё не подключился — вне сети, пока не войдёт
   const table = setOnline(created.state, playerId, false, now)
+  // Код достался новой комнате — отметка прежней больше не нужна (#465)
+  if (await env.storage.get<ErasedMark>(ERASED_KEY)) await env.storage.deleteAll()
   await env.storage.put<RoomRecord>(KEY, { code, table, tokens: { [playerId]: token }, roster, lastMoveAt: now })
   await env.storage.setAlarm(now + IDLE_MS)
   return { ok: true, playerId, token }
@@ -126,6 +137,17 @@ export async function isAlive(env: RoomEnv): Promise<boolean> {
 export async function open(env: RoomEnv, peer: Peer): Promise<void> {
   const room = await env.storage.get<RoomRecord>(KEY)
   if (room) return sendLobby(peer, room)
+  return sendGone(env, peer)
+}
+
+// Комнаты нет. Закончили без записи (#465) — сказать это и какой вечер стереть: стола уже нет; иначе — «Комнаты нет»
+async function sendGone(env: RoomEnv, peer: Peer): Promise<void> {
+  const mark = await env.storage.get<ErasedMark>(ERASED_KEY)
+  if (mark) {
+    send(peer, { type: 'ended', table: null, reason: ERASED, erased: mark.startedAt })
+    peer.close(CLOSE_ENDED, 'room ended')
+    return
+  }
   send(peer, { type: 'error', error: NO_ROOM })
   peer.close(CLOSE_NO_ROOM, 'no room')
 }
@@ -147,11 +169,7 @@ export async function message(env: RoomEnv, peer: Peer, raw: string, now: number
     return
   }
   const room = await env.storage.get<RoomRecord>(KEY)
-  if (!room) {
-    send(peer, { type: 'error', error: NO_ROOM })
-    peer.close(CLOSE_NO_ROOM, 'no room')
-    return
-  }
+  if (!room) return sendGone(env, peer)
   const me = peer.playerId()
   if (msg.type === 'join') {
     if (me) return send(peer, { type: 'error', error: 'Вы уже за столом' })
@@ -160,7 +178,7 @@ export async function message(env: RoomEnv, peer: Peer, raw: string, now: number
   if (!me) return send(peer, { type: 'error', error: 'Сначала войдите в комнату' })
   if (msg.type === 'finish') {
     if (me !== room.table.hostId) return send(peer, { type: 'error', error: 'Это может только ведущий' })
-    return end(env, room, FINISHED)
+    return msg.erase === true ? end(env, room, ERASED, now + ERASED_MS) : end(env, room, FINISHED)
   }
   if (msg.type === 'reseat') return reseat(env, room, peer, me, msg.playerId, now)
   if (msg.type === 'history') return sendHistory(env, peer, me)
@@ -220,11 +238,12 @@ export async function close(env: RoomEnv, peer: Peer, now: number): Promise<void
 
 // Будильник один на всё: сутки без ходов — стереть; иначе найти пропавших молча, истёкший ход
 // сделать за игрока, начать раздачу «сама» — и завести снова на ближайший срок. Может сработать
-// повторно или раньше срока: комнаты уже нет — ничего; срок сверяет со столом сам стол (onTime).
+// повторно или раньше срока: комнаты уже нет — ничего, а отметку «без записи» (#465) — стереть в её срок; срок хода
+// сверяет со столом сам стол (onTime).
 // Ход по таймеру и раздача «сама» lastMoveAt не двигают — брошенная комната стирается через IDLE_MS
 export async function alarm(env: RoomEnv, now: number): Promise<void> {
   const room = await env.storage.get<RoomRecord>(KEY)
-  if (!room) return
+  if (!room) return forgetErased(env, now)
   if (now - room.lastMoveAt >= IDLE_MS) return end(env, room, 'Сутки без ходов — комната закрыта')
   const online = () => room.table.players.filter((p) => p.online).length
   const before = online()
@@ -250,6 +269,13 @@ export async function alarm(env: RoomEnv, now: number): Promise<void> {
   }
   if (changed) await save(env, room, now)
   await env.storage.setAlarm(nextAlarm(room, now))
+}
+
+async function forgetErased(env: RoomEnv, now: number): Promise<void> {
+  const mark = await env.storage.get<ErasedMark>(ERASED_KEY)
+  if (!mark) return
+  if (now >= mark.until) await env.storage.deleteAll()
+  else await env.storage.setAlarm(mark.until)
 }
 
 // Ближайшее из: срок хода или раздачи «сама» (идут и без ведущего в сети); кто-то в сети —
@@ -399,11 +425,19 @@ function sendLobby(peer: Peer, room: RoomRecord): void {
   send(peer, { type: 'lobby', roster: room.roster ?? [], seated, ...closed })
 }
 
-async function end(env: RoomEnv, room: RoomRecord, reason: string): Promise<void> {
+// Конец комнаты: хранилище стёрто. eraseUntil (#465) — «Не сохранять»: всем — ещё и начало вечера, а в хранилище до этого
+// мига остаётся одна отметка — для тех, кого сейчас нет на связи
+async function end(env: RoomEnv, room: RoomRecord, reason: string, eraseUntil?: number): Promise<void> {
+  const startedAt = tableStartedAt(room.table)
   await env.storage.deleteAlarm()
   await env.storage.deleteAll()
+  if (eraseUntil !== undefined) {
+    await env.storage.put<ErasedMark>(ERASED_KEY, { startedAt, until: eraseUntil })
+    await env.storage.setAlarm(eraseUntil)
+  }
+  const erased = eraseUntil !== undefined ? { erased: startedAt } : {}
   for (const p of env.peers()) {
-    send(p, { type: 'ended', table: viewFor(room.table, p.playerId()), reason })
+    send(p, { type: 'ended', table: viewFor(room.table, p.playerId()), reason, ...erased })
     p.close(CLOSE_ENDED, 'room ended')
   }
   await env.release(room.code)

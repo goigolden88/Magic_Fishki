@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { cardsChanged, savedHands, unsavedHands, type Evening } from '../calc/evenings'
+import { cardsChanged, roomEveningId, savedHands, unsavedHands, type Evening } from '../calc/evenings'
 import type { Card } from '../poker/cards'
 import type { HistoryHand } from '../poker/history'
 import type { TableState } from '../poker/table'
-import { eveningRecords, saveHands } from '../store/db'
+import { deleteEvening, eveningRecords, saveHands } from '../store/db'
 import { clearPendingMine, loadPendingMine, savePendingMine } from './pokerStorage'
 
 export const NO_COPY = 'Память браузера недоступна — раздачи этого вечера на телефоне не сохраняются; игра идёт'
@@ -35,6 +35,34 @@ export function useHandCopy(evening: Evening, hands: HistoryHand[] | null, mine?
   }, [hands, evening.id])
 
   return works
+}
+
+// Копия вечера, законченного без записи (#465): going — стирается, done — стёрта, failed — память браузера не дала
+export type CopyErase = 'going' | 'done' | 'failed'
+
+// Стереть копию вечера этой комнаты: раздачи (метками, как «Удалить» в «Прошлых вечерах») и ждущие записи свои карты.
+// startedAt — начало вечера из отметки сервера (Room.ended.erased), null — стирать нечего. Зовёт экран комнаты: карточки
+// стола уже нет, и новых записей раздач за этой не будет
+export function useEraseCopy(code: string, startedAt: number | null): CopyErase | null {
+  const [state, setState] = useState<CopyErase | null>(null)
+  useEffect(() => {
+    if (startedAt === null) return setState(null)
+    const id = roomEveningId(code, startedAt)
+    let alive = true
+    const show = (next: CopyErase) => {
+      if (alive) setState(next)
+    }
+    show('going')
+    clearPendingMine(id, [...loadPendingMine(id).keys()])
+    deleteEvening(id).then(
+      () => show('done'),
+      () => show('failed'),
+    )
+    return () => {
+      alive = false
+    }
+  }, [code, startedAt])
+  return state
 }
 
 // Свои карты в раздачах (Р-54, #239): пока раздача идёт, телефон их видит — запоминаем по номеру.

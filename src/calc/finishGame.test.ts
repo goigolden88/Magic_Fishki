@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest'
+import { allin, award, call, fold, newTable, play, raise, start, type Step } from '../poker/testing'
+import type { TableState } from '../poker/table'
+import { DEFAULT_TOURNAMENT } from '../poker/tournament'
+import { chipsBought, handsPlayed, handsText, roomFinish } from './finishGame'
+
+const NBSP = ' '
+const MIN = 60_000
+const rebuy = (from: string, amount: number): Step[] => [
+  { from, msg: { type: 'rebuy', amount } },
+  { from: 'h', msg: { type: 'rebuyAnswer', playerId: from, approve: true } },
+]
+// Раздача до конца: h — на кнопке, все сбрасывают, банк — большому блайнду
+const hand = (): Step[] => [start('h'), fold('h'), fold('a'), award('h', [['b']])]
+
+describe('окно «Закончить игру» (#465)', () => {
+  it('число раздач — словом в своей форме', () => {
+    expect([1, 2, 5, 11, 12, 21, 43, 111].map(handsText)).toEqual([
+      '1 раздача',
+      '2 раздачи',
+      '5 раздач',
+      '11 раздач',
+      '12 раздач',
+      '21 раздача',
+      '43 раздачи',
+      '111 раздач',
+    ])
+  })
+
+  it('кэш с докупом: «Записать» и второй шаг с раздачами и суммой закупов', () => {
+    const s = play(newTable(['h', 'a', 'b']), [...rebuy('a', 500), ...hand()], false)
+    const ask = roomFinish(s)
+    expect(ask).toMatchObject({ title: 'Закончить игру?', save: 'Записать' })
+    expect(ask.lines).toEqual([
+      'Комната закроется у всех.',
+      '«Записать» — итог ляжет в историю на этом телефоне.',
+      '«Не сохранять» — в «Игры» ничего не попадёт, раздачи этого вечера сотрутся у всех за столом.',
+    ])
+    expect(ask.erase).toEqual([
+      `У всех за столом сотрётся: 1 раздача. Закупы и докупы — 3${NBSP}500 фишек.`,
+      'Кто сейчас не на связи — у того сотрётся, когда откроет стол снова, в течение 30 дней.',
+      'Итога вечера и «кто кому должен» не останется нигде. Вернуть будет нельзя.',
+      'Играли на деньги — сначала нажмите «Назад» и «Записать».',
+    ])
+  })
+
+  it('докуп, одобренный во время раздачи, и ушедший — в сумме; идущая раздача — не в счёт и отменится', () => {
+    const steps: Step[] = [
+      ...hand(),
+      start('h'),
+      raise('a', 30), // кнопка сдвинулась: первым ходит a
+      fold('b'),
+      ...rebuy('b', 200),
+      { from: 'h', msg: { type: 'remove', playerId: 'b' } },
+      ...rebuy('a', 300),
+    ]
+    const s = play(newTable(['h', 'a', 'b']), steps, true)
+    expect(s.approvedRebuys).toHaveLength(1)
+    expect(s.players.map((p) => p.id)).toEqual(['h', 'a'])
+    expect(handsPlayed(s)).toBe(1)
+    expect(chipsBought(s)).toBe(3500)
+    expect(roomFinish(s).lines[0]).toBe('Комната закроется у всех. Раздача не доиграна — она отменится, в итог пойдут стеки до неё.')
+  })
+
+  it('правка стека ведущим — не закуп', () => {
+    expect(chipsBought(newTable(['h', 'a'], {}, { a: 5000 }))).toBe(2000)
+  })
+
+  it('ни одной раздачи — второго шага нет', () => {
+    const s = newTable(['h', 'a'])
+    expect(roomFinish(s).erase).toBeNull()
+    expect(roomFinish(s).lines.at(-1)).toBe('«Не сохранять» — в «Игры» ничего не попадёт.')
+    // Идёт первая — доигранных тоже нет
+    expect(roomFinish(play(s, [start('h')], false)).erase).toBeNull()
+  })
+
+  // Трое, бай-ин 500 ₽, аддон — 300 ₽. h берёт всё, a делает ребай; перерыв — аддон берёт h
+  function tournament(): TableState {
+    const settings = { ...DEFAULT_TOURNAMENT, buyIn: 500, levelMinutes: 10, rebuyLevels: 1, addon: { price: 300, chips: 1000 } }
+    let s = newTable(['h', 'a', 'b'], { sb: 10, bb: 20, startingStack: 1000, format: 'tournament', tournament: settings })
+    s = play(s, [start('h'), allin('h'), call('a'), fold('b')], false)
+    return play(
+      s,
+      [
+        award('h', s.hand!.pots.map(() => ['h']), MIN),
+        { from: 'a', msg: { type: 'tournamentRebuy' }, now: 2 * MIN },
+        { from: 'h', msg: { type: 'pause', paused: true }, now: 3 * MIN },
+        { from: 'h', msg: { type: 'tournamentAddon' }, now: 3 * MIN },
+      ],
+      false,
+    )
+  }
+
+  it('турнир не окончен: вместо «Записать» — «Закрыть комнату», сумма — рублями с ребаем и аддоном', () => {
+    const ask = roomFinish(tournament())
+    expect(ask.save).toBe('Закрыть комнату')
+    expect(ask.lines).toEqual([
+      'Комната закроется у всех.',
+      'Турнир не окончен — в историю он не запишется.',
+      '«Закрыть комнату» — раздачи останутся у всех в «Прошлых вечерах».',
+      '«Не сохранять» — в «Игры» ничего не попадёт, раздачи этого вечера сотрутся у всех за столом.',
+    ])
+    // Три входа и ребай по 500 ₽, аддон 300 ₽
+    expect(ask.erase?.[0]).toBe(`У всех за столом сотрётся: 1 раздача. Бай-ины, ребаи и аддоны — 2${NBSP}300${NBSP}₽.`)
+    expect(ask.erase?.at(-1)).toBe('Играли на деньги — сначала доиграйте турнир и запишите его.')
+  })
+
+  it('турнир окончен — «Записать»', () => {
+    const s = structuredClone(tournament())
+    s.tournament!.endedAt = 4 * MIN
+    const ask = roomFinish(s)
+    expect(ask.save).toBe('Записать')
+    expect(ask.lines[1]).toBe('«Записать» — турнир ляжет в историю на этом телефоне.')
+    expect(ask.erase?.at(-1)).toBe('Играли на деньги — сначала нажмите «Назад» и «Записать».')
+  })
+})

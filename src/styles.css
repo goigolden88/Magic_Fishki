@@ -3314,6 +3314,24 @@ textarea.note-input {
   overscroll-behavior: contain;
 }
 
+/* «Закончить игру» (#465): то же окно, кнопки — столбцом, всегда на виду; на широком окне — по центру, по содержимому */
+.finish-shade {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.finish-shade .gear-body p {
+  margin: 0 0 0.6rem;
+}
+
+.finish-buttons {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.finish-buttons p {
+  margin: 0;
+}
+
 /* «Что нового» (#261): запись — дата и строки списком */
 .change > p {
   margin: 0;
@@ -3398,6 +3416,11 @@ input.feedback-trap {
 
   .gear-pop {
     max-height: none;
+  }
+
+  .finish-shade {
+    align-items: center;
+    justify-content: center;
   }
 }
 

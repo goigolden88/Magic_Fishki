@@ -2,7 +2,7 @@
 // хранилища hands (store/db.ts) под ключом «вечер + номер»: та же раздача второй раз заменяет
 // запись, а не дописывается. Здесь — чем вечер назван, что записать и как показать список
 import type { Card } from '../poker/cards'
-import { limitFor, type TableState } from '../poker/table'
+import { limitFor, tableStartedAt, type TableState } from '../poker/table'
 import type { Limit } from '../poker/game'
 import type { TableGameId } from '../poker/ownGame'
 import type { HistoryHand } from '../poker/history'
@@ -52,11 +52,6 @@ export type SavedHand = {
 // hands — сколько раздач записано; myNet — мой итог за вечер фишками (#242): меня в вечере нет — поля нет
 export type EveningSummary = Evening & { hands: number; myNet?: number }
 
-// Начало стола — первая запись журнала фишек: закуп ведущего при создании (createTable)
-function startOf(table: TableState): number {
-  return table.chipLog[0]?.at ?? 0
-}
-
 export function eveningTable(table: TableState, me: string | null): EveningTable {
   const s = table.settings
   return {
@@ -83,20 +78,25 @@ function tableRegulars(table: TableState): Record<string, string> {
 // Комната: код комнаты не уникален во времени (освобождается после конца) — вечер по коду и началу стола.
 // me — игрок этого телефона за столом
 export function roomEvening(code: string, table: TableState, me: string | null): Evening {
-  const startedAt = startOf(table)
-  return { id: `${code}-${startedAt}`, code, startedAt, table: eveningTable(table, me) }
+  const startedAt = tableStartedAt(table)
+  return { id: roomEveningId(code, startedAt), code, startedAt, table: eveningTable(table, me) }
+}
+
+// Тот же вечер без стола (#465): сервер прислал только его начало — стереть копию
+export function roomEveningId(code: string, startedAt: number): string {
+  return `${code}-${startedAt}`
 }
 
 // Стол на этом телефоне — по своему id стола
 export function localEvening(localId: string, table: TableState): Evening {
-  return { id: `local-${localId}`, code: null, startedAt: startOf(table), table: eveningTable(table, null) }
+  return { id: `local-${localId}`, code: null, startedAt: tableStartedAt(table), table: eveningTable(table, null) }
 }
 
 // Против ботов (Р-54) — свой вечер по id стола с ботами; «я» — человек за столом
 const BOTS_PREFIX = 'bots-'
 
 export function botsEvening(botsId: string, table: TableState, me: string): Evening {
-  return { id: `${BOTS_PREFIX}${botsId}`, code: null, startedAt: startOf(table), table: eveningTable(table, me) }
+  return { id: `${BOTS_PREFIX}${botsId}`, code: null, startedAt: tableStartedAt(table), table: eveningTable(table, me) }
 }
 
 export function isBotsEvening(e: { id: string }): boolean {
