@@ -43,6 +43,18 @@ function table(): LocalTable {
 
 afterEach(() => vi.unstubAllGlobals())
 
+describe('записанный итог стола (#474)', () => {
+  it('место забыто, а по коду видно, что игра записана на этом телефоне', async () => {
+    vi.stubGlobal('localStorage', fakeStorage())
+    let s = await reload()
+    expect(s.hasRecordedGame('ABCDEF')).toBe(false)
+    s.saveRecordedGame('ABCDEF', 'h', 'g1')
+    s = await reload()
+    expect(s.hasRecordedGame('ABCDEF')).toBe(true)
+    expect(s.hasRecordedGame('ABCDE')).toBe(false)
+  })
+})
+
 describe('стол на этом телефоне в памяти устройства', () => {
   it('сохранён — после перезапуска на месте; стёрт — нет', async () => {
     const storage = fakeStorage()

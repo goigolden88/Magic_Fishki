@@ -13,7 +13,7 @@ import {
 } from '../calc/dealAnimation'
 import type { Cooler } from '../calc/cooler'
 import { bombPotForm, bombPotOf, bombPotShown, bombSettingsError } from '../calc/bombPot'
-import { ERASE_OFFLINE, ERASE_SILENT, eraseWait, roomFinish } from '../calc/finishGame'
+import { closedLine, ERASE_OFFLINE, ERASE_SILENT, eraseWait, handsFate, roomFinish } from '../calc/finishGame'
 import type { SpecialHand } from '../calc/specialHand'
 import { HandBurst } from './HandBurst'
 import { formatChips, formatNumber, formatRub, parseChips, signedStackText, stackText } from '../calc/format'
@@ -22,6 +22,7 @@ import {
   betSide,
   betSlider,
   betStepChips,
+  boardsFit,
   boardsPlace,
   dockOf,
   seatScroll,
@@ -127,6 +128,7 @@ import {
   loadMyLook,
   loadOpenCards,
   loadQuickBets,
+  hasRecordedGame,
   loadRecordedGame,
   loadSeat,
   loadSeatedView,
@@ -174,9 +176,14 @@ export function PokerRoomScreen({ code, server }: { code: string; server?: strin
     setNote(closed ? `${note ? `${note}. ` : ''}Стол закрыт ведущим — новые по ссылке не сядут, пока его не откроют` : note)
   }
 
-  // Закончили без записи (#465, Р-169) — копия вечера стирается у каждого, и у вернувшегося позже, и у стоящего на «Кто вы?»
+  // Закончили без записи (#465, Р-169) — копия вечера стирается у каждого, и у вернувшегося позже, и у стоящего на «Кто вы?».
+  // Но не там, где игру успели записать (#474, handsFate): без раздач она не останется. Комната закрыта — место уже
+  // забыто, поэтому без него — по коду
+  const [saving, setSaving] = useState(false)
   const erased = room.ended?.erased ?? null
-  const erase = useEraseCopy(code, erased)
+  const fate = handsFate({ erased: erased !== null, saving, saved: gameId !== null || (room.me === null && hasRecordedGame(code)) })
+  const erasing = useEraseCopy(code, fate === 'erase' ? erased : null)
+  const erase = fate === 'none' ? null : fate === 'keep' ? 'kept' : (erasing ?? 'going')
 
   // «Закончить игру» → «Записать» (Р-20): итог — игрой в историю на этом телефоне, затем комната закрывается у всех.
   // Без связи игра всё равно записывается — из стола, который уже есть; повтор второй игры не пишет.
@@ -187,6 +194,7 @@ export function PokerRoomScreen({ code, server }: { code: string; server?: strin
     let id = loadRecordedGame(code, me)
     const tournament = table.settings.format === 'tournament'
     if (!id && (!tournament || typeof table.tournament?.endedAt === 'number')) {
+      setSaving(true) // «стёрто» от сервера, пришедшее сейчас, подождёт записи
       try {
         const settings = await getSettings()
         const date = today()
@@ -199,10 +207,12 @@ export function PokerRoomScreen({ code, server }: { code: string; server?: strin
         openGameYear(date)
         id = game.id
       } catch {
+        setSaving(false)
         return 'Не удалось записать игру на этом телефоне — комната не закрыта'
       }
     }
     setGameId(id)
+    setSaving(false)
     room.send({ type: 'finish' })
     return null
   }
@@ -217,7 +227,7 @@ export function PokerRoomScreen({ code, server }: { code: string; server?: strin
         <a className="bar-link" href="#/poker">
           ← Покер
         </a>
-        {/* Код — целиком (#467): на узком телефоне слово «Стол» скрыто, читалке экрана оно слышно */}
+        {/* Код — целиком (#467, #474): не входит со словом «Стол» — слово скрыто, читалке экрана оно слышно */}
         {seated && (
           <h1 className="bar-title" aria-label={`Стол ${code}`}>
             <span className="bar-word">Стол </span>
@@ -248,7 +258,7 @@ export function PokerRoomScreen({ code, server }: { code: string; server?: strin
       {room.phase === 'seated' && room.table && room.me && (
         <TableCard room={room} table={room.table} me={room.me} code={code} gameId={gameId} onFinish={finish} />
       )}
-      {room.phase === 'closed' && <ClosedCard ended={room.ended} gameId={gameId} erase={erased === null ? null : (erase ?? 'going')} />}
+      {room.phase === 'closed' && <ClosedCard ended={room.ended} gameId={gameId} erase={erase} />}
       {room.phase === 'update' &&
         (room.versionGap === 'app' ? (
           <section className="card">
@@ -1893,10 +1903,21 @@ function ShowCard(props: {
 const BOARDS_BASE = 0.4
 const RUNS_BASE = 0.48
 
+// Высота стола, какой она была бы без --boards-min (#474): видимая часть над панелью — не ниже 18rem, как у
+// .table-stage, — без строк над столом, но не ниже --felt-min (программа вечера)
+function naturalHeight(el: HTMLElement, height: number, rem: number): number {
+  const stage = el.closest('.table-stage')
+  const area = el.closest('.table-scroll')
+  if (!stage || !area || !el.parentElement) return height
+  const least = (parseFloat(getComputedStyle(el.parentElement).getPropertyValue('--felt-min')) || 0) * rem
+  return Math.max(least, Math.max(area.clientHeight, 18 * rem) - (stage.getBoundingClientRect().height - height))
+}
+
 // Несколько бордов в центре (#467): сколько высоты им оставляют места сверху и снизу — замером, сдвиг и предел —
 // boardsPlace. Моё место выше на строку руки за каждый борд, поэтому числом его не задать. base null — борд
-// один или телефон не узкий: центр по стилю
-function useBoardsPlace(wrap: RefObject<HTMLDivElement | null>, base: number | null): BoardsPlace | null {
+// один или окно широкое: центр по стилю. always — узкий телефон; шире (#474) — только когда борды сами не помещаются
+// (boardsFit), иначе null: стол как без замера
+function useBoardsPlace(wrap: RefObject<HTMLDivElement | null>, base: number | null, always: boolean): BoardsPlace | null {
   const [place, setPlace] = useState<BoardsPlace | null>(null)
   const measure = () => {
     const el = wrap.current
@@ -1906,24 +1927,35 @@ function useBoardsPlace(wrap: RefObject<HTMLDivElement | null>, base: number | n
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 18
     let above = 0
     let below = 0
+    const taken = { above: 0, below: 0 } // то же без запаса: место с меткой позиции, фишкой дилера, отсчётом и ставкой
     for (const seat of el.querySelectorAll<HTMLElement>('.spots > *')) {
       const s = seat.getBoundingClientRect()
       if (s.right <= center.left || s.left >= center.right) continue // столбиком у бока — рядом с бордами, а не над ними
       // Ставка верхнего места свисает под ним; над нижним — подпись позиции, фишка дилера и отсчёт хода
-      if (seat.style.top === '0%') above = Math.max(above, s.bottom - box.top + rem * (seat.querySelector('.bet-chip.below') ? 0.75 : 0.15))
-      else if (seat.classList.contains('bottom')) below = Math.max(below, box.bottom - s.top + rem * 0.75)
+      const parts = [s, ...[...seat.querySelectorAll('.seat-pos, .seat-dealer, .seat-timer, .bet-chip')].map((p) => p.getBoundingClientRect())]
+      if (seat.style.top === '0%') {
+        above = Math.max(above, s.bottom - box.top + rem * (seat.querySelector('.bet-chip.below') ? 0.75 : 0.15))
+        taken.above = Math.max(taken.above, ...parts.map((p) => p.bottom - box.top))
+      } else if (seat.classList.contains('bottom')) {
+        below = Math.max(below, box.bottom - s.top + rem * 0.75)
+        taken.below = Math.max(taken.below, ...parts.map((p) => box.bottom - p.top))
+      }
     }
+    if (!always && boardsFit({ height: naturalHeight(el, box.height, rem), center: center.height, base, ...taken })) return setPlace(null)
     const next = boardsPlace({ height: box.height, center: center.height, base, above, below })
     setPlace((was) => (was && was.top === next.top && was.min === next.min && was.tight === next.tight ? was : next))
   }
   const latest = useRef(measure)
   latest.current = measure
   useLayoutEffect(measure)
-  // Панель хода под столом сменилась без нового вида стола или окно повернули
+  // Панель хода под столом сменилась без нового вида стола или окно повернули. Видимая часть — тоже: стол на пределе
+  // высоты вместе с ней не растёт
   useEffect(() => {
     if (base === null || !wrap.current || typeof ResizeObserver !== 'function') return
     const watch = new ResizeObserver(() => latest.current())
     watch.observe(wrap.current)
+    const area = wrap.current.closest('.table-scroll')
+    if (area) watch.observe(area)
     return () => watch.disconnect()
   }, [base])
   return place
@@ -1983,9 +2015,10 @@ export function PokerTable(props: {
   // Широкое окно (#210): панель хода — у правого нижнего угла стола, точки мест — свои, справа внизу мест нет
   const wide = useWide(WIDE_TABLE_QUERY)
   const spots = spotsBySeat(v.maxSeats, mySeat, wide, v.stud !== null)
-  // Только уже 390 px: на телефонах шире стол — как был (#467)
+  // Уже 390 px — всегда (#467), шире — когда бордам не хватает места (#474); широкое окно — как было
   const narrow = useWide(NARROW_QUERY)
-  const boards = useBoardsPlace(wrap, !narrow ? null : v.boards ? BOARDS_BASE : v.runs ? RUNS_BASE : null)
+  const desktop = useWide()
+  const boards = useBoardsPlace(wrap, desktop ? null : v.boards ? BOARDS_BASE : v.runs ? RUNS_BASE : null, narrow)
   // Стад (#395) на низком телефоне, стол со строкой программы вечера (#422) и борды, которым тесно (#467): в мой ход и после раздачи (#451) панель
   // высокая, стол под ней листается — показать моё место целиком
   const scrolled = useRef<number | null>(null) // раздача, после которой уже докрутили
@@ -3560,16 +3593,17 @@ export function FinalStacks({ table }: { table: TableState }) {
 }
 
 // Закончили без записи (#465): что стало с раздачами вечера на этом телефоне — у ведущего те же слова
-const ERASE_TEXT: Record<CopyErase, string> = {
+const ERASE_TEXT: Record<CopyErase | 'kept', string> = {
   going: 'Ведущий закончил игру без записи — стираем раздачи этого вечера…',
   done: 'Ведущий закончил игру без записи — раздачи этого вечера стёрты и на этом телефоне',
   failed:
     'Ведущий закончил игру без записи, но на этом телефоне раздачи вечера остались: память браузера недоступна. Удалить их — «Играть» → «Прошлые вечера», «Удалить» у этого вечера.',
+  kept: '«Стереть» дошло до сервера позже: у остальных за столом раздачи этого вечера стёрты. У вас игра записана — раздачи на этом телефоне остались.',
 }
 
-// Ведущий, записавший итог, — «Игра записана в историю»; игроки после «Закончить игру» — «итог — у ведущего».
-// erase — игра закончена без записи (#465): стирается ли копия раздач
-function ClosedCard({ ended, gameId, erase }: { ended: Room['ended']; gameId: string | null; erase: CopyErase | null }) {
+// Ведущий, записавший итог, — «Игра записана в историю»; остальные после «Закончить игру» — closedLine: итог в таблице
+// под словами (#474). erase — игра закончена без записи (#465): стирается ли копия раздач; 'kept' — нет, игра записана
+function ClosedCard({ ended, gameId, erase }: { ended: Room['ended']; gameId: string | null; erase: CopyErase | 'kept' | null }) {
   return (
     <section className="card">
       <h2>{ROOM_CLOSED}</h2>
@@ -3577,7 +3611,7 @@ function ClosedCard({ ended, gameId, erase }: { ended: Room['ended']; gameId: st
       {gameId ? (
         <p className="ok">Игра записана в историю</p>
       ) : ended?.reason === FINISHED ? (
-        <p>Игра закончена, итог — у ведущего</p>
+        <p>{closedLine(ended.table)}</p>
       ) : (
         !erase && ended?.reason && <p className="muted">{ended.reason}</p>
       )}

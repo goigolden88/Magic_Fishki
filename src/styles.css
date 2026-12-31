@@ -2609,6 +2609,19 @@ button.table-info.rules-line {
   white-space: nowrap;
 }
 
+/* Заголовок стола комнаты (#474): код виден целиком. «Стол» и код вместе в строку не входят — код переносится, а строка
+   остаётся одна, нижняя: слово уходит за верхний край. Входят — всё как было */
+.bar-title:has(.bar-word) {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  max-height: 1lh;
+}
+
+.bar-word {
+  white-space: pre;
+}
+
 button.bar-button {
   min-height: 2.5rem;
   padding: 0 0.9rem;
@@ -2633,6 +2646,7 @@ button.bar-button {
   .table-screen .bar-title {
     flex: 1 0 auto;
     font-size: clamp(0.9rem, 5vw, 1rem); /* и самый широкий код — на 320 px */
+    justify-content: center;
     text-align: center;
   }
 
