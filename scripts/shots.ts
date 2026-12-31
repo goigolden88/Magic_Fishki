@@ -76,7 +76,7 @@
 // «Видеопокер» (#458): карточка на «Играть», до раздачи, карты отмечены, выигрыш, пустой счёт (22…) — на 360 × 740,
 // 390 × 844, 740 × 360 (телефон лёжа), 1366 и 1920, с замером и настоящими клавишами; npm run shots -- video.
 // «Закончить игру» без записи (#465): окно ведущего, второй шаг, экран ведущего и гостя после стирания (23…), на 390 и
-// 1366, с замером и проверкой, что копия раздач стёрта; npm run shots -- konec.
+// 1366, с замером и проверкой, что копия раздач стёрта; npm run shots -- konec. То же против ботов и на казино-столе (#466) — npm run shots -- konec-svoi.
 // Двое с одинаковым именем в казино (#469): раунд со стола и «Добавить раунд» (04l, 04m), на 390 и 1366; npm run shots -- tezki.
 // Chrome — google-chrome, google-chrome-stable или chromium; свой путь — переменная CHROME
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -2768,6 +2768,187 @@ async function finishOnly(cdp: Cdp): Promise<void> {
       await g.shot('23d-bez-zapisi-gost', false)
     })
   }
+}
+
+// npm run shots -- konec-svoi (#466): то же окно на своём устройстве. Боты: 24 раздачи, окно (23e); под открытым окном
+// раздача доигрывается и следующая начинается сама — число в окне верное, а после «Не сохранять» раздач на телефоне нет;
+// то же — из карточки на «Играть». Казино «только казино»: шапка (23f, ещё и на 320 px), окно с незаписанным раундом
+// (23g) — отсчёт стоит, второй шаг (23h), «Стереть», «Как в прошлый раз», «Записать»; игра удалена на другом
+// устройстве — заново не создаётся
+async function finishOwnOnly(cdp: Cdp): Promise<void> {
+  const POP = '.finish-shade .gear-pop'
+  const store = <T>(d: Device, name: string, pick: string) =>
+    d.eval<T>(`new Promise((resolve, reject) => {
+      const open = indexedDB.open('magic_fishki')
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const all = open.result.transaction('${name}').objectStore('${name}').getAll()
+        all.onsuccess = () => (open.result.close(), resolve((${pick})(all.result)))
+      }
+    })`)
+  const hands = (d: Device) => store<string>(d, 'hands', `(all) => all.filter((h) => !h.deleted).length + ' и меток ' + all.filter((h) => h.deleted).length`)
+  const games = (d: Device) => store<string>(d, 'games', `(all) => all.map((g) => (g.deleted ? 'удалена' : g.closed ? 'закрыта' : 'открыта')).sort().join(', ')`)
+  const expect = (what: string, got: string, want: string) => {
+    if (got !== want) throw new Error(`${what}: ${got}, а не ${want}`)
+  }
+  const askFinish = async (d: Device, button: string) => {
+    await d.click(button)
+    await d.waitFor(POP)
+    await sleep(700) // защита от второго касания двойного
+  }
+
+  const evening = await reportEvening()
+  const table = JSON.parse(evening.bots)
+  table.table.settings.autoStart = 'fast'
+  const bots = JSON.stringify(table)
+  const sitDown = async (d: Device) => {
+    await d.goto('#/poker')
+    await d.waitText('Войти по ссылке')
+    await d.eval(`(localStorage.setItem('fishki.poker.bots', ${JSON.stringify(bots)}), true)`)
+    await d.goto('#/poker/bots')
+    await d.reload()
+    await d.waitText('Стол с ботами')
+    await sleep(700) // раздачи легли в память браузера
+    if (!(await hands(d)).startsWith('24 и')) throw new Error(`раздач на телефоне ${await hands(d)}, а не 24`)
+  }
+  for (const size of SIZES.slice(0, 2)) {
+    console.log(`Против ботов без записи, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Против ботов: закончить без записи', size, async () => {
+      await sitDown(d)
+      await askFinish(d, 'Закончить игру')
+      await d.waitText('Сыграно: 24 раздачи')
+      await choicesFit(d, 'Закончить игру с ботами', '.finish-buttons')
+      await noSideScroll(d, POP)
+      await d.shot('23e-boty-okno', false)
+      await d.click('Отмена')
+      await d.click('Начать раздачу')
+      await myTurn(d)
+      await d.click('Пас')
+      await askFinish(d, 'Закончить игру')
+      await d.waitText('Сыграно: 25 раздач', BOTS_TIMEOUT)
+      await d.waitText('раздача 26') // началась сама под окном
+      await d.click('Не сохранять')
+      await d.waitText('Войти по ссылке')
+      await sleep(2500) // запоздалый ход бота записал бы раздачу заново
+      expect('раздач на телефоне', await hands(d), '0 и меток 25')
+      if (await d.eval<boolean>(`!!localStorage.getItem('fishki.poker.bots')`)) throw new Error('стол с ботами остался в памяти')
+    })
+    await screen('«Играть»: закончить с ботами без записи', size, async () => {
+      await sitDown(d)
+      await d.goto('#/poker')
+      await d.waitText('Выгрузить все')
+      await askFinish(d, 'Закончить')
+      await d.waitText('Сыграно: 24 раздачи')
+      await d.click('Не сохранять')
+      await waitGone(d, 'Выгрузить все')
+      await d.waitText('Сесть за стол')
+      expect('раздач на телефоне', await hands(d), '0 и меток 25')
+    })
+  }
+
+  const newGame = async (d: Device) => {
+    await d.goto('#/poker')
+    await d.waitText('Войти по ссылке')
+    await d.click('В казино')
+    await d.waitText('Новая игра — только казино')
+    await d.click('Новая игра — только казино')
+    await d.waitFor('input[aria-label="Имя гостя"]')
+    for (const name of GUESTS.slice(0, 4)) {
+      await d.type('input[aria-label="Имя гостя"]', name)
+      await sleep(100)
+      await d.click('Добавить')
+      await sleep(100)
+    }
+    await d.click('Начать')
+    await d.waitText('участников 4')
+  }
+  // Казино-стол открыт, те же четверо отмечены
+  const sameAsLast = async (d: Device) => {
+    await d.click('Как в прошлый раз')
+    await d.waitText('карты раздаёт программа')
+    await d.waitText('участников 4')
+  }
+  const countdown = (d: Device) => d.eval<string>(`document.querySelector('.casino-dock p')?.innerText ?? ''`)
+  for (const size of SIZES.slice(0, 2)) {
+    console.log(`Казино без записи, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Казино: закончить без записи', size, async () => {
+      await newGame(d)
+      await choicesFit(d, 'шапка казино-стола', '.bar-end')
+      await noSideScroll(d, '.bar')
+      await d.shot('23f-kazino-shapka', false)
+      await d.click('Раздать')
+      await sleep(2500)
+      await askFinish(d, 'Закончить')
+      const before = await countdown(d)
+      if (!before.startsWith('Стол 1 через')) throw new Error(`под окном «${before}», а не отсчёт до первого стола`)
+      await d.eval(`(document.dispatchEvent(new Event('visibilitychange')), true)`) // вернулись на вкладку при открытом окне
+      await sleep(5500)
+      expect('отсчёт под окном', await countdown(d), before)
+      await d.waitText('он пропадёт в обоих случаях')
+      await choicesFit(d, 'Закончить казино', '.finish-buttons')
+      await noSideScroll(d, POP)
+      await d.shot('23g-kazino-okno', false)
+      await d.click('Отмена')
+      await d.waitFor('.casino-board.open', 9000) // отсчёт пошёл дальше
+      await roundRecorded(d)
+      await askFinish(d, 'Закончить')
+      await d.click('Не сохранять')
+      await d.waitText('1 раунд, 4 участника')
+      await sleep(700)
+      await choicesFit(d, 'Стереть казино', '.finish-buttons')
+      await noSideScroll(d, POP)
+      await d.shot('23h-kazino-steret', false)
+      await d.click('Стереть')
+      await d.waitText('Как в прошлый раз')
+      expect('игры', await games(d), 'удалена')
+      // Следующая проба — одним касанием; раундов нет — второго шага нет
+      await sameAsLast(d)
+      expect('игры', await games(d), 'открыта, удалена')
+      await askFinish(d, 'Закончить')
+      await d.click('Не сохранять')
+      await d.waitText('Как в прошлый раз')
+      expect('игры', await games(d), 'удалена, удалена')
+      await sameAsLast(d)
+      await d.click('Раздать')
+      await roundRecorded(d)
+      await askFinish(d, 'Закончить')
+      await d.click('Записать')
+      await d.waitText('Открыть снова')
+      expect('игры', await games(d), 'закрыта, удалена, удалена')
+      // Окно открыто, а игру тем временем удалили на другом устройстве
+      await d.goto('#/poker')
+      await d.waitText('Как в прошлый раз')
+      await sameAsLast(d)
+      await askFinish(d, 'Закончить')
+      await d.eval(`new Promise((resolve, reject) => {
+        const open = indexedDB.open('magic_fishki')
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const tx = open.result.transaction('games', 'readwrite')
+          const all = tx.objectStore('games').getAll()
+          all.onsuccess = () => {
+            for (const g of all.result) if (!g.deleted && !g.closed) tx.objectStore('games').put({ id: g.id, updatedAt: new Date().toISOString(), deleted: true })
+          }
+          tx.oncomplete = () => (open.result.close(), resolve(true))
+        }
+      })`)
+      await d.click('Записать')
+      await d.waitText('Игра не найдена')
+      expect('игры', await games(d), 'закрыта, удалена, удалена, удалена')
+    })
+  }
+  const small: Size = { name: '320', width: 320, height: 640 }
+  const s = await Device.open(cdp, small)
+  await themeOnly(s)
+  await screen('Казино: шапка', small, async () => {
+    await newGame(s)
+    await noSideScroll(s, '.bar')
+    await s.shot('23f-kazino-shapka', false)
+  })
 }
 
 // npm run shots -- otoiti (#323): «Отойти» по правилам румов, карточка «Мои фишки» в комнате. Кэш: я (Борис) отметил
@@ -8454,6 +8635,7 @@ async function main(): Promise<void> {
     const onlyLateReg = process.argv.includes('pozdnyaya') // npm run shots -- pozdnyaya: поздняя регистрация турнира (#312)
     const onlyClosed = process.argv.includes('zakryt') // npm run shots -- zakryt: «Стол закрыт» (#313)
     const onlyFinish = process.argv.includes('konec') // npm run shots -- konec: «Закончить игру» без записи (#465)
+    const onlyFinishOwn = process.argv.includes('konec-svoi') // npm run shots -- konec-svoi: то же у ботов и казино (#466)
     const onlySeated = process.argv.includes('sidim') // npm run shots -- sidim: «Стол: я внизу / как сидим» (#315)
     const onlyShuffle = process.argv.includes('peremeshat') // npm run shots -- peremeshat: «Перемешать места» (#316)
     const onlySitOut = process.argv.includes('otoiti') // npm run shots -- otoiti: «Отойти» по правилам румов (#323)
@@ -8519,6 +8701,7 @@ async function main(): Promise<void> {
       onlySeated ||
       onlyClosed ||
       onlyFinish ||
+      onlyFinishOwn ||
       onlyLateReg ||
       onlyAvatars ||
       onlyRunout ||
@@ -8578,6 +8761,7 @@ async function main(): Promise<void> {
     if (onlySeated) await seatedOnly(cdp)
     if (onlyClosed) await closedOnly(cdp)
     if (onlyFinish) await finishOnly(cdp)
+    if (onlyFinishOwn) await finishOwnOnly(cdp)
     if (onlyLateReg) for (const size of SIZES) await lateRegStep(cdp, size)
     if (onlyAvatars) await avatarsOnly(cdp)
     if (onlyRunout) await runoutOnly(cdp)
@@ -8626,6 +8810,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await muckOnly(cdp)
     if (!onlyTable && !uchet && !part) await closedOnly(cdp)
     if (!onlyTable && !uchet && !part) await finishOnly(cdp)
+    if (!onlyTable && !uchet && !part) await finishOwnOnly(cdp)
     if (!onlyTable && !uchet && !part) await seatedOnly(cdp)
     if (!onlyTable && !uchet && !part) await shuffleOnly(cdp)
     if (!onlyTable && !uchet && !part) await sitOutOnly(cdp)
