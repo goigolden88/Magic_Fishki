@@ -16,8 +16,11 @@ export type TableGameInput = {
 // Ушедший до #60 — в журнале без имени
 export const LEFT_NAME = 'Ушёл со стола'
 
-export function gameFromTable(table: TableState, input: TableGameInput, makeId: () => string): Game {
-  const id = makeId()
+// Участники и записи стола — одни для игры в истории (gameFromTable) и таблицы «Комната закрыта» (finalStacks).
+// stacks — последний стек участника (id — в players): сначала ушедшие, по порядку ухода, затем сидящие, по местам
+type TableLedger = { players: Player[]; entries: Entry[]; stacks: Map<string, number>; seatedIds: Set<string> }
+
+function tableLedger(table: TableState, now: string, makeId: () => string): TableLedger {
   // Кто это за столом: сидящие — из стола, ушедшие — из записи ухода
   const info = new Map<string, { name: string; regularId: string | null }>()
   for (const e of table.chipLog) {
@@ -49,6 +52,15 @@ export function gameFromTable(table: TableState, input: TableGameInput, makeId: 
     if (chips > 0) entries.push({ id: makeId(), playerId: player.id, kind, chips, at })
   }
 
+  const stacks = new Map<string, number>()
+  const seatedIds = new Set<string>()
+  function setStack(tableId: string, chips: number): string {
+    const { id } = playerOf(tableId)
+    stacks.delete(id) // вернувшийся — на своё новое место в порядке
+    stacks.set(id, chips)
+    return id
+  }
+
   // Раздача не доиграна — она отменяется: у сидящих стек до неё (players[].chips),
   // ушедшим из неё возвращается поставленное
   const hand = table.hand
@@ -62,14 +74,47 @@ export function gameFromTable(table: TableState, input: TableGameInput, makeId: 
     else if (e.kind === 'leave') {
       const refund = seated.has(e.playerId) ? 0 : (inHand.get(e.playerId) ?? 0)
       add(e.playerId, 'cashout', e.chips + refund, at)
+      setStack(e.playerId, e.chips + refund)
     }
   }
   // Докуп, одобренный во время раздачи, ещё не в стеке — он тоже игрока
-  for (const r of table.approvedRebuys) add(r.playerId, 'rebuy', r.amount, input.now)
+  for (const r of table.approvedRebuys) add(r.playerId, 'rebuy', r.amount, now)
   for (const p of [...table.players].sort((a, b) => a.seat - b.seat)) {
     const pending = table.approvedRebuys.filter((r) => r.playerId === p.id).reduce((sum, r) => sum + r.amount, 0)
-    add(p.id, 'cashout', p.chips + pending, input.now)
+    add(p.id, 'cashout', p.chips + pending, now)
+    seatedIds.add(setStack(p.id, p.chips + pending))
   }
+  return { players, entries, stacks, seatedIds }
+}
+
+export type FinalStack = {
+  name: string
+  chips: number // стек сейчас, у ушедшего — с каким ушёл
+  buyIn: number // все закупы и докупы, и до возвращения за стол
+  diff: number // всё выведенное − buyIn
+  left: boolean // ушёл или убран раньше конца
+}
+
+// Конец кэш-игры на экране: сидящие — по местам, ниже — ушедшие раньше. Участники те же, что в записанной игре, поэтому
+// и сумма разниц та же: ноль, если ведущий не правил стеки
+export function finalStacks(table: TableState): FinalStack[] {
+  let n = 0
+  const { players, entries, stacks, seatedIds } = tableLedger(table, '', () => String(++n))
+  const totals = new Map(playerTotals(players, entries, 1).map((t) => [t.playerId, t]))
+  const names = new Map(players.map((p) => [p.id, p.name]))
+  const rows = [...stacks].map(([id, chips]) => ({
+    name: names.get(id) ?? LEFT_NAME,
+    chips,
+    buyIn: totals.get(id)?.chipsIn ?? 0,
+    diff: totals.get(id)?.chips ?? 0,
+    left: !seatedIds.has(id),
+  }))
+  return [...rows.filter((r) => !r.left), ...rows.filter((r) => r.left)]
+}
+
+export function gameFromTable(table: TableState, input: TableGameInput, makeId: () => string): Game {
+  const id = makeId()
+  const { players, entries } = tableLedger(table, input.now, makeId)
 
   // Сошлось — игра закрыта и сразу в статистике; не сошлось — открыта, чтобы поправить
   const closed = balance(playerTotals(players, entries, input.rate)).ok

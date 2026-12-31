@@ -1508,10 +1508,3 @@ function betText(e: HandLogEntry, bb: number | null, re: boolean, completes: boo
       return `олл-ин до ${to}`
   }
 }
-
-// Конец игры: стек, закуп и разница у каждого, кто остался за столом
-export function finalStacks(table: TableState): { name: string; chips: number; buyIn: number; diff: number }[] {
-  return [...table.players]
-    .sort((a, b) => a.seat - b.seat)
-    .map((p) => ({ name: p.name, chips: p.chips, buyIn: p.buyIn, diff: p.chips - p.buyIn }))
-}
