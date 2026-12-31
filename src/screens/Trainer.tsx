@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import type { Card } from '../poker/cards'
 import type { Street } from '../poker/hand'
 import { deckOf, suitClass } from '../calc/pokerLook'
@@ -108,7 +108,11 @@ export function TrainerScreen({ start = null }: { start?: TrainerStart | null })
   // Итог: причина входа, причина счёта или доли; пока считает — прошлый итог приглушён, если сторон столько же
   const reason = 'reason' in input ? input.reason : odds.result && !odds.result.ok && !odds.counting ? odds.result.reason : null
   const shown = !reason && odds.result?.ok && odds.result.sides.length === sides.length ? odds.result : null
-  const status = reason ?? (odds.counting ? 'Считаем…' : shown ? runsText(shown, board.length) : '')
+  const now = { text: reason ?? (odds.counting ? 'Считаем…' : shown ? runsText(shown, board.length) : ''), warn: reason !== null }
+  // Пока палец красит сетку (#470), строка над сторонами стоит прежняя: причина бывает в две строки, «Считаем…» — в одну,
+  // и сетка уехала бы из-под пальца
+  const [held, setHeld] = useState<typeof now | null>(null)
+  const status = held ?? now
 
   return (
     <main className="screen trainer">
@@ -173,8 +177,8 @@ export function TrainerScreen({ start = null }: { start?: TrainerStart | null })
         {open === 'board' && <Deck picked={board} taken={takenCards(sides, board, 'board')} onPick={pickBoard} />}
       </section>
 
-      <p className={reason ? 'warn trainer-status' : 'muted trainer-status'} role="status">
-        {status}
+      <p className={status.warn ? 'warn trainer-status' : 'muted trainer-status'} role="status">
+        {status.text}
       </p>
 
       <div className="trainer-sides">
@@ -190,12 +194,11 @@ export function TrainerScreen({ start = null }: { start?: TrainerStart | null })
                   </button>
                 )}
               </div>
-              {!reason && (
-                <div className={odds.counting ? 'side-result counting' : 'side-result'}>
-                  <p className="side-share">{share ? shareText(share.share) : '—'}</p>
-                  <p className="side-wintie">{share ? winTieText(share.win, share.tie) : ' '}</p>
-                </div>
-              )}
+              {/* Место под итог — всегда, и когда считать нечего (#470): появись он с первой клеткой — сетка уехала бы */}
+              <div className={odds.counting ? 'side-result counting' : 'side-result'}>
+                <p className="side-share">{share ? shareText(share.share) : '—'}</p>
+                <p className="side-wintie">{share ? winTieText(share.win, share.tie) : ' '}</p>
+              </div>
               <div className="row">
                 {(['hand', 'range'] as SideMode[]).map((mode) => (
                   <button
@@ -228,7 +231,7 @@ export function TrainerScreen({ start = null }: { start?: TrainerStart | null })
                   {open === side.id && <Deck picked={side.cards} taken={takenCards(sides, board, i)} onPick={(c) => pickHand(side, c)} />}
                 </>
               ) : (
-                <RangeEditor side={side} onChange={(make) => change(side.id, make)} />
+                <RangeEditor side={side} onChange={(make) => change(side.id, make)} onStroke={(on) => setHeld(on ? now : null)} />
               )}
             </section>
           )
@@ -283,11 +286,23 @@ function Deck({ picked, taken, onPick }: { picked: Card[]; taken: Set<Card>; onP
   )
 }
 
+// Шаг по отрезку между двумя точками мазка, px: меньше клетки (20 px на 320) — быстрый палец клеток не перескочит
+const STROKE_STEP = 8
+
+type RangeEditorProps = {
+  side: Side
+  onChange: (make: (s: Side) => Side) => void
+  onStroke: (on: boolean) => void // палец лёг на сетку — true, убран — false
+}
+
 // Диапазон: вес касания, сетка 13 × 13 (касание и проведение пальцем ставят вес), размер, текст и «Очистить»
-function RangeEditor({ side, onChange }: { side: Side; onChange: (make: (s: Side) => Side) => void }) {
+function RangeEditor({ side, onChange, onStroke }: RangeEditorProps) {
   const grid = useRef<HTMLDivElement>(null)
   const drag = useRef<number | null>(null) // палец или мышь, что красит
-  const last = useRef(-1) // клетка, покрашенная последней в этом проведении
+  const last = useRef({ cell: -1, x: 0, y: 0 }) // клетка, покрашенная последней в этом проведении, и точка пальца
+
+  // Сетку убрали под пальцем (сторону сменили на «Руку») — мазок окончен
+  useEffect(() => () => onStroke(false), [])
 
   // Правка сетки — новый текст; ошибки текста больше нет
   const paint = (cell: number) =>
@@ -310,21 +325,31 @@ function RangeEditor({ side, onChange }: { side: Side; onChange: (make: (s: Side
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
     drag.current = e.pointerId
-    last.current = cell
+    last.current = { cell, x: e.clientX, y: e.clientY }
+    onStroke(true)
     paint(cell)
   }
 
+  // Все клетки от прошлой точки пальца до новой: браузер сообщает точки реже, чем палец проходит клетки
   function move(e: ReactPointerEvent<HTMLDivElement>) {
     if (drag.current !== e.pointerId) return
-    const cell = cellAt(e.clientX, e.clientY)
-    if (cell < 0 || cell === last.current) return
-    last.current = cell
-    paint(cell)
+    const from = last.current
+    const [dx, dy] = [e.clientX - from.x, e.clientY - from.y]
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / STROKE_STEP))
+    let painted = from.cell
+    for (let k = 1; k <= steps; k++) {
+      const cell = cellAt(from.x + (dx * k) / steps, from.y + (dy * k) / steps)
+      if (cell < 0 || cell === painted) continue
+      painted = cell
+      paint(cell)
+    }
+    last.current = { cell: painted, x: e.clientX, y: e.clientY }
   }
 
   const stop = () => {
+    if (drag.current === null) return
     drag.current = null
-    last.current = -1
+    onStroke(false)
   }
 
   // Ввод текста — сетка; не разобрать — сетка прежняя, ошибка строкой

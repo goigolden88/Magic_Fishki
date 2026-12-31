@@ -78,6 +78,8 @@
 // «Закончить игру» без записи (#465): окно ведущего, второй шаг, экран ведущего и гостя после стирания (23…), на 390 и
 // 1366, с замером и проверкой, что копия раздач стёрта; npm run shots -- konec. То же против ботов и на казино-столе (#466) — npm run shots -- konec-svoi.
 // Двое с одинаковым именем в казино (#469): раунд со стола и «Добавить раунд» (04l, 04m), на 390 и 1366; npm run shots -- tezki.
+// Мазок пальцем по пустой сетке диапазона (#470): до и после (02i, 02j) на 360 × 740, замер на 320, 360 и 390; npm run shots --
+// mazok. «Комната закрыта» со всеми, кто играл (25a), на 390 и 1366; npm run shots -- itog. Вместе — npm run shots -- mazok itog
 // Chrome — google-chrome, google-chrome-stable или chromium; свой путь — переменная CHROME
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -456,6 +458,11 @@ class Device {
     for (const type of ['mousePressed', 'mouseReleased']) {
       await this.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, this.session)
     }
+  }
+
+  // Палец на экране (#470): лёг, прошёл в точку, убран (без точки)
+  async finger(type: 'touchStart' | 'touchMove' | 'touchEnd', point?: { x: number; y: number }): Promise<void> {
+    await this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] }, this.session)
   }
 
   // Настоящая клавиша (#458): цифра или Enter — с фокусом там, где он на странице
@@ -1274,6 +1281,103 @@ async function trainerOnly(cdp: Cdp): Promise<void> {
       await pickTheme(t, other)
       await trainerStep(t)
     }
+  }
+}
+
+// npm run shots -- mazok (#470): у стороны 1 карты есть, у стороны 2 — пустая сетка; один мазок пальцем по ряду — до (02i) и
+// после (02j). Замер на 320, 360 и 390: пока палец на сетке, она не сдвинулась; покрашены все 13 клеток ряда — и когда
+// палец прошёл его в три точки. Второй случай — первая клетка без возможных рук: причина над сторонами в две строки
+async function strokeOnly(cdp: Cdp): Promise<void> {
+  const bad: string[] = []
+  for (const size of NARROW_SIZES) {
+    console.log(`Мазок по сетке, ${size.width} × ${size.height}`)
+    for (const [name, hash, row, quick] of [
+      ['медленный', '#/poker/trainer?side=KhQh&side=', 4, false],
+      ['быстрый', '#/poker/trainer?side=KhQh&side=', 4, true],
+      ['первая клетка без рук', '#/poker/trainer?side=AhAd&side=&board=As7h9d', 0, false],
+    ] as const) {
+      const d = await Device.open(cdp, size)
+      await themeOnly(d)
+      await screen(`Тренажёр: мазок ${name}`, size, async () => {
+        await d.goto(hash)
+        await d.waitText('Сторона 2: пустой диапазон')
+        await d.eval(`(document.querySelector('.range-grid').scrollIntoView({ block: 'center' }), true)`)
+        await d.eval('document.fonts.ready.then(() => true)')
+        await sleep(400)
+        const top = () => d.eval<number>(`document.querySelector('.range-grid').getBoundingClientRect().top`)
+        const cells = await d.eval<{ x: number; y: number }[]>(`[...document.querySelectorAll('.range-cell')].slice(${row * 13}, ${row * 13 + 13}).map((c) => {
+          const r = c.getBoundingClientRect()
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+        })`)
+        const shoot = name === 'медленный' && size.width === 360
+        if (shoot) await d.shot('02i-mazok-do', false)
+        const before = await top()
+        // Первая клетка — и пауза: счёт прошёл, проценты уже есть
+        await d.finger('touchStart', cells[0])
+        await sleep(900)
+        const first = await top()
+        const rest = quick ? [cells[6], cells[12]] : cells.slice(1)
+        for (const point of rest) {
+          await d.finger('touchMove', point)
+          await sleep(60)
+        }
+        await sleep(600)
+        const last = await top()
+        await d.finger('touchEnd')
+        await sleep(600)
+        const painted = await d.eval<string[]>(`[...document.querySelectorAll('.range-cell.on')].map((c) => c.innerText)`)
+        const want = await d.eval<string[]>(`[...document.querySelectorAll('.range-cell')].slice(${row * 13}, ${row * 13 + 13}).map((c) => c.innerText)`)
+        const where = `${size.width} px, мазок ${name}`
+        if (first !== before || last !== before) bad.push(`${where}: сетка сдвинулась — ${before} → ${first} → ${last}`)
+        if (painted.join() !== want.join()) bad.push(`${where}: покрашены ${painted.join(', ')}, а не ${want.join(', ')}`)
+        await waitGone(d, 'Считаем…')
+        await d.waitText('победа')
+        if (shoot) await d.shot('02j-mazok-posle', false)
+        await noSideScroll(d, '.trainer-sides')
+      })
+    }
+  }
+  if (bad.length > 0) throw new Error(`мазок по сетке:\n${bad.join('\n')}`)
+}
+
+// npm run shots -- itog (#470): «Комната закрыта» у гостя — Дина (я), Жора и убранная Ева внизу с «ушёл раньше»; сумма разниц —
+// ноль (25a), на 390 и 1366, замер — ещё на 320 и 360
+async function closedTotalsOnly(cdp: Cdp): Promise<void> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const { PROTOCOL_VERSION, FINISHED } = await load('protocol.ts')
+  const now = Date.now()
+  const created = table.createTable('me', 'Дина', { sb: 5, bb: 10, startingStack: 1000, maxSeats: 6, cards: 'phones', autoStart: 'off' }, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  send('eva', { type: 'sit', name: 'Ева' })
+  send('zhora', { type: 'sit', name: 'Жора' })
+  send('me', { type: 'start' }, rules.deckFor(rules.HOLDEM_GAME))
+  while (state.hand) send(state.hand.seats[state.hand.toAct].id, { type: 'act', action: { type: 'fold' } })
+  send('me', { type: 'remove', playerId: 'eva' })
+  send('me', { type: 'passHost', to: 'zhora' })
+  for (const size of SIZES.slice(0, 2)) {
+    console.log(`«Комната закрыта», ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Комната закрыта: итог со всеми', size, async () => {
+      await openRoom(d, table.viewFor(state, 'me'))
+      await d.waitText('Поделиться')
+      await d.eval(`(window.__end(${JSON.stringify(FINISHED)}), true)`)
+      await d.waitText('Комната закрыта')
+      const rows = await d.eval<string[]>(`[...document.querySelectorAll('.totals tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`)
+      const want = ['Дина 1 000 0', 'Жора 1 005 +5', 'Ева ушёл раньше 995 −5']
+      if (rows.join('|') !== want.join('|')) throw new Error(`в таблице ${JSON.stringify(rows)}`)
+      await noSideScroll(d, '.totals')
+      await d.shot('25a-komnata-zakryta', false)
+    })
   }
 }
 
@@ -4768,6 +4872,7 @@ function fakeRoomSocket(table: unknown, hands: unknown[] = []): void {
         reply({ type: 'ended', table, reason: 'Ведущий закончил игру без записи', erased: startedAt })
       }
       if (msg.type === 'join') w.__erase = erase
+      if (msg.type === 'join') w.__end = (reason: string) => reply({ type: 'ended', table, reason })
       if (msg.type === 'finish') {
         finishes.push(msg)
         if ((msg as { erase?: boolean }).erase && !w.__silent) erase()
@@ -8899,7 +9004,11 @@ async function main(): Promise<void> {
     const onlyFound = process.argv.includes('naiti') // npm run shots -- naiti: «Найти в играх» (#454)
     const onlyVideo = process.argv.includes('video') // npm run shots -- video: «Видеопокер» (#458)
     const onlyNarrow = process.argv.includes('uzkiy') // npm run shots -- uzkiy: стол и казино на узком телефоне (#467)
+    const onlyStroke = process.argv.includes('mazok') // npm run shots -- mazok: мазок по сетке диапазона (#470)
+    const onlyTotals = process.argv.includes('itog') // npm run shots -- itog: «Комната закрыта» со всеми, кто играл (#470)
     const part =
+      onlyStroke ||
+      onlyTotals ||
       onlyNarrow ||
       onlyVideo ||
       onlyFound ||
@@ -8962,6 +9071,8 @@ async function main(): Promise<void> {
       onlyStraddle ||
       onlyOwnGames
     if (onlyNarrow) await narrowOnly(cdp)
+    if (onlyStroke) await strokeOnly(cdp)
+    if (onlyTotals) await closedTotalsOnly(cdp)
     if (onlyVideo) await videoOnly(cdp)
     if (onlyProgram) await programOnly(cdp)
     if (onlyProgramSet) await programSetOnly(cdp)
@@ -9044,6 +9155,8 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await muckOnly(cdp)
     if (!onlyTable && !uchet && !part) await closedOnly(cdp)
     if (!onlyTable && !uchet && !part) await narrowOnly(cdp)
+    if (!onlyTable && !uchet && !part) await strokeOnly(cdp)
+    if (!onlyTable && !uchet && !part) await closedTotalsOnly(cdp)
     if (!onlyTable && !uchet && !part) await finishOnly(cdp)
     if (!onlyTable && !uchet && !part) await finishOwnOnly(cdp)
     if (!onlyTable && !uchet && !part) await seatedOnly(cdp)

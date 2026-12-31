@@ -6,6 +6,7 @@ import type { ClientBody } from '../poker/protocol'
 import { hiddenOf, HOST_TAKEOVER_MS, onTime, viewFor, type TableState } from '../poker/table'
 import type { SavedHand } from './evenings'
 import { stackText } from './format'
+import { finalStacks } from './pokerGame'
 import { deckFor, HOLDEM_GAME } from '../poker/game'
 import { ownGameDef, type OwnGame } from '../poker/ownGame'
 import { DEFAULT_TOURNAMENT } from '../poker/tournament'
@@ -14,7 +15,6 @@ import {
   cardFace,
   dayTimeText,
   defaultWinners,
-  finalStacks,
   historyHandView,
   historyList,
   lastHandLine,
@@ -674,9 +674,9 @@ describe('экран стола', () => {
     // Банк 10: неуравненные 5 из большого блайнда вернулись P2 до банка
     expect(lastHandWins(s)).toEqual([{ name: 'P2', amount: 10 }])
     expect(finalStacks(s)).toEqual([
-      { name: 'P0', chips: 1000, buyIn: 1000, diff: 0 },
-      { name: 'P1', chips: 995, buyIn: 1000, diff: -5 },
-      { name: 'P2', chips: 1005, buyIn: 1000, diff: 5 },
+      { name: 'P0', chips: 1000, buyIn: 1000, diff: 0, left: false },
+      { name: 'P1', chips: 995, buyIn: 1000, diff: -5, left: false },
+      { name: 'P2', chips: 1005, buyIn: 1000, diff: 5, left: false },
     ])
     // Между раздачами кнопка — у места прошлой раздачи
     expect(tableView(s, 'p0', 0).seats.map((x) => x.button)).toEqual([true, false, false])

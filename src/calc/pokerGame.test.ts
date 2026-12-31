@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { Game } from '../model'
 import { allin, award, call, fold, newTable, play, raise, start, type Step } from '../poker/testing'
 import type { ClientBody } from '../poker/protocol'
-import { createTable, type TableState } from '../poker/table'
+import { createTable, viewFor, type TableState } from '../poker/table'
 import { DEFAULT_TOURNAMENT } from '../poker/tournament'
-import { gameFromTable, gameFromTournament, LEFT_NAME, tournamentResults } from './pokerGame'
+import { finalStacks, gameFromTable, gameFromTournament, LEFT_NAME, tournamentResults } from './pokerGame'
 import { balance, playerTotals } from './totals'
 import { transfers } from './transfers'
 
@@ -192,6 +192,63 @@ describe('итог стола → игра в историю', () => {
     const copy = structuredClone(s)
     toGame(s)
     expect(s).toEqual(copy)
+  })
+})
+
+describe('таблица «Комната закрыта» (#470): все, кто играл', () => {
+  const show = (s: TableState) => finalStacks(s).map((r) => [r.name, r.chips, r.diff, r.left])
+  const sum = (s: TableState) => finalStacks(s).reduce((all, r) => all + r.diff, 0)
+  const sit = (from: string, name: string, regularId?: string): Step => ({ from, msg: { type: 'sit', name, regularId } })
+  // Кнопка p0; p1 сбрасывает малый блайнд: P0 0, P1 −5, P2 +5
+  const oneHand = [start('p0'), fold('p0'), fold('p1'), award('p0', [['p2']])]
+
+  it('убранный — ниже оставшихся, «ушёл раньше»; сумма разниц — ноль', () => {
+    const s = play(newTable(['p0', 'p1', 'p2']), [...oneHand, remove('p0', 'p1')], false)
+    expect(show(s)).toEqual([
+      ['P0', 1000, 0, false],
+      ['P2', 1005, 5, false],
+      ['P1', 995, -5, true],
+    ])
+    expect(sum(s)).toBe(0)
+  })
+
+  it('вернувшийся под тем же номером — одной строкой: стек нынешний, разница — за весь вечер', () => {
+    const s = play(newTable(['p0', 'p1', 'p2']), [...oneHand, remove('p0', 'p1'), sit('p1', 'P1')], false)
+    expect(show(s)).toEqual([
+      ['P0', 1000, 0, false],
+      ['P1', 1000, -5, false],
+      ['P2', 1005, 5, false],
+    ])
+    expect(sum(s)).toBe(0)
+    // Ушёл снова — по-прежнему одна строка, внизу
+    const again = play(s, [remove('p0', 'p1')], false)
+    expect(show(again).map(([name, , diff, left]) => [name, diff, left])).toEqual([
+      ['P0', 0, false],
+      ['P2', 5, false],
+      ['P1', -5, true],
+    ])
+  })
+
+  it('раздача не доиграна: ушедшему из неё — поставленное назад, одобренный докуп — в стеке; сумма — ноль', () => {
+    const s = play(
+      newTable(['p0', 'p1', 'p2']),
+      [start('p0'), raise('p0', 30), fold('p1'), remove('p0', 'p1'), rebuy('p2', 300), approve('p0', 'p2')],
+      false,
+    )
+    expect(s.hand).not.toBeNull()
+    expect(show(s)).toEqual([
+      ['P0', 1000, 0, false],
+      ['P2', 1300, 0, false],
+      ['P1', 1000, 0, true],
+    ])
+  })
+
+  it('люди и разницы — те же, что в записанной игре, и у гостя, которому стол пришёл с сервера', () => {
+    const s = play(newTable(['p0', 'p1', 'p2']), [...oneHand, remove('p0', 'p1')], false)
+    const g = toGame(s)
+    const names = new Map(g.players.map((p) => [p.id, p.name]))
+    const inGame = totals(g).map((t) => [names.get(t.playerId), t.chips]).sort()
+    expect(finalStacks(viewFor(s, 'p2')).map((r) => [r.name, r.diff]).sort()).toEqual(inGame)
   })
 })
 

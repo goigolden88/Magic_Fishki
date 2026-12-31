@@ -44,7 +44,6 @@ import {
   BREAK_MORE_LABEL,
   cardFace,
   defaultWinners,
-  finalStacks,
   historyHandView,
   lastHandLine,
   lastHandRecord,
@@ -93,7 +92,7 @@ import { markPick, pickButton, pickReady, pickView, type PickView } from '../cal
 import { flipConfirm, flipView, type FlipView } from '../calc/pokerFlip'
 import type { StreetDealt } from '../calc/studStreets'
 import { runsText } from '../calc/quickRoom'
-import { gameFromTable, gameFromTournament } from '../calc/pokerGame'
+import { finalStacks, gameFromTable, gameFromTournament } from '../calc/pokerGame'
 import { deckOf, faceOf, lookClass, lookOf, suitClass } from '../calc/pokerLook'
 import { timeBankOf, timerSettings, turnSecondsOf } from '../calc/pokerTimer'
 import { levelText, prizesOf } from '../calc/tournamentForm'
@@ -3534,7 +3533,7 @@ export function AwardPanel(props: {
   )
 }
 
-// Конец стола: стек и итог против закупа у каждого, кто остался; турнир — места и призы
+// Конец стола: стек и итог против закупа у каждого, кто играл, ушедшие раньше — внизу (#470); турнир — места и призы
 export function FinalStacks({ table }: { table: TableState }) {
   if (table.settings.format === 'tournament') return <TournamentResults table={table} />
   const stacks = finalStacks(table)
@@ -3545,7 +3544,10 @@ export function FinalStacks({ table }: { table: TableState }) {
         <tbody>
           {stacks.map((s, i) => (
             <tr key={i}>
-              <td>{s.name}</td>
+              <td>
+                {s.name}
+                {s.left && <span className="muted left-note">ушёл раньше</span>}
+              </td>
               <td className="num">{formatNumber(s.chips)}</td>
               <td className={s.diff > 0 ? 'num plus' : s.diff < 0 ? 'num minus' : 'num'}>{formatChips(s.diff, true)}</td>
             </tr>
