@@ -7,6 +7,9 @@ export const WIDE_QUERY = '(min-width: 1024px)'
 // тот же запрос, что у @media стола в styles.css
 export const WIDE_TABLE_QUERY = '(min-width: 1024px) and (min-aspect-ratio: 1/1)'
 
+// Узкий телефон (#467): уже 390 px — тот же запрос, что у @media в styles.css
+export const NARROW_QUERY = '(max-width: 389.98px)'
+
 function matches(query: string): boolean {
   return typeof matchMedia === 'function' && matchMedia(query).matches
 }

@@ -49,7 +49,9 @@ import {
   type DealKind,
 } from '../calc/casinoDeal'
 import {
+  boardRoom,
   casinoLayout,
+  oddsFit,
   MAX_CASINO_SEATS,
   MIN_WIDTH,
   phoneSpace,
@@ -89,7 +91,7 @@ import { casinoBoardSpecial, casinoPreflop } from '../calc/specialHand'
 import { HandBurst } from './HandBurst'
 import { PlayingCard, PREFLOP_MS, reducedMotion, RIVER_MS } from './PokerRoom'
 import { hasOwnBack, loadCardAnim, loadMyLook } from './pokerStorage'
-import { useWide } from './useWide'
+import { NARROW_QUERY, useWide } from './useWide'
 
 const KINDS: DealKind[] = ['holdem', 'omaha']
 const KIND_NOTE: Record<DealKind, string> = {
@@ -914,6 +916,7 @@ function usePhoneSpace(): number {
 function Felt(props: { kind: DealKind; seats: SeatData[]; boards: BoardData[]; look: Look; fly?: Flight[] | null }) {
   const { kind, seats, boards, look, fly = null } = props
   const wide = useWide()
+  const narrow = useWide(NARROW_QUERY)
   const space = usePhoneSpace()
   const l = casinoLayout(
     kind,
@@ -955,7 +958,7 @@ function Felt(props: { kind: DealKind; seats: SeatData[]; boards: BoardData[]; l
                 <PlayingCard key={k} card={c} mark={b.open && c ? (b.win.includes(c) ? 'win' : 'dim') : undefined} />
               ))}
             </div>
-            {b.chances && <ChanceLine {...b.chances} />}
+            {b.chances && <ChanceLine {...b.chances} room={narrow ? boardRoom(l, space) : null} />}
             {b.burst && <HandBurst title={b.burst.title} sub={b.burst.sub} big ms={RIVER_MS} />}
             {/* Победитель — под картами; на широком окне (Р-60) — тоже, имя и рука переносятся */}
             <div className="casino-board-side">
@@ -1000,7 +1003,10 @@ function WinnerLine({ winner: w }: { winner: Winner }) {
 
 // Строка шансов стола (#137): одна строка подписи — имена сжимаются многоточием, проценты и «ещё N» — нет.
 // Кнопка (#142): касание раскрывает список столбиком — все ненулевые шансы, полные имена; ещё касание сворачивает
-function ChanceLine({ top, more, all, expanded, onToggle }: Chances) {
+// room — узкий телефон (#467): ширина строки, rem; имён — сколько входит целиком, остальные — в «ещё N»
+function ChanceLine({ top: named, more: rest, all, expanded, onToggle, room }: Chances & { room: number | null }) {
+  const top = room === null ? named : named.slice(0, oddsFit(named, rest, room))
+  const more = rest + named.length - top.length
   if (expanded)
     return (
       <button

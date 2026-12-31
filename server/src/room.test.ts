@@ -264,6 +264,12 @@ describe('комната', () => {
     expect([...r.storage.data.keys()]).toEqual(['erased'])
     expect(r.storage.alarmAt).toBe(now + ERASED_MS)
 
+    // Ответа не дождался и попросил ещё раз (#467): вечер тот же, отметка и её срок — прежние
+    await send(r, host, { type: 'finish', erase: true }, now + 11_000)
+    expect(host.last()).toMatchObject({ type: 'ended', reason: ERASED, erased: evening.startedAt })
+    expect([...r.storage.data.keys()]).toEqual(['erased'])
+    expect(r.storage.alarmAt).toBe(now + ERASED_MS)
+
     // Не был на связи — вернулся за 30 дней: то же, без стола
     const late = await connect(r)
     expect(late.sent).toEqual([{ v: PROTOCOL_VERSION, type: 'ended', table: null, reason: ERASED, erased: evening.startedAt }])

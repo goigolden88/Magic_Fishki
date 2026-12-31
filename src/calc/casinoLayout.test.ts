@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { maxTables, type DealKind } from './casinoDeal'
 import {
   boardCols,
+  boardRoom,
   casinoLayout,
   layoutBoxes,
   MAX_CASINO_SEATS,
@@ -10,6 +11,7 @@ import {
   NAME_FONT_MIN,
   nameEm,
   nameSeatWidth,
+  oddsFit,
   overlaps,
   PHONE_COLS,
   PHONE_FIT,
@@ -28,6 +30,35 @@ function every(): { kind: DealKind; n: number; m: number }[] {
     for (let n = 2; n <= MAX_CASINO_SEATS; n++) for (let m = 1; m <= maxTables(kind, n); m++) out.push({ kind, n, m })
   return out
 }
+
+describe('строка шансов на узком телефоне (#467)', () => {
+  const top = [
+    { name: 'Боря', percent: 42 },
+    { name: 'Аня', percent: 31 },
+    { name: 'Вика', percent: 15 },
+  ]
+  const PHONE_360 = 18.22 // 360 px без полей
+
+  it('четверо, столы по два в ряд: входит одно имя, остальные — в «ещё 3»', () => {
+    for (const space of [MIN_WIDTH, PHONE_360]) {
+      expect(oddsFit(top, 1, boardRoom(casinoLayout('holdem', 4, 5, false, space), space))).toBe(1)
+    }
+  })
+
+  it('стол один — шире, имён больше; двое на 360 px — оба', () => {
+    expect(oddsFit(top, 1, boardRoom(casinoLayout('holdem', 4, 1, false, PHONE_360), PHONE_360))).toBe(2)
+    const two = [
+      { name: 'Юля', percent: 55 },
+      { name: 'Аня', percent: 45 },
+    ]
+    expect(oddsFit(two, 0, boardRoom(casinoLayout('holdem', 2, 5, false, PHONE_360), PHONE_360))).toBe(2)
+  })
+
+  it('не входит и одно — всё равно одно; шансов нет — ноль', () => {
+    expect(oddsFit([{ name: 'Александра', percent: 100 }], 0, 1)).toBe(1)
+    expect(oddsFit([], 0, 8)).toBe(0)
+  })
+})
 
 describe('раскладка казино-стола', () => {
   it('холдем на 10 и омаха на пределе колоды — есть среди раскладок', () => {

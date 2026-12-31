@@ -5,6 +5,7 @@ import {
   betSide,
   betSlider,
   betStepChips,
+  boardsPlace,
   dockOf,
   MAX_RIGHT_Y,
   MY_SPOT_WIDE,
@@ -239,15 +240,35 @@ function overlap(a: Rect, b: Rect): boolean {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
+describe('несколько бордов в центре стола (#467)', () => {
+  const at = (o: Partial<Parameters<typeof boardsPlace>[0]> = {}) => boardsPlace({ height: 600, center: 150, base: 0.4, above: 85, below: 190, ...o })
+
+  it('места хватает — центр на своей доле, как без замера', () => {
+    expect(at()).toEqual({ top: null, min: 425, tight: false })
+  })
+
+  it('своё место мешает — центр выше, ровно до него; верхнее — ниже', () => {
+    expect(at({ height: 440 })).toEqual({ top: 175, min: 425, tight: false })
+    expect(at({ height: 440, base: 0.2 })).toEqual({ top: 160, min: 425, tight: false })
+  })
+
+  it('высоты не хватает — стол не ниже суммы, центр под верхним местом; стол вырос до неё — то же', () => {
+    expect(at({ height: 300 })).toEqual({ top: 160, min: 425, tight: true })
+    expect(at({ height: 425 })).toEqual({ top: 160, min: 425, tight: true })
+  })
+})
+
 describe('докрутка до моего места', () => {
   // Телефон, стол холдема с программой, раздача 5 идёт, ход не мой
   const at = (o: Partial<Parameters<typeof seatScroll>[0]> = {}) =>
-    seatScroll({ wide: false, stud: false, program: true, myTurn: false, stage: 'flop', handNumber: 5, scrolled: null, ...o })
+    seatScroll({ wide: false, stud: false, program: true, boards: false, myTurn: false, stage: 'flop', handNumber: 5, scrolled: null, ...o })
   const ended = { stage: null }
 
   it('мой ход — у стола с программой и у стада; чужой — нет', () => {
     expect(at({ myTurn: true })).toBe('turn')
     expect(at({ myTurn: true, program: false, stud: true })).toBe('turn')
+    expect(at({ myTurn: true, program: false, boards: true })).toBe('turn')
+    expect(at({ myTurn: true, program: false })).toBeNull()
     expect(at()).toBeNull()
     // Докрутка после прошлой раздачи ходу не мешает
     expect(at({ myTurn: true, scrolled: 4 })).toBe('turn')

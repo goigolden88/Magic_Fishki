@@ -2310,6 +2310,210 @@ async function boardsTable(game: { boards: number; players: number; stage: strin
   return JSON.stringify({ id: 'shots-boards', table: state, meId: 'me', level: 'amateur', open: false, showStyles: true, autoFinish: false, hudAll: false, history: [] })
 }
 
+// npm run shots -- uzkiy (#467): стол на узком телефоне, 360 × 740 и 320 × 640, и 390 × 844 для сравнения. Комната, холдем
+// с бордами, ривер, вторая раздача (строка «Прошлая …» есть): ждём хода (24a) и свой ход (24b), она же раскрыта; на
+// трёх, четырёх и девяти местах, 2–5 бордов — замер narrowFit. Шапка открытого (24a) и закрытого стола (24c) — и с самым широким кодом. Казино на
+// четверых: шансы (24d) и победитель (24e)
+const NARROW_SIZES: Size[] = [
+  { name: '360', width: 360, height: 740 },
+  { name: '320', width: 320, height: 640 },
+  { name: '390', width: 390, height: 844 },
+]
+const NARROW_TABLES = [
+  { boards: 5, players: 3, maxSeats: 9, shot: true },
+  { boards: 5, players: 4, maxSeats: 4 },
+  { boards: 5, players: 9, maxSeats: 9 },
+  { boards: 4, players: 5, maxSeats: 5 },
+  { boards: 3, players: 3, maxSeats: 9 },
+  { boards: 2, players: 2, maxSeats: 2 },
+]
+
+async function narrowOnly(cdp: Cdp): Promise<void> {
+  const bad: string[] = []
+  for (const size of NARROW_SIZES) {
+    console.log(`Узкий телефон, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    for (const game of NARROW_TABLES) {
+      for (const phase of ['wait', 'turn', 'ended'] as const) {
+        const name = `${game.boards} борда, мест ${game.maxSeats}, игроков ${game.players}, ${phase}`
+        await screen(`Узкий телефон: ${name}`, size, async () => {
+          await openRoom(d, await narrowTable(game, phase))
+          await d.waitFor(phase === 'ended' ? '.run-board' : '.game-boards')
+          await sleep(1600) // раздача долетела
+          if (game.shot) await d.shot(phase === 'wait' ? '24a-bordy-zhdem' : phase === 'turn' ? '24b-bordy-moy-hod' : '24b-bordy-itog', false)
+          bad.push(...(await narrowFit(d, game.boards)).map((line) => `${size.width} px, ${name}: ${line}`))
+          await d.eval(`(document.querySelector('.last-line-button').click(), true)`)
+          await sleep(300)
+          bad.push(...(await narrowFit(d, game.boards)).map((line) => `${size.width} px, ${name}, «Прошлая» раскрыта: ${line}`))
+        })
+      }
+    }
+    // 390 px — стол как был до #467, замер шапки и строк казино — только уже
+    if (size.width < 390) bad.push(...(await headFit(d)).map((line) => `${size.width} px, шапка: ${line}`))
+    await screen('Узкий телефон: стол закрыт', size, async () => {
+      await openRoom(d, await narrowTable({ boards: 5, players: 3, maxSeats: 9 }, 'wait', true))
+      await d.waitText('стол закрыт')
+      await sleep(1600)
+      await d.shot('24c-stol-zakryt', false)
+      if (size.width < 390) bad.push(...(await headFit(d)).map((line) => `${size.width} px, шапка закрытого: ${line}`))
+    })
+    await screen('Узкий телефон: казино', size, async () => {
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.click('В казино')
+      await d.waitText('Новая игра — только казино')
+      await d.click('Новая игра — только казино')
+      await d.waitFor('input[aria-label="Имя гостя"]')
+      for (const name of ['Дмитрий', 'Светлана', 'Вячеслав', 'Людмила']) {
+        await d.type('input[aria-label="Имя гостя"]', name)
+        await sleep(100)
+        await d.click('Добавить')
+        await sleep(100)
+      }
+      await d.click('Начать')
+      await d.waitText('участников 4')
+      await d.click('Раздать')
+      await d.waitFor('.odds-item')
+      await d.shot('24d-kazino-shansy', false)
+      if (size.width < 390) bad.push(...(await casinoLinesFit(d)).map((line) => `${size.width} px, казино: ${line}`))
+      await boardsGoing(d)
+      await d.waitFor('.win-name')
+      await d.shot('24e-kazino-pobeditel', false)
+      if (size.width < 390) bad.push(...(await casinoLinesFit(d)).map((line) => `${size.width} px, казино: ${line}`))
+    })
+  }
+  if (bad.length > 0) throw new Error(`узкий телефон:\n${bad.join('\n')}`)
+}
+
+// Ни место, ни подпись позиции, ни фишка дилера не на картах бордов и подписях «Б1»; «10♥» — внутри карты; прокрутки вбок нет;
+// в свой ход моё место — над панелью целиком
+async function narrowFit(d: Device, boards: number): Promise<string[]> {
+  const r = await d.eval<{ bad: string[]; note: string }>(`(() => {
+    const bad = []
+    const box = (el) => el.getBoundingClientRect()
+    const hit = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
+    const scroll = document.documentElement.scrollWidth - document.documentElement.clientWidth
+    if (scroll > 0) bad.push('прокрутка вбок на ' + scroll + ' px')
+    const rows = [...document.querySelectorAll('.game-board, .run-board')]
+    if (rows.length !== ${boards}) bad.push('бордов ' + rows.length + ', а не ${boards}')
+    const parts = [...document.querySelectorAll('.spots .seat, .spots .seat-pos, .spots .seat-dealer')]
+    rows.forEach((row, k) => {
+      for (const c of row.querySelectorAll('.playing-card, .board-tag')) for (const p of parts) {
+        if (hit(box(c), box(p))) bad.push((p.className.split(' ')[0]) + ' «' + p.innerText.split('\\n')[0] + '» на борде ' + (k + 1))
+      }
+    })
+    if (innerWidth < 390) for (const c of document.querySelectorAll('.game-board .playing-card')) {
+      const was = c.textContent
+      c.firstChild.nodeValue = '10♥'
+      const range = document.createRange()
+      range.selectNodeContents(c)
+      const w = box(range).width
+      if (w > box(c).width) bad.push('«10♥» шире карты: ' + w.toFixed(1) + ' из ' + box(c).width)
+      c.firstChild.nodeValue = was
+      break
+    }
+    const me = box(document.querySelector('.seat.me'))
+    const area = box(document.querySelector('.table-scroll'))
+    if (document.querySelector('.seat.me.to-act') && me.bottom > area.bottom + 0.5) bad.push('моё место под панелью на ' + Math.round(me.bottom - area.bottom) + ' px')
+    const felt = document.querySelector('.felt-box')
+    const center = document.querySelector('.felt-center')
+    return { bad: [...new Set(bad)], note: 'стол ' + Math.round(box(felt).height) + ' px (не ниже ' + felt.style.getPropertyValue('--boards-min') + '), видно ' + Math.round(area.height) + ', центр ' + (center.style.top || 'по стилю') }
+  })()`)
+  console.log(`  борды ${boards}, ${d.size.width}: ${r.note}`)
+  if (d.size.width < 390) return r.bad
+  if (r.bad.length > 0) console.log(`  не сбой, 390 px #467 не менял: ${r.bad.join('; ')}`)
+  return []
+}
+
+// Шапка стола (#467): код — целиком, и самый широкий; кнопки — не ниже 40 px, ничего не налезает и не за краем
+async function headFit(d: Device): Promise<string[]> {
+  return d.eval<string[]>(`(() => {
+    const bad = []
+    const title = document.querySelector('.bar-title')
+    const code = title.lastChild
+    const was = code.nodeValue
+    for (const text of [was, 'MWMWMW']) {
+      code.nodeValue = text
+      const range = document.createRange()
+      range.selectNode(code)
+      const c = range.getBoundingClientRect()
+      const link = document.querySelector('.bar-link').getBoundingClientRect()
+      const share = document.querySelector('.bar-button').getBoundingClientRect()
+      if (title.scrollWidth > title.clientWidth) bad.push('«' + text + '» обрезан: ' + title.scrollWidth + ' из ' + title.clientWidth)
+      if (c.left < link.right || c.right > share.left) bad.push('«' + text + '» налезает на кнопку')
+      if (share.right > innerWidth - 4 || link.left < 0) bad.push('«' + text + '»: кнопка за краем: ' + [link.width, c.width, share.width].map(Math.round).join(' + '))
+      if (Math.min(link.height, share.height) < 40) bad.push('кнопка ниже 40 px: ' + link.height + ', ' + share.height)
+      if (link.height > 60 || share.height > 60) bad.push('кнопка в две строки')
+    }
+    code.nodeValue = was
+    return bad
+  })()`)
+}
+
+// Казино (#467): части строки шансов не друг на друге и внутри стола; имя победителя до восьми букв — целиком
+async function casinoLinesFit(d: Device): Promise<string[]> {
+  return d.eval<string[]>(`(() => {
+    const bad = []
+    for (const line of document.querySelectorAll('.casino-odds')) {
+      const a = line.getBoundingClientRect()
+      const parts = [...line.querySelectorAll('.odds-name, .odds-pct, .odds-more')].map((el) => ({ text: el.innerText, box: el.getBoundingClientRect() }))
+      parts.forEach((p, i) => {
+        if (p.box.left < a.left - 0.5 || p.box.right > a.right + 0.5) bad.push('«' + p.text + '» вышло со стола')
+        if (parts[i + 1] && p.box.right > parts[i + 1].box.left + 0.5) bad.push('«' + p.text + '» на «' + parts[i + 1].text + '»')
+      })
+    }
+    for (const el of document.querySelectorAll('.win-name')) if (el.scrollWidth > el.clientWidth) bad.push('имя «' + el.innerText + '» обрезано')
+    for (const el of document.querySelectorAll('.casino-win-line')) if (el.scrollWidth > el.clientWidth) bad.push('строка победителя шире стола')
+    return bad
+  })()`)
+}
+
+// Комната холдема с boards бордами, вторая раздача, вид моего телефона: wait — ривер, ход соседа; turn — ривер, мой ход; ended — доиграна
+async function narrowTable(
+  game: { boards: number; players: number; maxSeats: number },
+  phase: 'wait' | 'turn' | 'ended',
+  closed = false,
+): Promise<unknown> {
+  const load = async (file: string) =>
+    (await runnerImport<Record<string, any>>(join(process.cwd(), 'src/poker', file), { configFile: false, logLevel: 'silent' })).module
+  const table = await load('table.ts')
+  const rules = await load('game.ts')
+  const own = await load('ownGame.ts')
+  const { PROTOCOL_VERSION } = await load('protocol.ts')
+  const now = Date.now()
+  const mine = { id: 'own-uzkiy', name: `2 карты, ${game.boards} бордов`, hole: 2, fromHand: 'any', deck: 52, order: 'standard', board: [3, 1, 1], limit: 'nolimit', boards: game.boards }
+  const settings = { sb: 5, bb: 10, startingStack: 1000, maxSeats: game.maxSeats, cards: 'phones', autoStart: 'off', publicHud: true, games: [mine], game: mine.id }
+  const created = table.createTable('me', 'Борис', settings, now)
+  if (!created.ok) throw new Error(created.error)
+  let state = created.state
+  const send = (from: string, body: Record<string, unknown>, deck?: string[]) => {
+    const r = table.handle(state, from, { v: PROTOCOL_VERSION, ...body }, now, deck)
+    if (!r.ok) throw new Error(`${from} ${String(body.type)}: ${r.error}`)
+    state = r.state
+  }
+  GUESTS.slice(0, game.players - 1).forEach((name, i) => send(`g${i}`, { type: 'sit', name }))
+  if (closed) send('me', { type: 'closeTable', closed: true })
+  let seed = 467 + game.boards
+  const bytes = (b: Uint8Array) => {
+    for (let i = 0; i < b.length; i++) b[i] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24
+    return b
+  }
+  const deck = () => rules.shuffle(rules.deckFor(own.ownGameDef(mine)), bytes)
+  const act = (action: Record<string, unknown>) => send(state.hand.seats[state.hand.toAct].id, { type: 'act', action })
+  send('me', { type: 'start' }, deck())
+  while (state.hand) act({ type: 'fold' })
+  send('me', { type: 'start' }, deck())
+  for (let i = 0; i < 100 && state.hand; i++) {
+    const { stage, seats, toAct, currentBet } = state.hand
+    const isMine = seats[toAct].id === 'me'
+    if (stage === 'river' && phase !== 'ended' && isMine === (phase === 'turn')) break
+    act({ type: seats[toAct].bet < currentBet ? 'call' : 'check' })
+  }
+  if ((state.hand === null) !== (phase === 'ended')) throw new Error(`раздача не дошла до «${phase}»`)
+  return table.viewFor(state, 'me')
+}
+
 // Итог раздачи хай/лоу (#227) без сервера — как у открытых карт (openCardsStep): стол собирают правила стола
 // и кладут в память «Против ботов». Омаха хай/лоу на троих, раздача доиграна чеками: хай — «Тройка, короли» у Бота
 // Север, лоу 7-4-3-2-A — у Бота Юг; под местами «Прошлой раздачи» — делёж банка. Между раздачами боты не ходят
@@ -2754,6 +2958,32 @@ async function finishOnly(cdp: Cdp): Promise<void> {
       const left = await saved(d)
       if (left.live !== 0 || left.marks !== 2) throw new Error(`раздач осталось ${left.live}, меток ${left.marks}`)
       await d.shot('23c-bez-zapisi-veduschiy', false)
+    })
+    // Сервер молчит (#467): 10 секунд — кнопки снова работают, со словами (23i); повторили, и пришёл запоздавший ответ
+    const q = await Device.open(cdp, size)
+    await themeOnly(q)
+    await screen('Комната: сервер не ответил на «Стереть»', size, async () => {
+      await enter(q, build('me'))
+      await q.eval(`(window.__silent = true)`)
+      await q.click('Закончить игру')
+      await sleep(700)
+      await q.click('Не сохранять')
+      await sleep(700)
+      await q.click('Стереть')
+      await sleep(1000)
+      const off = () => q.eval<boolean>(`[...document.querySelectorAll('.finish-buttons button')].find((b) => b.innerText.trim() === 'Стереть').disabled`)
+      if (!(await off())) throw new Error('ответа ещё ждём, а «Стереть» работает')
+      await q.waitText('Сервер не ответил — попробуйте ещё раз')
+      if (await off()) throw new Error('сервер не ответил, а «Стереть» неактивна')
+      await choicesFit(q, 'Сервер не ответил', '.finish-buttons')
+      await noSideScroll(q, POP)
+      await q.shot('23i-server-ne-otvetil', false)
+      await q.click('Стереть')
+      await sleep(300)
+      if ((await q.eval<number>(`window.__finish.length`)) !== 2) throw new Error('повторная просьба не ушла')
+      await q.eval(`(window.__erase(), true)`)
+      await q.waitText(erasedText)
+      if ((await saved(q)).live !== 0) throw new Error('запоздавший ответ раздачи не стёр')
     })
     const g = await Device.open(cdp, size)
     await themeOnly(g)
@@ -4498,7 +4728,8 @@ async function muckTable(mode: 'auto' | 'manual' = 'auto'): Promise<unknown> {
 // Соединение комнаты на странице вместо WebSocket: открывается сразу, на «join» — «welcome» и стол, на «history» —
 // hands (по умолчанию пусто). Ответы на паузе выбора карт (pickCards) копятся в window.__picks: на них стол молчит.
 // window.__push(стол) — прислать следующий вид стола (#422). Конец комнаты (#465): на «finish» с erase и на
-// window.__erase() — ответ истории и сразу «ended» с отметкой, как у сервера; присланные «finish» — в window.__finish
+// window.__erase() — ответ истории и сразу «ended» с отметкой, как у сервера; присланные «finish» — в window.__finish.
+// window.__silent (#467) — на «finish» молчать
 function fakeRoomSocket(table: unknown, hands: unknown[] = []): void {
   const w = window as unknown as Record<string, unknown>
   const picks: unknown[] = []
@@ -4539,7 +4770,7 @@ function fakeRoomSocket(table: unknown, hands: unknown[] = []): void {
       if (msg.type === 'join') w.__erase = erase
       if (msg.type === 'finish') {
         finishes.push(msg)
-        if ((msg as { erase?: boolean }).erase) erase()
+        if ((msg as { erase?: boolean }).erase && !w.__silent) erase()
       }
       if (msg.type === 'history') reply({ type: 'history', hands })
       if (msg.type === 'pickCards') picks.push(msg)
@@ -8667,7 +8898,9 @@ async function main(): Promise<void> {
     const onlyRegulars = process.argv.includes('postoyannye') // npm run shots -- postoyannye: «Постоянные игроки» (#453)
     const onlyFound = process.argv.includes('naiti') // npm run shots -- naiti: «Найти в играх» (#454)
     const onlyVideo = process.argv.includes('video') // npm run shots -- video: «Видеопокер» (#458)
+    const onlyNarrow = process.argv.includes('uzkiy') // npm run shots -- uzkiy: стол и казино на узком телефоне (#467)
     const part =
+      onlyNarrow ||
       onlyVideo ||
       onlyFound ||
       onlyRegulars ||
@@ -8728,6 +8961,7 @@ async function main(): Promise<void> {
       onlyOwnBack ||
       onlyStraddle ||
       onlyOwnGames
+    if (onlyNarrow) await narrowOnly(cdp)
     if (onlyVideo) await videoOnly(cdp)
     if (onlyProgram) await programOnly(cdp)
     if (onlyProgramSet) await programSetOnly(cdp)
@@ -8809,6 +9043,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await showOnly(cdp)
     if (!onlyTable && !uchet && !part) await muckOnly(cdp)
     if (!onlyTable && !uchet && !part) await closedOnly(cdp)
+    if (!onlyTable && !uchet && !part) await narrowOnly(cdp)
     if (!onlyTable && !uchet && !part) await finishOnly(cdp)
     if (!onlyTable && !uchet && !part) await finishOwnOnly(cdp)
     if (!onlyTable && !uchet && !part) await seatedOnly(cdp)
