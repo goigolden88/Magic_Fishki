@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry, EntryKind, Game, Player } from '../model'
-import { addRound, gameResult, newNames, parseRound } from './casino'
+import { addRound, gameResult, newNames, parseRound, sharedNames, unclearNames } from './casino'
 import { shareText } from './share'
 import { regularStats } from './stats'
 
@@ -121,6 +121,64 @@ describe('раунд в игре', () => {
     const game = makeGame(1, [])
     const next = addRound(game, parseRound('А 100\nА -100\nБ 50\nВ -50'), [], idMaker(), NOW)
     expect(next.casino![0].amounts.map((a) => a.kopecks)).toEqual([5000, -5000])
+  })
+})
+
+// Р-170 (#469): имя, которое носят двое, в строке не угадывается
+describe('тёзки в строке раунда', () => {
+  const game: Game = {
+    ...makeGame(1, []),
+    players: [
+      { id: 's1', name: 'Саша' },
+      { id: 'd', name: 'Дина' },
+      { id: 's2', name: 'Саша' },
+    ],
+  }
+  const SASHAS = { name: 'Саша', labels: ['Саша (1)', 'Саша (2)'] }
+
+  it('подписи — по порядку в игре; тёзок нет — подписей нет', () => {
+    expect(sharedNames(game.players)).toEqual([SASHAS])
+    expect(sharedNames(game.players.slice(0, 2))).toEqual([])
+  })
+
+  it('просто имя двоих — неясно, кто: раунд не добавить', () => {
+    for (const text of ['Дина +50\nСаша -50', 'Дина +50\nСаша -40\nСаша -10', 'Дина +50\nСаша -40\nСаша (2) -10']) {
+      const round = parseRound(text)
+      expect(unclearNames(round, game.players)).toEqual([SASHAS])
+      expect(newNames(round, game.players)).toEqual([])
+      expect(() => addRound(game, round, [], idMaker(), NOW)).toThrow('Саша')
+    }
+  })
+
+  it('по подписям — каждому своё: переводы 40 и 10 ₽, новых участников и имён нет', () => {
+    const round = parseRound('Дина +50\nСаша (1) -40\nСаша (2) -10')
+    expect(unclearNames(round, game.players)).toEqual([])
+    expect(newNames(round, game.players)).toEqual([])
+    const next = addRound(game, round, [], idMaker(), NOW)
+    expect(next.players).toEqual(game.players)
+    expect(next.casino![0].amounts).toEqual([
+      { playerId: 'd', kopecks: 5000 },
+      { playerId: 's1', kopecks: -4000 },
+      { playerId: 's2', kopecks: -1000 },
+    ])
+    expect(gameResult(next).transfers).toEqual([
+      { from: 's1', to: 'd', kopecks: 4000 },
+      { from: 's2', to: 'd', kopecks: 1000 },
+    ])
+  })
+
+  it('подпись занята чьим-то именем — номер пропускается', () => {
+    const players = [...game.players, { id: 'x', name: 'Саша (2)' }]
+    expect(sharedNames(players)).toEqual([{ name: 'Саша', labels: ['Саша (1)', 'Саша (3)'] }])
+    const next = addRound({ ...game, players }, parseRound('Саша (2) 10\nСаша (3) -10'), [], idMaker(), NOW)
+    expect(next.casino![0].amounts.map((a) => a.playerId)).toEqual(['x', 's2'])
+  })
+
+  it('имена без тёзок и новые — как раньше, и рядом с тёзками', () => {
+    const round = parseRound('Дина +50\nВера (2) -50')
+    expect(unclearNames(round, game.players)).toEqual([])
+    expect(newNames(round, game.players)).toEqual(['Вера (2)'])
+    expect(addRound(game, round, [], idMaker(), NOW).players.at(-1)).toEqual({ id: 'id1', name: 'Вера (2)' })
   })
 })
 

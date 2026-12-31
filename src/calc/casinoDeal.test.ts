@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bestHand, buildDeck, HOLDEM } from '../poker/cards'
 import type { Game } from '../model'
-import { addRound, gameResult, roundSum } from './casino'
+import { addAmounts, addRound, gameResult, parseRound, roundSum } from './casino'
 import {
   boardResult,
   cardsUsed,
@@ -10,10 +10,13 @@ import {
   maxTables,
   newDeal,
   roundShares,
-  sharesToRound,
+  shareAmounts,
   tableParts,
   type Deal,
+  type RoundShare,
 } from './casinoDeal'
+import { gameFromTable } from './pokerGame'
+import { newTable, play } from '../poker/testing'
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${i + 1}`)
 
@@ -158,19 +161,15 @@ describe('раунд в ноль', () => {
       entries: [],
       updatedAt: '2026-10-26T20:00:00.000Z',
     }
-    const names = new Map(game.players.map((p) => [p.id, p.name]))
-    const round = sharesToRound(roundShares(10_000, ['a', 'b', 'c'], [['a'], ['a'], ['b']]), names)
-    expect(round).toEqual({
-      amounts: [
-        { name: 'Эрик', kopecks: 10_000 },
-        { name: 'Артём', kopecks: 0 },
-        { name: 'Арман', kopecks: -10_000 },
-      ],
-      sum: 0,
-      bad: [],
-    })
+    const amounts = shareAmounts(roundShares(10_000, ['a', 'b', 'c'], [['a'], ['a'], ['b']]))
+    expect(amounts).toEqual([
+      { playerId: 'a', kopecks: 10_000 },
+      { playerId: 'b', kopecks: 0 },
+      { playerId: 'c', kopecks: -10_000 },
+    ])
     let k = 0
-    const won = addRound(game, round, [], () => `id${k++}`, '2026-10-26T21:00:00.000Z')
+    const won = addAmounts(game, amounts, () => `id${k++}`, '2026-10-26T21:00:00.000Z')
+    expect(won).toEqual(addRound(game, parseRound('Эрик 100\nАрман -100'), [], () => 'id0', '2026-10-26T21:00:00.000Z'))
     expect(won.players).toEqual(game.players)
     expect(won.casino).toHaveLength(1)
     expect(won.casino![0].amounts).toEqual([
@@ -179,5 +178,70 @@ describe('раунд в ноль', () => {
     ])
     expect(roundSum(won.casino![0])).toBe(0)
     expect(gameResult(won).casinoOk).toBe(true)
+  })
+})
+
+// #469: двое с одинаковым именем — раунд со стола пишется по участнику
+describe('тёзки за казино-столом', () => {
+  const NOW = '2026-12-31T21:00:00.000Z'
+  const share = (id: string, net: number): RoundShare => ({ id, won: 0, net })
+  const maker = () => {
+    let k = 0
+    return () => `n${k++}`
+  }
+  const record = (game: Game, shares: RoundShare[]) => addAmounts(game, shareAmounts(shares), maker(), NOW)
+
+  it('два гостя «Саша»: у каждого своя сумма, переводов два — 40 и 10 ₽, раунд в ноль', () => {
+    const game: Game = {
+      id: 'g',
+      name: 'Игра',
+      date: '2026-12-31',
+      rate: 1,
+      mode: 'casino',
+      players: [
+        { id: 's1', name: 'Саша' },
+        { id: 's2', name: 'Саша' },
+        { id: 'd', name: 'Дина' },
+      ],
+      entries: [],
+      updatedAt: NOW,
+    }
+    const next = record(game, [share('s1', -4000), share('s2', -1000), share('d', 5000)])
+    const result = gameResult(next)
+    expect(result.players.map((p) => [p.playerId, p.casino])).toEqual([
+      ['s1', -4000],
+      ['s2', -1000],
+      ['d', 5000],
+    ])
+    expect(result.transfers).toEqual([
+      { from: 's1', to: 'd', kopecks: 4000 },
+      { from: 's2', to: 'd', kopecks: 1000 },
+    ])
+    expect(roundSum(next.casino![0])).toBe(0)
+    expect(next.players).toEqual(game.players)
+  })
+
+  it('гостя убрали из-за стола комнаты, он вернулся — в игре два «Гены», у каждого свои деньги казино', () => {
+    const table = play(
+      newTable(['h', 'd']),
+      [
+        { from: 'g1', msg: { type: 'sit', name: 'Гена' } },
+        { from: 'h', msg: { type: 'remove', playerId: 'g1' } },
+        { from: 'g2', msg: { type: 'sit', name: 'Гена' } },
+      ],
+      true,
+    )
+    const game = gameFromTable(table, { name: 'Игра', date: '2026-12-31', rate: 1, now: NOW }, maker())
+    const genas = game.players.filter((p) => p.name === 'Гена').map((p) => p.id)
+    expect(genas).toHaveLength(2)
+    const host = game.players[0].id
+    const result = gameResult(record(game, [share(host, 5000), share(genas[0], -1000), share(genas[1], -4000)]))
+    expect(genas.map((id) => result.players.find((p) => p.playerId === id)!.casino)).toEqual([-1000, -4000])
+    expect(result.transfers).toEqual([
+      { from: genas[1], to: host, kopecks: 4000 },
+      { from: genas[0], to: host, kopecks: 1000 },
+    ])
+    // Участника нет в игре — раунд не пишется, а не теряет его деньги
+    expect(() => record(game, [share(host, 1000), share('чужой', -1000)])).toThrow('нет в игре')
   })
 })

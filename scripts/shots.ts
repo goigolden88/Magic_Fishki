@@ -77,6 +77,7 @@
 // 390 × 844, 740 × 360 (телефон лёжа), 1366 и 1920, с замером и настоящими клавишами; npm run shots -- video.
 // «Закончить игру» без записи (#465): окно ведущего, второй шаг, экран ведущего и гостя после стирания (23…), на 390 и
 // 1366, с замером и проверкой, что копия раздач стёрта; npm run shots -- konec.
+// Двое с одинаковым именем в казино (#469): раунд со стола и «Добавить раунд» (04l, 04m), на 390 и 1366; npm run shots -- tezki.
 // Chrome — google-chrome, google-chrome-stable или chromium; свой путь — переменная CHROME
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -6564,6 +6565,96 @@ async function lastLineTable(phase: 'between' | 'next'): Promise<string> {
   return JSON.stringify({ id: 'shots-proshlaya', table: state, meId: 'me', level: 'amateur', open: false, showStyles: true, autoFinish: false, hudAll: false, history: [] })
 }
 
+// npm run shots -- tezki: двое с одинаковым именем в казино (#469) — игра «только казино», двое Саш и Дина (второй Саша —
+// переименованный в базе гость: руками тёзку не добавить). Раунд со стола: у каждого в игре — его доля из «Итога раунда».
+// Затем «Добавить раунд»: просто «Саша» — кнопка неактивна и слова, как назвать (04l); с номерами — раунд добавлен,
+// переводов два: 40 и 10 (04m). Замер — noSideScroll
+async function namesakesOnly(cdp: Cdp): Promise<void> {
+  // Последняя игра базы: участники и доли раундов; rename — переименовать третьего участника
+  const lastGame = (rename = '') => `new Promise((resolve, reject) => {
+    const open = indexedDB.open('magic_fishki')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const store = open.result.transaction('games', 'readwrite').objectStore('games')
+      const all = store.getAll()
+      all.onsuccess = () => {
+        const game = all.result.at(-1)
+        const rename = ${JSON.stringify(rename)}
+        if (rename) {
+          game.players[2].name = rename
+          store.put(game)
+        }
+        store.transaction.oncomplete = () => {
+          open.result.close()
+          resolve(game.players.map((p) => (game.casino ?? []).flatMap((r) => r.amounts).filter((a) => a.playerId === p.id).reduce((s, a) => s + a.kopecks, 0)))
+        }
+      }
+    }
+  })`
+  for (const size of SIZES.slice(0, 2)) {
+    console.log(`Казино, тёзки, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await screen('Казино, тёзки: раунд со стола', size, async () => {
+      await themeOnly(d)
+      await d.goto('#/poker')
+      await d.waitText('Войти по ссылке')
+      await d.click('В казино')
+      await d.waitText('Новая игра — только казино')
+      await d.click('Новая игра — только казино')
+      await d.waitFor('input[aria-label="Имя гостя"]')
+      for (const name of ['Саша', 'Дина', 'Гость']) {
+        await d.type('input[aria-label="Имя гостя"]', name)
+        await sleep(100)
+        await d.click('Добавить')
+        await sleep(100)
+      }
+      await d.click('Начать')
+      await d.waitText('участников 3')
+      await d.eval(lastGame('Саша'))
+      await d.reload()
+      await d.waitText('участников 3')
+      await d.click('Раздать')
+      await roundRecorded(d)
+      const shown = await d.eval<number[]>(`[...document.querySelectorAll('.summary .totals.three tbody tr')].map((tr) =>
+        Math.round(Number(tr.lastElementChild.innerText.replace(/[^0-9,−-]/g, '').replace('−', '-').replace(',', '.')) * 100))`)
+      const written = await d.eval<number[]>(lastGame())
+      if (shown.length !== 3 || shown.join() !== written.join()) throw new Error(`на столе ${shown.join()}, а в игре ${written.join()}`)
+      console.log(`  раунд со стола, копеек: ${written.join(', ')} — как в «Итоге раунда»`)
+    })
+    await screen('Казино, тёзки: раунд строкой', size, async () => {
+      await d.click('В игру')
+      await d.waitText('Добавить раунд')
+      // Раунд со стола убран: дальше — числа задачи (все при своих — его и нет)
+      if (await d.eval<boolean>(`document.querySelector('button[aria-label="Удалить раунд"]') !== null`)) {
+        await d.eval(`(document.querySelector('button[aria-label="Удалить раунд"]').click(), true)`)
+        await sleep(200)
+        await d.click('Точно удалить раунд?')
+      }
+      await d.waitText('Раундов нет')
+      await d.click('Добавить раунд')
+      await d.type('textarea.round', 'Дина +50\nСаша -50')
+      await d.waitText('неясно, чьи это деньги')
+      const ready = () =>
+        d.eval<boolean>(`!([...document.querySelectorAll('.casino form button')].find((b) => b.innerText.trim() === 'Добавить раунд').disabled)`)
+      if (await ready()) throw new Error('просто «Саша» у двоих, а раунд можно добавить')
+      await noSideScroll(d, '.casino')
+      await d.shot('04l-kazino-tezki-neyasno')
+      await d.type('textarea.round', 'Дина +50\nСаша (1) -40\nСаша (2) -10')
+      await sleep(200)
+      if (!(await ready())) throw new Error('с номерами раунд не добавить')
+      await noSideScroll(d, '.casino')
+      await d.click('Добавить раунд')
+      await d.waitText('Казино сходится')
+      const written = await d.eval<number[]>(lastGame())
+      if (written.join() !== '-4000,5000,-1000') throw new Error(`записано ${written.join()}`)
+      const pays = await d.eval<string[]>(`[...document.querySelectorAll('.summary .transfers li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())`)
+      if (pays.join() !== 'Саша → Дина 40 ₽,Саша → Дина 10 ₽') throw new Error(`переводы: ${pays.join()}`)
+      await noSideScroll(d, '.casino')
+      await d.shot('04m-kazino-tezki-itog')
+    })
+  }
+}
+
 // npm run shots -- ruki: особые руки в казино (#296) — новая игра «только казино» с четырьмя гостями, холдем,
 // колода разложена заранее: у Ани тузы, у Бори туз-король пик, у Вики короли, на первом столе — роял-флеш Бори.
 // Сразу после раздачи — надписи у трёх мест (04h), открылся первый стол — крупно «Роял-флеш · Боря» на нём (04i)
@@ -8357,6 +8448,7 @@ async function main(): Promise<void> {
     const onlySync = process.argv.includes('sinhr') // npm run shots -- sinhr: «Синхронизация» в «Настройках» (#265)
     const onlyPre = process.argv.includes('zaranee') // npm run shots -- zaranee: ход заранее за столом с ботами (#299)
     const onlyHands = process.argv.includes('ruki') // npm run shots -- ruki: особые руки в казино (#296)
+    const onlyNamesakes = process.argv.includes('tezki') // npm run shots -- tezki: двое с одинаковым именем в казино (#469)
     const onlyRunout = process.argv.includes('dokrutka') // npm run shots -- dokrutka: «Докрутить борд» (#297)
     const onlyAvatars = process.argv.includes('avatarki') // npm run shots -- avatarki: аватарки за столом (#298)
     const onlyLateReg = process.argv.includes('pozdnyaya') // npm run shots -- pozdnyaya: поздняя регистрация турнира (#312)
@@ -8431,6 +8523,7 @@ async function main(): Promise<void> {
       onlyAvatars ||
       onlyRunout ||
       onlyHands ||
+      onlyNamesakes ||
       onlyPre ||
       onlySync ||
       onlyHelp ||
@@ -8489,6 +8582,7 @@ async function main(): Promise<void> {
     if (onlyAvatars) await avatarsOnly(cdp)
     if (onlyRunout) await runoutOnly(cdp)
     if (onlyHands) await casinoHandsOnly(cdp)
+    if (onlyNamesakes) await namesakesOnly(cdp)
     if (onlyPre) await preActionsOnly(cdp)
     if (onlySync) await syncOnly(cdp)
     if (onlyHelp) await helpOnly(cdp)
@@ -8526,6 +8620,7 @@ async function main(): Promise<void> {
     if (!onlyTable && !uchet && !part) await lastLineOnly(cdp)
     if (!onlyTable && !uchet && !part) await avatarsOnly(cdp)
     if (!onlyTable && !part) await casinoHandsOnly(cdp)
+    if (!onlyTable && !part) await namesakesOnly(cdp)
     if (!onlyTable && !uchet && !part) await reportOnly(cdp)
     if (!onlyTable && !uchet && !part) await showOnly(cdp)
     if (!onlyTable && !uchet && !part) await muckOnly(cdp)
