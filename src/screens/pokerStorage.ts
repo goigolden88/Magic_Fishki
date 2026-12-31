@@ -352,6 +352,11 @@ export function loadRecordedGame(code: string, playerId: string): string | null 
   return loadGames().find(([key]) => key === `${code}/${playerId}`)?.[1] ?? null
 }
 
+// Записан ли здесь итог стола с этим кодом (#474): место уже забыто — комната закрыта, а к столу вернулись по ссылке
+export function hasRecordedGame(code: string): boolean {
+  return loadGames().some(([key]) => key.startsWith(`${code}/`))
+}
+
 export function saveRecordedGame(code: string, playerId: string, gameId: string) {
   const key = `${code}/${playerId}`
   const games = [...loadGames().filter(([k]) => k !== key), [key, gameId] as [string, string]].slice(-GAMES_KEPT)

@@ -6,8 +6,10 @@ import {
   botsFinish,
   casinoFinish,
   chipsBought,
+  closedLine,
   ERASE_WAIT_MS,
   eraseWait,
+  handsFate,
   handsPlayed,
   handsText,
   roomFinish,
@@ -66,6 +68,30 @@ describe('«Стереть» без ответа сервера (#467)', () => {
     wait.ask(() => false)
     vi.advanceTimersByTime(ERASE_WAIT_MS)
     expect(states).toEqual([])
+  })
+})
+
+describe('«Записать» после «Сервер не ответил», а «Стереть» дошло (#474)', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  it('раздачи остаются — и когда «стёрто» пришло раньше, чем игра легла', () => {
+    const states: EraseState[] = []
+    const wait = eraseWait((s) => states.push(s))
+    wait.ask(() => true)
+    vi.advanceTimersByTime(ERASE_WAIT_MS)
+    expect(states.at(-1)).toBe('silent')
+    // «Записать» нажато: ответа сервера ещё нет, потом он приходит, и только потом игра записана
+    expect(handsFate({ erased: false, saving: true, saved: false })).toBe('none')
+    expect(handsFate({ erased: true, saving: true, saved: false })).toBe('wait')
+    expect(handsFate({ erased: true, saving: false, saved: true })).toBe('keep')
+    // Сначала записана, потом «стёрто»
+    expect(handsFate({ erased: true, saving: true, saved: true })).toBe('keep')
+  })
+
+  it('игра не записалась или её не записывали — раздачи стираются', () => {
+    expect(handsFate({ erased: true, saving: false, saved: false })).toBe('erase')
+    expect(handsFate({ erased: false, saving: false, saved: true })).toBe('none')
   })
 })
 
@@ -168,6 +194,14 @@ describe('окно «Закончить игру» (#465)', () => {
     expect(ask.save).toBe('Записать')
     expect(ask.lines[1]).toBe('«Записать» — турнир ляжет в историю на этом телефоне.')
     expect(ask.erase?.at(-1)).toBe('Играли на деньги — сначала нажмите «Назад» и «Записать».')
+  })
+
+  it('«Комната закрыта» (#474): итог — в таблице, игра — у ведущего; недоигранный турнир не записан', () => {
+    expect(closedLine(newTable(['h', 'a']))).toBe('Игра закончена, итог — в таблице. Сама игра записана на телефоне ведущего.')
+    const t = structuredClone(tournament())
+    expect(closedLine(t)).toBe('Турнир закрыт недоигранным — в историю он не записан.')
+    t.tournament!.endedAt = 4 * MIN
+    expect(closedLine(t)).toContain('итог — в таблице')
   })
 
   it('против ботов (#466): сколько сыграно, второго шага нет', () => {

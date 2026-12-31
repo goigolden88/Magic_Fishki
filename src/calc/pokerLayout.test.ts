@@ -5,6 +5,7 @@ import {
   betSide,
   betSlider,
   betStepChips,
+  boardsFit,
   boardsPlace,
   dockOf,
   MAX_RIGHT_Y,
@@ -255,6 +256,15 @@ describe('несколько бордов в центре стола (#467)', ()
   it('высоты не хватает — стол не ниже суммы, центр под верхним местом; стол вырос до неё — то же', () => {
     expect(at({ height: 300 })).toEqual({ top: 160, min: 425, tight: true })
     expect(at({ height: 425 })).toEqual({ top: 160, min: 425, tight: true })
+  })
+
+  it('от 390 px стол трогают, только когда центр на своей доле задевает место (#474)', () => {
+    const fits = (height: number, o = {}) => boardsFit({ height, center: 150, base: 0.4, above: 70, below: 180, ...o })
+    expect(fits(590)).toBe(true)
+    expect(fits(425)).toBe(true) // впритык снизу: 170 + 75 = 425 − 180
+    expect(fits(424)).toBe(false)
+    expect(fits(354)).toBe(false)
+    expect(fits(590, { above: 162 })).toBe(false) // мешает верхнее место
   })
 })
 

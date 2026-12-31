@@ -18,7 +18,8 @@ export const ERASE_TITLE = 'Стереть игру?'
 export const ERASE_OFFLINE = 'Нет связи с сервером — у остальных раздачи без связи не стереть.'
 
 // «Стереть» ушло, а сервер молчит (#467): связь могла незаметно смениться, и просьба пропала. Столько ждём — дальше
-// кнопки снова работают, со словами; ответ, пришедший позже, стирает как обычно
+// кнопки снова работают, со словами; ответ, пришедший позже, стирает как обычно — если игру тем временем не записали
+// (handsFate)
 export const ERASE_WAIT_MS = 10_000
 export const ERASE_SILENT = 'Сервер не ответил — попробуйте ещё раз'
 
@@ -43,6 +44,30 @@ export function eraseWait(show: (state: EraseState) => void): { ask: (send: () =
       show('idle')
     },
   }
+}
+
+// Раздачи вечера на этом телефоне, когда сервер прислал «стёрто» (erased): с игрой, записанной здесь, они остаются (#474) —
+// после «Сервер не ответил» нажали «Записать», а запоздавшее «Стереть» дошло. saving — «Записать» нажато, игра ещё
+// ложится: ждём, чем кончится; saved — игра этого стола на телефоне есть
+export type HandsFate = 'none' | 'wait' | 'erase' | 'keep'
+
+export function handsFate(v: { erased: boolean; saving: boolean; saved: boolean }): HandsFate {
+  if (!v.erased) return 'none'
+  if (v.saved) return 'keep'
+  return v.saving ? 'wait' : 'erase'
+}
+
+// «Комната закрыта» после обычного «Закончить игру» — слова над таблицей у тех, у кого игра не записана: итог — в самой
+// таблице, а где игра лежит — отдельно. Турнир закрыли недоигранным — он не записан ни у кого
+export function closedLine(table: TableState | null): string {
+  if (!table) return 'Игра закончена. Она записана на телефоне ведущего.'
+  if (isOpenTournament(table)) return 'Турнир закрыт недоигранным — в историю он не записан.'
+  return 'Игра закончена, итог — в таблице. Сама игра записана на телефоне ведущего.'
+}
+
+// Турнир не окончен — его не записывают
+function isOpenTournament(table: TableState): boolean {
+  return table.settings.format === 'tournament' && typeof table.tournament?.endedAt !== 'number'
 }
 
 // Доигранных раздач: идущая отменяется и в историю не попадает
@@ -77,7 +102,7 @@ function boughtLine(table: TableState): string {
 // Комната: слова окна ведущего
 export function roomFinish(table: TableState): FinishAsk {
   const tournament = table.settings.format === 'tournament'
-  const open = tournament && typeof table.tournament?.endedAt !== 'number' // турнир не окончен — его не записывают
+  const open = isOpenTournament(table)
   const hands = handsPlayed(table)
   const save = open ? 'Закрыть комнату' : 'Записать'
 

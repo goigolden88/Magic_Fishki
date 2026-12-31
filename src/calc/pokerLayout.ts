@@ -180,13 +180,21 @@ export function seatScroll(v: {
   return v.program && ended && v.scrolled !== v.handNumber ? 'end' : null
 }
 
-// Несколько бордов в центре стола на узком телефоне (#467): место центра по высоте. Обычно он на своей доле base высоты стола;
-// мешает место сверху (above — сколько оно занимает от верха стола) или снизу (below — от низа) — сдвигается ровно до него.
-// Не хватает высоты — min: ниже этого стол не сжимается, а листается. Всё — в px экрана, center — высота центра.
+// Несколько бордов в центре стола на телефоне (#467, #474): место центра по высоте. Обычно он на своей доле base высоты
+// стола; мешает место сверху (above — сколько оно занимает от верха стола) или снизу (below — от низа) — сдвигается ровно
+// до него. Не хватает высоты — min: ниже этого стол не сжимается, а листается. Всё — в px экрана, center — высота центра.
 // top — где середина центра, null — своя доля, как без замера; tight — стол уже на пределе
+export type BoardsRoom = { height: number; center: number; base: number; above: number; below: number }
 export type BoardsPlace = { top: number | null; min: number; tight: boolean }
 
-export function boardsPlace(v: { height: number; center: number; base: number; above: number; below: number }): BoardsPlace {
+// Телефон от 390 px (#474): помещается ли центр на своей доле сам — тогда стол не трогают вовсе. height — высота стола,
+// какой она была бы без предела min, иначе ответ зависел бы от самого себя; above и below — ровно по местам, без запаса
+export function boardsFit(v: BoardsRoom): boolean {
+  const own = v.height * v.base
+  return own - v.center / 2 >= v.above && own + v.center / 2 <= v.height - v.below
+}
+
+export function boardsPlace(v: BoardsRoom): BoardsPlace {
   const min = Math.ceil(v.above + v.center + v.below)
   const own = v.height * v.base
   const half = v.center / 2
