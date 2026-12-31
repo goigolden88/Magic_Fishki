@@ -8,11 +8,12 @@ import { formatNumber, formatRub, pluralForm } from './format'
 export type FinishAsk = {
   title: string
   lines: string[] // первый шаг: что будет по каждой кнопке
-  save: string // главная кнопка: «Записать»; турнир не окончен — «Закрыть комнату»
-  erase: string[] | null // второй шаг перед «Стереть»; раздач не было — null: стирать нечего, шага нет
+  save: string // главная кнопка: «Записать»; турнир не окончен — «Закрыть комнату»; против ботов — «Закончить»
+  erase: string[] | null // второй шаг перед «Стереть»; null — шага нет: стирать нечего или денег не бывает (боты)
 }
 
-export const ERASE_LABEL = 'Не сохранять'
+const FINISH_TITLE = 'Закончить игру?'
+export const ERASE_LABEL= 'Не сохранять'
 export const ERASE_TITLE = 'Стереть игру?'
 export const ERASE_OFFLINE = 'Нет связи с сервером — у остальных раздачи без связи не стереть.'
 
@@ -65,5 +66,41 @@ export function roomFinish(table: TableState): FinishAsk {
     'Итога вечера и «кто кому должен» не останется нигде. Вернуть будет нельзя.',
     open ? 'Играли на деньги — сначала доиграйте турнир и запишите его.' : `Играли на деньги — сначала нажмите «Назад» и «${save}».`,
   ]
-  return { title: 'Закончить игру?', lines, save, erase: hands > 0 ? erase : null }
+  return { title: FINISH_TITLE, lines, save, erase: hands > 0 ? erase : null }
+}
+
+// Против ботов (#466): hands — сыграно раздач. Денег здесь нет — второго шага тоже; раздач не было — вместо окна
+// вопрос BOTS_FINISH_ASK. Игра под окном идёт дальше, поэтому о недоигранной раздаче строка постоянная: окно не прыгает
+export const BOTS_FINISH_ASK = 'Закончить игру с ботами?'
+export const BOTS_ERASE_FAILED = 'Раздачи не стёрлись — они остались в «Прошлых вечерах» на экране «Играть», удалить их можно там.'
+
+export function botsFinish(hands: number): FinishAsk {
+  return {
+    title: FINISH_TITLE,
+    lines: [
+      `Сыграно: ${handsText(hands)}. Недоигранная раздача пропадёт.`,
+      '«Закончить» — стол сотрётся, раздачи останутся в «Прошлых вечерах».',
+      `«${ERASE_LABEL}» — сотрутся и стол, и раздачи этой игры. Вернуть будет нельзя.`,
+    ],
+    save: 'Закончить',
+    erase: null,
+  }
+}
+
+// Казино-стол игры «только казино» (#466): rounds — записанных раундов, players — участников игры, pending — раунд на
+// столе не записан
+export function casinoFinish(rounds: number, players: number, pending: boolean): FinishAsk {
+  const roundsText = `${formatNumber(rounds)} ${pluralForm(rounds, 'раунд', 'раунда', 'раундов')}`
+  const playersText = `${formatNumber(players)} ${pluralForm(players, 'участник', 'участника', 'участников')}`
+  const lines = [
+    `«Записать» — игра закроется, откроется её итог. ${rounds > 0 ? `В ней ${roundsText}.` : 'Записанных раундов в ней нет.'}`,
+    `«${ERASE_LABEL}» — игра удалится, в «Играх» её не будет.`,
+  ]
+  if (pending) lines.unshift('Раунд на столе не записан — он пропадёт в обоих случаях.')
+  const erase = [
+    `Сотрётся игра: ${roundsText}, ${playersText}.`,
+    'Итога и «кто кому должен» не останется нигде. Вернуть будет нельзя.',
+    'Играли на деньги — сначала нажмите «Назад» и «Записать».',
+  ]
+  return { title: FINISH_TITLE, lines, save: 'Записать', erase: rounds > 0 ? erase : null }
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { BOT_LEVELS } from '../calc/bot'
 import { botsEvening, savedHands } from '../calc/evenings'
 import { NO_COPY, useHandCopy, useMyCards } from './handCopy'
@@ -33,6 +34,7 @@ import {
   type BotStep,
   type BotTable,
 } from '../calc/botTable'
+import { BOTS_ERASE_FAILED, BOTS_FINISH_ASK, botsFinish, handsPlayed } from '../calc/finishGame'
 import { formatNumber, stackText } from '../calc/format'
 import { dockOf, waitLine } from '../calc/pokerLayout'
 import { lookClass } from '../calc/pokerLook'
@@ -40,6 +42,8 @@ import { myTurnMark } from '../calc/pokerView'
 import { showPreActions } from '../calc/preAction'
 import { PreActionsDock, usePreAction } from './PreActions'
 import { handFor } from '../poker/history'
+import { deleteEvening } from '../store/db'
+import { FinishPop } from './FinishPop'
 import { NO_STORAGE } from './PokerLocal'
 import { BotFlagFields } from './BotFlagFields'
 import { ActionsCard, blindsLine, HandHistory, HostDock, LastHand, LastHandLine, PokerTable, PotList, useBigBlinds, useLookVersion } from './PokerRoom'
@@ -62,8 +66,6 @@ import {
 
 // Адрес стола с ботами: под код комнаты (6 знаков) не подходит
 export const BOTS_HASH = '#/poker/bots'
-
-export const FINISH_BOTS = 'Закончить игру с ботами? Стол удалится, в учёт игр ничего не запишется; раздачи останутся в «Прошлых вечерах».'
 
 type Apply = (make: (bots: BotTable, now: number) => BotStep) => boolean
 
@@ -154,11 +156,38 @@ export function PokerBotsScreen() {
     }
   }, [nextAt, visible])
 
+  // «Закончить игру» — окно с выбором (#466); стол под ним живёт дальше. Раздач ещё не было — выбирать нечего, вопрос
+  const [asking, setAsking] = useState(false)
+  const [erase, setErase] = useState<'going' | 'failed' | null>(null)
+  function askFinish() {
+    if (!bots) return
+    if (handsPlayed(bots.table) > 0) setAsking(true)
+    else if (confirm(BOTS_FINISH_ASK)) finish()
+  }
+
   // «Закончить»: стол удаляется; в учёт игр ничего не идёт, раздачи уже в «Прошлых вечерах» (Р-54)
   function finish() {
-    if (!confirm(FINISH_BOTS)) return
     clearBotTable()
     location.hash = '#/poker'
+  }
+
+  // «Не сохранять»: сначала стол убран из памяти и с экрана — сразу, flushSync: раздача, доигранная в эту минуту,
+  // свою запись уже начала, новых не будет, — и только потом стирается вечер
+  async function eraseGame() {
+    const bt = latest.current
+    if (!bt) return
+    clearBotTable()
+    flushSync(() => {
+      setAsking(false)
+      setErase('going')
+      setBots(null)
+    })
+    try {
+      await deleteEvening(botsEvening(bt.id, bt.table, bt.meId).id)
+      if (location.hash === BOTS_HASH) location.hash = '#/poker'
+    } catch {
+      setErase('failed')
+    }
   }
 
   return (
@@ -172,15 +201,27 @@ export function PokerBotsScreen() {
       {!bots && <h1>Против ботов</h1>}
       {volatile && bots && <p className="card warn">{NO_STORAGE}</p>}
 
-      {!bots ? (
+      {!bots && erase === 'going' ? null : !bots ? (
         <section className="card">
+          {erase === 'failed' && <p className="warn">{BOTS_ERASE_FAILED}</p>}
           <p className="muted">Стола с ботами нет — начните его на экране «Играть».</p>
           <a className="big primary wide button-link" href="#/poker">
             К покеру
           </a>
         </section>
       ) : (
-        <BotTableCard bots={bots} error={error} onError={setError} apply={apply} onFinish={finish} />
+        <BotTableCard bots={bots} error={error} onError={setError} apply={apply} onFinish={askFinish} />
+      )}
+      {bots && asking && (
+        <FinishPop
+          ask={botsFinish(handsPlayed(bots.table))}
+          eraseOff={null}
+          busy={false}
+          error={null}
+          onSave={finish}
+          onErase={() => void eraseGame()}
+          onClose={() => setAsking(false)}
+        />
       )}
     </main>
   )
@@ -200,7 +241,7 @@ function BotTableCard(props: {
   const table = bots.table
   const v = botTableView(bots, Date.now(), loadQuickBets()) // свои быстрые ставки (Р-62)
   // История — в моём виде: карты бота, взявшего банк без вскрытия, не видны. Каждая раздача — в «Прошлые вечера»
-  // своим вечером «Против ботов» (Р-54), со своими картами; «Закончить» их не стирает
+  // своим вечером «Против ботов» (Р-54), со своими картами; «Закончить» их не стирает, «Не сохранять» — стирает (#466)
   const history = useMemo(() => bots.history.map((h) => handFor(h, bots.meId)), [bots.history, bots.meId])
   // Свои карты (#239): идущая раздача — из стола (он хранится после каждого хода), записанные — из «Прошлых вечеров»
   const evening = botsEvening(bots.id, table, bots.meId)

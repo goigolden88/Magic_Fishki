@@ -10,9 +10,11 @@ import {
   BOTS_MIN,
   startBotTable,
   type BotGame,
+  type BotTable,
 } from '../calc/botTable'
 import { clockLine } from '../calc/clockForm'
-import { eveningBalanceText, eveningDay, eveningLine, eveningResult, type EveningSummary, type SavedHand } from '../calc/evenings'
+import { BOTS_ERASE_FAILED, BOTS_FINISH_ASK, botsFinish, handsPlayed } from '../calc/finishGame'
+import { botsEvening, eveningBalanceText, eveningDay, eveningLine, eveningResult, type EveningSummary, type SavedHand } from '../calc/evenings'
 import { formatChips, formatNumber, formatTenths, parseChips } from '../calc/format'
 import { lastGameText } from '../calc/lastGame'
 import { LOCAL_MAX_SEATS, localStartError, startLocalTable } from '../calc/localTable'
@@ -44,7 +46,8 @@ import { LookFields } from './LookFields'
 import { CasinoPickCard, startLastCasino } from './CasinoPick'
 import { loadLastCasino } from './casinoStake'
 import { casinoLine, type LastCasino } from '../calc/savedCasino'
-import { BOTS_HASH, FINISH_BOTS } from './PokerBots'
+import { FinishPop } from './FinishPop'
+import { BOTS_HASH } from './PokerBots'
 import { LOCAL_HASH, NO_STORAGE } from './PokerLocal'
 import { CLOCK_HASH, removeClock, useClock, useClockTick } from './TournamentClock'
 import { TRAINER_HASH } from './Trainer'
@@ -94,6 +97,9 @@ export function PokerHomeScreen() {
   const quickSending = useRef(false) // двойное касание — одна комната
   const [local, setLocal] = useState(() => loadLocalTable() !== null)
   const [bots, setBots] = useState(() => loadBotTable() !== null)
+  const [askingBots, setAskingBots] = useState(false)
+  const [botsError, setBotsError] = useState<string | null>(null)
+  const [erasedBots, setErasedBots] = useState(0) // вечер с ботами стёрт здесь — «Прошлые вечера» читаются заново
   // «Прошлый раз» казино на этом устройстве (#376): есть — «Как в прошлый раз» на карточке «Казино»
   const [lastCasino] = useState(loadLastCasino)
   const [lastBusy, setLastBusy] = useState(false)
@@ -161,11 +167,30 @@ export function PokerHomeScreen() {
     setLocal(false)
   }
 
-  // Стол с ботами (#117) — тоже один, свой: «Закончить» стирает его без записи в учёт; раздачи — в «Прошлых вечерах»
+  // Стол с ботами (#117) — тоже один, свой: «Закончить» стирает его без записи в учёт; раздачи — в «Прошлых вечерах».
+  // Окно — как за столом (#466): «Не сохранять» стирает и раздачи; раздач ещё не было — короткий вопрос
+  const askedBots = askingBots ? loadBotTable() : null
+  function askBots() {
+    const table = loadBotTable()
+    if (table && handsPlayed(table.table) > 0) setAskingBots(true)
+    else if (confirm(BOTS_FINISH_ASK)) removeBots()
+  }
+
   function removeBots() {
-    if (!confirm(FINISH_BOTS)) return
     clearBotTable()
     setBots(false)
+    setAskingBots(false)
+    setBotsError(null)
+  }
+
+  async function eraseBots(table: BotTable) {
+    removeBots()
+    try {
+      await deleteEvening(botsEvening(table.id, table.table, table.meId).id)
+      setErasedBots((n) => n + 1)
+    } catch {
+      setBotsError(BOTS_ERASE_FAILED)
+    }
   }
 
   function enter(e: FormEvent) {
@@ -255,12 +280,13 @@ export function PokerHomeScreen() {
             <p className="mode-note">
               От {BOTS_MIN} до {BOTS_MAX} ботов
             </p>
+            {botsError && <p className="warn">{botsError}</p>}
             {bots ? (
               <div className="mode-buttons">
                 <a className="big primary button-link" href={BOTS_HASH}>
                   Продолжить
                 </a>
-                <button type="button" className="big danger-text" onClick={removeBots}>
+                <button type="button" className="big danger-text" onClick={askBots}>
                   Закончить
                 </button>
               </div>
@@ -333,7 +359,18 @@ export function PokerHomeScreen() {
         </button>
       </form>
 
-      <PastEvenings />
+      <PastEvenings key={erasedBots} />
+      {askedBots && (
+        <FinishPop
+          ask={botsFinish(handsPlayed(askedBots.table))}
+          eraseOff={null}
+          busy={false}
+          error={null}
+          onSave={removeBots}
+          onErase={() => void eraseBots(askedBots)}
+          onClose={() => setAskingBots(false)}
+        />
+      )}
     </main>
   )
 }
