@@ -17,6 +17,34 @@ export const ERASE_LABEL= 'Не сохранять'
 export const ERASE_TITLE = 'Стереть игру?'
 export const ERASE_OFFLINE = 'Нет связи с сервером — у остальных раздачи без связи не стереть.'
 
+// «Стереть» ушло, а сервер молчит (#467): связь могла незаметно смениться, и просьба пропала. Столько ждём — дальше
+// кнопки снова работают, со словами; ответ, пришедший позже, стирает как обычно
+export const ERASE_WAIT_MS = 10_000
+export const ERASE_SILENT = 'Сервер не ответил — попробуйте ещё раз'
+
+// waiting — просьба ушла, ждём; silent — ответа нет ERASE_WAIT_MS; idle — отказ или обрыв: ждать нечего
+export type EraseState = 'idle' | 'waiting' | 'silent'
+
+// ask — попросить (send отдаёт false — не ушло); пока ждём, вторая просьба не уходит. settle — ответ, отказ или обрыв
+export function eraseWait(show: (state: EraseState) => void): { ask: (send: () => boolean) => void; settle: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return {
+    ask(send) {
+      if (timer !== undefined || !send()) return
+      show('waiting')
+      timer = setTimeout(() => {
+        timer = undefined
+        show('silent')
+      }, ERASE_WAIT_MS)
+    },
+    settle() {
+      clearTimeout(timer)
+      timer = undefined
+      show('idle')
+    },
+  }
+}
+
 // Доигранных раздач: идущая отменяется и в историю не попадает
 export function handsPlayed(table: TableState): number {
   return table.handCount - (table.hand ? 1 : 0)

@@ -162,21 +162,36 @@ export function dockOf(v: {
 }
 
 // Докрутка стола до моего места на телефоне, где стол под панелью листается. 'turn' — мой ход у стада (#395) и у стола с
-// «Программой вечера» (#422). 'end' — раздача кончилась (#451): только с программой, у ведущего внизу её кнопки; раз на
+// «Программой вечера» (#422), и у бордов, которым не хватило высоты (boards, #467). 'end' — раздача кончилась (#451): только с программой, у ведущего внизу её кнопки; раз на
 // раздачу (scrolled — номер раздачи, после которой уже докрутили): пролистал сам — обратно не дёргает. null — не трогать
 export function seatScroll(v: {
   wide: boolean
   stud: boolean
   program: boolean
+  boards: boolean
   myTurn: boolean
   stage: string | null
   handNumber: number
   scrolled: number | null
 }): 'turn' | 'end' | null {
   if (v.wide) return null
-  if (v.myTurn) return v.stud || v.program ? 'turn' : null
+  if (v.myTurn) return v.stud || v.program || v.boards ? 'turn' : null
   const ended = v.stage === null && v.handNumber > 0
   return v.program && ended && v.scrolled !== v.handNumber ? 'end' : null
+}
+
+// Несколько бордов в центре стола на узком телефоне (#467): место центра по высоте. Обычно он на своей доле base высоты стола;
+// мешает место сверху (above — сколько оно занимает от верха стола) или снизу (below — от низа) — сдвигается ровно до него.
+// Не хватает высоты — min: ниже этого стол не сжимается, а листается. Всё — в px экрана, center — высота центра.
+// top — где середина центра, null — своя доля, как без замера; tight — стол уже на пределе
+export type BoardsPlace = { top: number | null; min: number; tight: boolean }
+
+export function boardsPlace(v: { height: number; center: number; base: number; above: number; below: number }): BoardsPlace {
+  const min = Math.ceil(v.above + v.center + v.below)
+  const own = v.height * v.base
+  const half = v.center / 2
+  const top = Math.max(v.above + half, Math.min(own, v.height - v.below - half))
+  return { top: Math.abs(top - own) < 0.5 ? null : Math.round(top * 10) / 10, min, tight: v.height <= min + 0.5 }
 }
 
 // Полоса «Ждём хода»: чей ход и сколько секунд; пошёл его запас (#223) — «запас N с»; торги закрыты — кто отдаёт банк

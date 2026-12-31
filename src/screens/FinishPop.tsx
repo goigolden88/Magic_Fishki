@@ -9,7 +9,8 @@ const TAP_GUARD_MS = 600
 // «Закончить игру» (#465, Р-169): окно поверх стола вместо вопроса браузера — «Записать», «Не сохранять», «Отмена».
 // Раздачи были — «Не сохранять» открывает второй шаг: что сотрётся; «Стереть» и «Назад». Esc и касание мимо — отмена.
 // То же окно — у стола с ботами и у казино-стола игры «только казино» (#466).
-// Слова — finishGame.ts; eraseOff — почему стереть сейчас нельзя (нет связи), error — отказ записи
+// Слова — finishGame.ts; eraseOff — почему стереть сейчас нельзя (нет связи), error — отказ записи или сервер
+// не ответил на «Стереть»
 export function FinishPop(props: {
   ask: FinishAsk
   eraseOff: string | null
@@ -55,9 +56,14 @@ export function FinishPop(props: {
           {(step ?? ask.lines).map((line) => (
             <p key={line}>{line}</p>
           ))}
-          {error && <p className="warn">{error}</p>}
         </div>
+        {/* Отказ — у самих кнопок (#467): текст окна на низком экране листается, и слова в нём было бы не видно */}
         <div className="finish-buttons">
+          {error && (
+            <p className="warn" role="alert">
+              {error}
+            </p>
+          )}
           {step ? (
             <>
               <button

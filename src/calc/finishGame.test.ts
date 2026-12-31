@@ -1,8 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { allin, award, call, fold, newTable, play, raise, start, type Step } from '../poker/testing'
 import type { TableState } from '../poker/table'
 import { DEFAULT_TOURNAMENT } from '../poker/tournament'
-import { botsFinish, casinoFinish, chipsBought, handsPlayed, handsText, roomFinish } from './finishGame'
+import {
+  botsFinish,
+  casinoFinish,
+  chipsBought,
+  ERASE_WAIT_MS,
+  eraseWait,
+  handsPlayed,
+  handsText,
+  roomFinish,
+  type EraseState,
+} from './finishGame'
 
 const NBSP = ' '
 const MIN = 60_000
@@ -12,6 +22,52 @@ const rebuy = (from: string, amount: number): Step[] => [
 ]
 // Раздача до конца: h — на кнопке, все сбрасывают, банк — большому блайнду
 const hand = (): Step[] => [start('h'), fold('h'), fold('a'), award('h', [['b']])]
+
+describe('«Стереть» без ответа сервера (#467)', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+  const setup = () => {
+    const states: EraseState[] = []
+    const send = vi.fn(() => true)
+    return { states, send, wait: eraseWait((s) => states.push(s)) }
+  }
+
+  it('ответа нет 10 секунд — кнопки снова работают, просьбу можно повторить', () => {
+    const { states, send, wait } = setup()
+    wait.ask(send)
+    wait.ask(send) // пока ждём, вторая не уходит
+    vi.advanceTimersByTime(ERASE_WAIT_MS - 1)
+    expect(states).toEqual(['waiting'])
+    vi.advanceTimersByTime(1)
+    expect(states).toEqual(['waiting', 'silent'])
+    wait.ask(send)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(states).toEqual(['waiting', 'silent', 'waiting'])
+  })
+
+  it('ответ пришёл вовремя или поздно — слов «не ответил» после него нет', () => {
+    const { states, send, wait } = setup()
+    wait.ask(send)
+    wait.settle()
+    vi.advanceTimersByTime(ERASE_WAIT_MS * 2)
+    expect(states).toEqual(['waiting', 'idle'])
+
+    const late = setup()
+    late.wait.ask(late.send)
+    vi.advanceTimersByTime(ERASE_WAIT_MS)
+    late.wait.ask(late.send) // повторили — и тут ответ на первую
+    late.wait.settle()
+    vi.advanceTimersByTime(ERASE_WAIT_MS * 2)
+    expect(late.states).toEqual(['waiting', 'silent', 'waiting', 'idle'])
+  })
+
+  it('не ушло — ждать нечего', () => {
+    const { states, wait } = setup()
+    wait.ask(() => false)
+    vi.advanceTimersByTime(ERASE_WAIT_MS)
+    expect(states).toEqual([])
+  })
+})
 
 describe('окно «Закончить игру» (#465)', () => {
   it('число раздач — словом в своей форме', () => {

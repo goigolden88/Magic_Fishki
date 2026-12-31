@@ -2443,11 +2443,11 @@ button.table-info.rules-line {
 }
 
 .table-stage:has(.program) .felt-box {
-  min-height: 19.5rem;
+  --felt-min: 19.5rem;
 }
 
 .table-stage:has(.program):has(.felt-wrap.stud) .felt-box {
-  min-height: 14.25rem;
+  --felt-min: 14.25rem;
 }
 
 /* Самое низкое окно (360 × 640): в мой ход над панелью места едва на стол — пусть на виду он, а строка уходит с прокруткой */
@@ -2457,12 +2457,12 @@ button.table-info.rules-line {
   }
 
   .table-stage:has(.program) .felt-box {
-    min-height: 14.25rem;
+    --felt-min: 14.25rem;
   }
 }
 
 .table-layout:has(.table-dock .program-row) .table-stage:has(.program) .felt-box {
-  min-height: 24rem;
+  --felt-min: 24rem;
 }
 
 /* «Пропустить игру» и «Остаться на этой игре» — поровну; надпись не входит — в две строки, ряд — одной высоты */
@@ -2609,6 +2609,32 @@ button.bar-button {
   font-weight: 600;
 }
 
+/* Уже 390 px (#467) заголовку — только код, целиком: слово «Стол» скрыто, поля «Поделиться» уже */
+@media (max-width: 389.98px) {
+  .bar-word {
+    display: none;
+  }
+
+  .table-screen .bar {
+    gap: 0.25rem;
+  }
+
+  .table-screen .bar-link {
+    padding-inline: 0;
+    white-space: nowrap;
+  }
+
+  .table-screen .bar-title {
+    flex: 1 0 auto;
+    font-size: clamp(0.9rem, 5vw, 1rem); /* и самый широкий код — на 320 px */
+    text-align: center;
+  }
+
+  .table-screen button.bar-button {
+    padding-inline: clamp(0.25rem, 5vw - 0.65rem, 0.5rem);
+  }
+}
+
 /* «Стол закрыт» (#313): пометка второй строкой под «Поделиться» — видят все */
 button.share-closed {
   display: inline-flex;
@@ -2658,12 +2684,19 @@ button.share-closed small {
   flex: none;
 }
 
-/* Рамка стола (Р-63): на телефоне стол занимает её целиком, как прежде; на широком — по центру, своего размера */
+/* Рамка стола (Р-63): на телефоне стол занимает её целиком, как прежде; на широком — по центру, своего размера.
+   Ниже --felt-min (строка программы) и --boards-min (несколько бордов, #467: px из boardsPlace) не сжимается */
 .felt-box {
   flex: 1;
-  min-height: 0;
+  min-height: max(var(--felt-min, 0px), var(--boards-min, 0px));
   display: flex;
   flex-direction: column;
+}
+
+/* Бордам не хватило высоты — растёт вся колонка стола и листается: места и борды друг друга не закрывают */
+.table-stage:has(.felt-box.boards-room) {
+  height: auto;
+  min-height: max(100%, 18rem);
 }
 
 /* Стол: овал, места — готовые точки seatSpots в процентах слоя .spots, ставка — у места со стороны стола.
@@ -4404,6 +4437,15 @@ input.own-back-file {
   font-size: 0.65rem;
 }
 
+/* Уже 390 px (#467): «10♥» — внутри своей карты */
+@media (max-width: 389.98px) {
+  .felt-center .game-board .playing-card {
+    width: 1.1rem;
+    font-size: 0.55rem;
+    letter-spacing: -0.14em;
+  }
+}
+
 .board-tag {
   font-size: 0.75rem;
   color: #9bb0a3;
@@ -5049,6 +5091,20 @@ button.last-line-button {
   max-width: calc(100% - 2.5em);
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Уже 390 px (#467) — наоборот: имя до восьми букв целиком, сжимается название руки (вся строка — в подсказке) */
+@media (max-width: 389.98px) {
+  .win-name {
+    flex: none;
+    max-width: 7.2em;
+  }
+
+  .win-hand {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
 }
 
 .casino-win-row,

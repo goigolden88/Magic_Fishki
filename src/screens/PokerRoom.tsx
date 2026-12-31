@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type HTMLAttributes, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type HTMLAttributes, type ReactNode, type RefObject } from 'react'
 import {
   BOARD_GROUP,
   boardGroup,
@@ -13,7 +13,7 @@ import {
 } from '../calc/dealAnimation'
 import type { Cooler } from '../calc/cooler'
 import { bombPotForm, bombPotOf, bombPotShown, bombSettingsError } from '../calc/bombPot'
-import { ERASE_OFFLINE, roomFinish } from '../calc/finishGame'
+import { ERASE_OFFLINE, ERASE_SILENT, eraseWait, roomFinish } from '../calc/finishGame'
 import type { SpecialHand } from '../calc/specialHand'
 import { HandBurst } from './HandBurst'
 import { formatChips, formatNumber, formatRub, parseChips, signedStackText, stackText } from '../calc/format'
@@ -22,6 +22,7 @@ import {
   betSide,
   betSlider,
   betStepChips,
+  boardsPlace,
   dockOf,
   seatScroll,
   secondsText,
@@ -35,6 +36,7 @@ import {
   waitLine,
   type BetSlider,
   type BetStep,
+  type BoardsPlace,
   type Spot,
 } from '../calc/pokerLayout'
 import { NO_CONNECTION, roomLink, ROOM_CLOSED, serverHost, UPDATE_APP, versionText, type Seat } from '../calc/pokerLink'
@@ -147,7 +149,7 @@ import { TimerFields, timerForm, type TimerForm } from './TimerFields'
 import { dealEachText, PrizeFields, TournamentPanel, TournamentResults } from './Tournament'
 import { signalTurn, unlockSound } from './turnSignal'
 import { useRoom, type Lobby, type Room } from './useRoom'
-import { useWide, WIDE_TABLE_QUERY } from './useWide'
+import { NARROW_QUERY, useWide, WIDE_TABLE_QUERY } from './useWide'
 
 // Стол покера онлайн (Р-14, Р-19): вход по ссылке, ставки с телефонов, кнопки ведущего.
 // Карты живые — на столе; экран ведёт фишки, банки и очередь хода. Карты на телефонах (Р-23) —
@@ -216,7 +218,13 @@ export function PokerRoomScreen({ code, server }: { code: string; server?: strin
         <a className="bar-link" href="#/poker">
           ← Покер
         </a>
-        {seated && <h1 className="bar-title">Стол {code}</h1>}
+        {/* Код — целиком (#467): на узком телефоне слово «Стол» скрыто, читалке экрана оно слышно */}
+        {seated && (
+          <h1 className="bar-title" aria-label={`Стол ${code}`}>
+            <span className="bar-word">Стол </span>
+            {code}
+          </h1>
+        )}
         {(room.phase === 'lobby' || room.phase === 'seated') && (
           <button
             type="button"
@@ -1882,6 +1890,46 @@ function ShowCard(props: {
   )
 }
 
+// Доля высоты стола, где середина центра (.felt-center в styles.css): борды игры в раздаче и борды после неё
+const BOARDS_BASE = 0.4
+const RUNS_BASE = 0.48
+
+// Несколько бордов в центре (#467): сколько высоты им оставляют места сверху и снизу — замером, сдвиг и предел —
+// boardsPlace. Моё место выше на строку руки за каждый борд, поэтому числом его не задать. base null — борд
+// один или телефон не узкий: центр по стилю
+function useBoardsPlace(wrap: RefObject<HTMLDivElement | null>, base: number | null): BoardsPlace | null {
+  const [place, setPlace] = useState<BoardsPlace | null>(null)
+  const measure = () => {
+    const el = wrap.current
+    const center = el?.querySelector('.felt-center')?.getBoundingClientRect()
+    if (base === null || !el || !center) return setPlace(null)
+    const box = el.getBoundingClientRect()
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 18
+    let above = 0
+    let below = 0
+    for (const seat of el.querySelectorAll<HTMLElement>('.spots > *')) {
+      const s = seat.getBoundingClientRect()
+      if (s.right <= center.left || s.left >= center.right) continue // столбиком у бока — рядом с бордами, а не над ними
+      // Ставка верхнего места свисает под ним; над нижним — подпись позиции, фишка дилера и отсчёт хода
+      if (seat.style.top === '0%') above = Math.max(above, s.bottom - box.top + rem * (seat.querySelector('.bet-chip.below') ? 0.75 : 0.15))
+      else if (seat.classList.contains('bottom')) below = Math.max(below, box.bottom - s.top + rem * 0.75)
+    }
+    const next = boardsPlace({ height: box.height, center: center.height, base, above, below })
+    setPlace((was) => (was && was.top === next.top && was.min === next.min && was.tight === next.tight ? was : next))
+  }
+  const latest = useRef(measure)
+  latest.current = measure
+  useLayoutEffect(measure)
+  // Панель хода под столом сменилась без нового вида стола или окно повернули
+  useEffect(() => {
+    if (base === null || !wrap.current || typeof ResizeObserver !== 'function') return
+    const watch = new ResizeObserver(() => latest.current())
+    watch.observe(wrap.current)
+    return () => watch.disconnect()
+  }, [base])
+  return place
+}
+
 // Стол — «стадион» (#210): я внизу по центру, остальные по номерам мест по часовой (готовые точки — seatSpots
 // на все «Мест за столом», spotsBySeat); на широком окне с панелью у угла стола — я левее центра,
 // точки seatSpotsWide; «как сидим» (#315) — без поворота: место 0 внизу у всех, я на своём.
@@ -1936,13 +1984,17 @@ export function PokerTable(props: {
   // Широкое окно (#210): панель хода — у правого нижнего угла стола, точки мест — свои, справа внизу мест нет
   const wide = useWide(WIDE_TABLE_QUERY)
   const spots = spotsBySeat(v.maxSeats, mySeat, wide, v.stud !== null)
-  // Стад (#395) на низком телефоне и стол со строкой программы вечера (#422): в мой ход и после раздачи (#451) панель
+  // Только уже 390 px: на телефонах шире стол — как был (#467)
+  const narrow = useWide(NARROW_QUERY)
+  const boards = useBoardsPlace(wrap, !narrow ? null : v.boards ? BOARDS_BASE : v.runs ? RUNS_BASE : null)
+  // Стад (#395) на низком телефоне, стол со строкой программы вечера (#422) и борды, которым тесно (#467): в мой ход и после раздачи (#451) панель
   // высокая, стол под ней листается — показать моё место целиком
   const scrolled = useRef<number | null>(null) // раздача, после которой уже докрутили
   const scroll = seatScroll({
     wide,
     stud: v.stud !== null,
     program: table?.program !== undefined,
+    boards: boards?.tight === true,
     myTurn: v.actions?.myTurn === true,
     stage: v.stage,
     handNumber: v.handNumber,
@@ -1958,7 +2010,7 @@ export function PokerTable(props: {
       if (area && seat.getBoundingClientRect().bottom <= area.getBoundingClientRect().bottom) return
     }
     seat.scrollIntoView({ block: 'nearest' })
-  }, [scroll])
+  }, [scroll, boards?.min]) // стол с бордами подрос, пока ход мой, — место снова над панелью
   const hudSeat = v.seats.find((s) => s.id === hudOf && s.hud !== null)
   const showNote = (name: string, edit: boolean) => {
     setHudOf(null)
@@ -1971,10 +2023,14 @@ export function PokerTable(props: {
   )
   // Рамка стола (Р-63): на широком окне стол — по центру неё, своего размера из «Настроек»; на телефоне — во всю рамку
   const feltBox = (
-    <div className="felt-box">
+    <div className={boards ? 'felt-box boards-room' : 'felt-box'} style={boards ? ({ '--boards-min': `${boards.min}px` } as CSSProperties) : undefined}>
       <div className={v.stud ? 'felt-wrap stud' : 'felt-wrap'} ref={wrap}>
         <div className="felt" />
-        <div className={v.boards ? 'felt-center with-boards' : 'felt-center'} data-fly-origin>
+        <div
+          className={v.boards ? 'felt-center with-boards' : 'felt-center'}
+          style={boards && boards.top !== null ? { top: boards.top } : undefined}
+          data-fly-origin
+        >
           {/* Борды игры (#337) — без улицы в центре: она в строке над столом, а место по высоте — бордам */}
           {!v.boards && <div className="muted">{v.stageLabel}</div>}
           {v.stage !== null &&
@@ -2982,13 +3038,19 @@ function HostCard(props: {
   }
 
   // «Не сохранять» (#465): стирает сервер — у всех сразу; своя копия — тоже по его ответу (useEraseCopy), не раньше
-  // Пока ответа нет, кнопки ждут: «Записать» вдогонку легло бы игрой, которую уже стёрли. Обрыв или отказ — снова можно
-  function eraseGame() {
-    if (!erasing && room.send({ type: 'finish', erase: true })) setErasing(true)
-  }
+  // Пока ответа нет, кнопки ждут: «Записать» вдогонку легло бы игрой, которую уже стёрли. Обрыв, отказ или 10 секунд без
+  // ответа (#467, eraseWait) — снова можно
+  const [wait] = useState(() =>
+    eraseWait((state) => {
+      setErasing(state === 'waiting')
+      setFinishError((error) => (state === 'silent' ? ERASE_SILENT : state === 'waiting' || error === ERASE_SILENT ? null : error))
+    }),
+  )
+  const eraseGame = () => wait.ask(() => room.send({ type: 'finish', erase: true }))
   useEffect(() => {
-    if (!room.online || room.error) setErasing(false)
+    if (!room.online || room.error) wait.settle()
   }, [room.online, room.error])
+  useEffect(() => wait.settle, [])
 
   return (
     <section className="card host">

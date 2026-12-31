@@ -270,6 +270,32 @@ function nameFit(name: string, w: number): SeatFit {
   return { w, font: NAME_FONT_MIN, full: false }
 }
 
+// Место под строку шансов на столе телефона, rem (#467): стол ряда без полей и рамки
+export function boardRoom(l: CasinoLayout, space: number): number {
+  const row = Math.min(PHONE_MAX_WIDTH, Math.max(MIN_WIDTH, space)) - 1 // столы — внутри бортика сукна
+  return floor(Math.min((row - (l.cols - 1) * l.gap) / l.cols, l.board.w + 4) - PHONE_BOARD_PAD)
+}
+
+const ODDS_FONT = 0.72 // .casino-odds в styles.css; промежутки — 0,4 и 0,2 em оттуда же
+
+// Сколько имён с процентами входит в строку шансов ширины room (#467): каждое — целиком, с «ещё N» и «▾». Не входит и
+// одно — всё равно одно: проценты и «ещё N» видны, имя — многоточием. more — сколько участников уже за строкой
+export function oddsFit(top: { name: string; percent: number }[], more: number, room: number): number {
+  for (let k = top.length; k > 1; k--) {
+    const items = top.slice(0, k).map((c) => nameEm(c.name) + 0.2 + digitsEm(c.percent) + 1.2)
+    const rest = top.length - k + more
+    if (rest > 0) items.push(2.3 + digitsEm(rest)) // «ещё N»
+    items.push(0.9) // «▾»
+    const em = items.reduce((sum, w) => sum + w, 0) + (items.length - 1) * 0.4
+    if (em * ODDS_FONT <= room) return k
+  }
+  return Math.min(1, top.length)
+}
+
+function digitsEm(n: number): number {
+  return String(n).length * 0.62
+}
+
 function blockHeight(rowCount: number, seatH: number, gap: number): number {
   return rowCount === 0 ? 0 : rowCount * seatH + (rowCount - 1) * gap
 }
