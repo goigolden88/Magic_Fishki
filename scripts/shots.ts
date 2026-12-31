@@ -2669,6 +2669,45 @@ async function lowOnly(cdp: Cdp): Promise<void> {
       bad.push(...r.bad.map((line) => `${size.name}, против ботов: ${line}`))
       if (shots) await own.shot('26-bokom-boty', false)
     })
+    // «Как сидим» (#315): моё место — обычного размера, у бока
+    await screen('Телефон боком: как сидим', size, async () => {
+      const own = await Device.open(cdp, size)
+      await themeOnly(own)
+      await own.goto('#/poker')
+      await own.eval(`(localStorage.setItem('fishki.poker.seated', 'on'), true)`)
+      for (const game of LOW_TABLES.filter((g) => g.maxSeats === 6)) {
+        const table = (await narrowTable(game, 'turn')) as { players: { id: string; seat: number }[] }
+        // Я — на месте 0, оно внизу; меняемся с соседом по столбику
+        const [me, other] = [table.players.find((p) => p.id === 'me')!, table.players.find((p) => p.seat === 2)!]
+        ;[me.seat, other.seat] = [other.seat, me.seat]
+        await openRoom(own, table)
+        await own.waitFor('.dock.actions')
+        await sleep(1600)
+        const r = await lowFit(own, true, game.boards > 1)
+        console.log(`  как сидим, бордов ${game.boards}: ${r.note}`)
+        bad.push(...r.bad.map((line) => `${size.name}, как сидим, бордов ${game.boards}: ${line}`))
+        if (shots && game.boards === 1) await own.shot('26-bokom-kak-sidim', false)
+      }
+    })
+    // Четыре и семь карт на руках: моё место не шире просвета между соседями
+    for (const hole of [4, 7]) {
+      await screen(`Телефон боком: карт на руках ${hole}`, size, async () => {
+        const own = await Device.open(cdp, size)
+        await themeOnly(own)
+        const text = await openCardsTable({ name: `Карт ${hole}`, hole, up: 1 })
+        await own.goto('#/poker')
+        await own.waitText('Войти по ссылке')
+        await own.eval(`(localStorage.setItem('fishki.poker.bots', ${JSON.stringify(text)}), true)`)
+        await own.goto('#/poker/bots')
+        await own.reload()
+        await own.waitFor('.dock.actions')
+        await sleep(1600)
+        const r = await lowFit(own, true, false)
+        console.log(`  карт на руках ${hole}: ${r.note}`)
+        bad.push(...r.bad.map((line) => `${size.name}, карт на руках ${hole}: ${line}`))
+        if (shots) await own.shot(`26-bokom-kart-${hole}`, false)
+      })
+    }
     await screen('Телефон боком: стол на этом телефоне', size, async () => {
       const own = await Device.open(cdp, size)
       await themeOnly(own)
@@ -2711,7 +2750,10 @@ async function lowFit(d: Device, turn: boolean, scrolls: boolean): Promise<{ bad
       for (const x of seats.slice(i + 1)) if (hit(b, box(x))) bad.push('место ' + name(s) + ' на месте ' + name(x) + ' (' + [b.top, b.bottom, box(x).top, box(x).bottom].map(Math.round).join(' ') + ')')
       for (const part of [s, ...s.querySelectorAll('.seat-pos, .seat-dealer, .seat-timer, .bet-chip')])
         for (const c of center) if (hit(box(part), box(c))) bad.push((part === s ? 'место ' : part.className + ' места ') + name(s) + ' на «' + c.innerText.trim() + '»')
-      for (const c of s.querySelectorAll('.playing-card')) if (box(c).left < b.left - 0.5 || box(c).right > b.right + 0.5 || box(c).bottom > b.bottom + 0.5) bad.push('карта вышла из места ' + name(s))
+      const mine = s.classList.contains('big') && s.querySelector('.seat-chips')
+      if (mine && mine.clientWidth < 40) bad.push('моему стеку осталось ' + mine.clientWidth + ' px')
+      for (const c of s.querySelectorAll('.playing-card')) if (c.offsetParent === null) continue
+      else if (box(c).left < b.left - 0.5 || box(c).right > b.right + 0.5 || box(c).bottom > b.bottom + 0.5) bad.push('карта вышла из места ' + name(s))
     })
     for (const x of document.querySelectorAll('.dock button, .dock p')) if (x.scrollWidth > x.clientWidth + 1) bad.push('«' + x.innerText.trim() + '» в панели вылезает')
     const over = Math.round(area.querySelector('.table-stage').getBoundingClientRect().height - a.height)

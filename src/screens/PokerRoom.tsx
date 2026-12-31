@@ -2030,7 +2030,7 @@ export function PokerTable(props: {
   const scroll = seatScroll({
     wide,
     stud: v.stud !== null,
-    program: table?.program !== undefined,
+    program: low || table?.program !== undefined, // боком — у любого стола: на вскрытии места выше, стол может листаться
     boards: low || boards?.tight === true, // боком — у любого стола: не поместился — моё место на виду
     myTurn: v.actions?.myTurn === true,
     stage: v.stage,
