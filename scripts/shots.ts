@@ -77,6 +77,7 @@
 // 390 × 844, 740 × 360 (телефон лёжа), 1366 и 1920, с замером и настоящими клавишами; npm run shots -- video.
 // «Закончить игру» без записи (#465): окно ведущего, второй шаг, экран ведущего и гостя после стирания (23…), на 390 и
 // 1366, с замером и проверкой, что копия раздач стёрта; npm run shots -- konec. То же против ботов и на казино-столе (#466) — npm run shots -- konec-svoi.
+// Под окном казино-стола на другом телефоне добавили покер (Р-173; 23i, 23j) — npm run shots -- konec-poker.
 // Двое с одинаковым именем в казино (#469): раунд со стола и «Добавить раунд» (04l, 04m), на 390 и 1366; npm run shots -- tezki.
 // Мазок пальцем по пустой сетке диапазона (#470): до и после (02i, 02j) на 360 × 740, замер на 320, 360 и 390; npm run shots --
 // mazok. «Комната закрыта» со всеми, кто играл (25a), на 390 и 1366; npm run shots -- itog. Вместе — npm run shots -- mazok itog
@@ -3570,6 +3571,101 @@ async function finishOwnOnly(cdp: Cdp): Promise<void> {
     await noSideScroll(s, '.bar')
     await s.shot('23f-kazino-shapka', false)
   })
+}
+
+// npm run shots -- konec-poker (Р-173): под открытым окном «Закончить» в игру «только казино» на другом телефоне добавили
+// покер. «Записать» при незаписанном раунде (23i) и «Не сохранять» до раздачи (23j): окно закрывается, под столом — куда
+// идти, игра с покером цела, раунд остаётся на столе и записывается; на экране игры есть «Закрыть игру»
+async function finishPokerAddedOnly(cdp: Cdp): Promise<void> {
+  const sizes: Size[] = [
+    { name: '360', width: 360, height: 740 },
+    { name: '390', width: 390, height: 844 },
+    { name: '1280', width: 1280, height: 800 },
+    { name: '1920', width: 1920, height: 1080 },
+  ]
+  // Игры на телефоне; change — правка открытой игры, как её принесла бы синхронизация
+  const games = (d: Device, change: string) =>
+    d.eval<string>(`new Promise((resolve, reject) => {
+      const open = indexedDB.open('magic_fishki')
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const tx = open.result.transaction('games', 'readwrite')
+        const all = tx.objectStore('games').getAll()
+        const seen = []
+        all.onsuccess = () => {
+          for (const g of all.result) {
+            if (g.deleted) { seen.push('удалена'); continue }
+            ;(${change})(g, tx.objectStore('games'))
+            seen.push((g.closed ? 'закрыта' : 'открыта') + ', закупов ' + g.entries.length + ', раундов ' + (g.casino ?? []).length)
+          }
+        }
+        tx.oncomplete = () => (open.result.close(), resolve(seen.sort().join('; ')))
+      }
+    })`)
+  const seen = (d: Device) => games(d, '() => {}')
+  const addPoker = (d: Device) =>
+    games(d, `(g, store) => {
+      if (g.mode !== 'casino') return
+      g.mode = 'mixed'
+      g.entries = [{ id: 'poker-1', playerId: g.players[0].id, kind: 'buyin', chips: 1000, at: new Date().toISOString() }]
+      store.put({ ...g, updatedAt: new Date().toISOString() })
+    }`)
+  const expect = (what: string, got: string, want: string) => {
+    if (got !== want) throw new Error(`${what}: ${got}, а не ${want}`)
+  }
+  const newGame = async (d: Device) => {
+    await d.goto('#/poker')
+    await d.waitText('Войти по ссылке')
+    await d.click('В казино')
+    await d.waitText('Новая игра — только казино')
+    await d.click('Новая игра — только казино')
+    await d.waitFor('input[aria-label="Имя гостя"]')
+    for (const name of GUESTS.slice(0, 4)) {
+      await d.type('input[aria-label="Имя гостя"]', name)
+      await sleep(100)
+      await d.click('Добавить')
+      await sleep(100)
+    }
+    await d.click('Начать')
+    await d.waitText('участников 4')
+  }
+  // Окно открыто, на другом телефоне добавили покер, кнопка нажата — окна нет, под столом слова
+  const pressAfterPoker = async (d: Device, button: string) => {
+    await d.click('Закончить')
+    await d.waitFor('.finish-shade .gear-pop')
+    await sleep(700) // защита от второго касания двойного
+    await addPoker(d)
+    await d.click(button)
+    await waitGone(d, 'Закончить игру?')
+    await d.waitText('В игру добавили покер')
+    const left = await d.eval<boolean>(`[...document.querySelectorAll('.bar button')].some((b) => b.innerText.trim() === 'Закончить')`)
+    if (left) throw new Error('«Закончить» осталась в шапке игры с покером')
+    await noSideScroll(d, '.casino-dock')
+    await d.setWidth() // замер оставляет 390
+  }
+  for (const size of sizes) {
+    console.log(`Казино: под окном «Закончить» добавили покер, ${size.width} × ${size.height}`)
+    const d = await Device.open(cdp, size)
+    await themeOnly(d)
+    await screen('Казино: добавили покер', size, async () => {
+      await newGame(d)
+      await pressAfterPoker(d, 'Не сохранять')
+      expect('игры', await seen(d), 'открыта, закупов 1, раундов 0')
+      await d.shot('23j-kazino-poker-bez-raunda', false)
+
+      await newGame(d)
+      await d.click('Раздать')
+      await sleep(2500)
+      await pressAfterPoker(d, 'Записать')
+      await d.waitText('Сначала запишите раунд')
+      expect('игры', await seen(d), 'открыта, закупов 1, раундов 0; открыта, закупов 1, раундов 0')
+      await d.shot('23i-kazino-poker-raund', false)
+      await roundRecorded(d) // отсчёт пошёл дальше, раунд лёг в игру
+      expect('игры', await seen(d), 'открыта, закупов 1, раундов 0; открыта, закупов 1, раундов 1')
+      await d.click('← Игра')
+      await d.waitText('Закрыть игру')
+    })
+  }
 }
 
 // npm run shots -- otoiti (#323): «Отойти» по правилам румов, карточка «Мои фишки» в комнате. Кэш: я (Борис) отметил
@@ -9260,6 +9356,7 @@ async function main(): Promise<void> {
     const onlyLateReg = process.argv.includes('pozdnyaya') // npm run shots -- pozdnyaya: поздняя регистрация турнира (#312)
     const onlyClosed = process.argv.includes('zakryt') // npm run shots -- zakryt: «Стол закрыт» (#313)
     const onlyFinish = process.argv.includes('konec') // npm run shots -- konec: «Закончить игру» без записи (#465)
+    const onlyFinishPoker = process.argv.includes('konec-poker') // npm run shots -- konec-poker: под окном добавили покер (Р-173)
     const onlyFinishOwn = process.argv.includes('konec-svoi') // npm run shots -- konec-svoi: то же у ботов и казино (#466)
     const onlySeated = process.argv.includes('sidim') // npm run shots -- sidim: «Стол: я внизу / как сидим» (#315)
     const onlyShuffle = process.argv.includes('peremeshat') // npm run shots -- peremeshat: «Перемешать места» (#316)
@@ -9337,6 +9434,7 @@ async function main(): Promise<void> {
       onlyClosed ||
       onlyFinish ||
       onlyFinishOwn ||
+      onlyFinishPoker ||
       onlyLateReg ||
       onlyAvatars ||
       onlyRunout ||
@@ -9402,6 +9500,7 @@ async function main(): Promise<void> {
     if (onlyClosed) await closedOnly(cdp)
     if (onlyFinish) await finishOnly(cdp)
     if (onlyFinishOwn) await finishOwnOnly(cdp)
+    if (onlyFinishPoker) await finishPokerAddedOnly(cdp)
     if (onlyLateReg) for (const size of SIZES) await lateRegStep(cdp, size)
     if (onlyAvatars) await avatarsOnly(cdp)
     if (onlyRunout) await runoutOnly(cdp)
