@@ -60,7 +60,7 @@ import {
 } from '../calc/casinoLayout'
 import { topOdds, type CasinoOdds } from '../calc/casinoOdds'
 import { formatNumber, formatRub, parseChips, pluralForm } from '../calc/format'
-import { casinoFinish } from '../calc/finishGame'
+import { casinoFinish, casinoFinishStep, pokerAdded } from '../calc/finishGame'
 import { addCasino, gameMode } from '../calc/gameMode'
 import { allPicked, toggleAll } from '../calc/pick'
 import { lookClass, type Look } from '../calc/pokerLook'
@@ -317,18 +317,26 @@ export function CasinoDealScreen({ id }: { id: string }) {
   }
 
   // Перед записью и удалением игра перечитывается. Удалена или закрыта на другом устройстве — экран это и скажет, заново
-  // её не пишем; стала другой (раунды, участники, добавили покер) — в окне новые числа, решать ещё раз.
+  // её не пишем; стали другими раунды или участники — в окне новые числа, решать ещё раз; добавили покер — отсюда её не
+  // закончить: окно закрывается, раунд остаётся на столе, под столом — куда идти.
   // null — дальше делать нечего
   async function gameToFinish(shown: Game): Promise<Game | null> {
     const fresh = await getGame(id)
-    if (!fresh || fresh.closed) {
+    const step = casinoFinishStep(shown, fresh)
+    if (!fresh || step === 'gone') {
       clearRound(id)
       setAsking(false)
       setGame(fresh ?? null)
       return null
     }
-    const roundIds = (g: Game) => (g.casino ?? []).map((r) => r.id).join()
-    if (gameMode(fresh) !== 'casino' || roundIds(fresh) !== roundIds(shown) || fresh.players.length !== shown.players.length) {
+    if (step === 'poker') {
+      setGame(fresh)
+      setAsking(false)
+      act(revealRelease)
+      setError(pokerAdded(pending))
+      return null
+    }
+    if (step === 'changed') {
       setGame(fresh)
       setFinishError('Игра изменилась на другом устройстве — проверьте и нажмите ещё раз')
       return null
@@ -698,7 +706,11 @@ export function CasinoDealScreen({ id }: { id: string }) {
       )}
 
       <div className="casino-dock">
-        {error && <p className="warn">{error}</p>}
+        {error && (
+          <p className="warn" role="alert">
+            {error}
+          </p>
+        )}
         {!dealt ? (
           <>
             {why && <p className="warn">{why}</p>}

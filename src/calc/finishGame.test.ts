@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Game } from '../model'
 import { allin, award, call, fold, newTable, play, raise, start, type Step } from '../poker/testing'
 import type { TableState } from '../poker/table'
 import { DEFAULT_TOURNAMENT } from '../poker/tournament'
 import {
   botsFinish,
   casinoFinish,
+  casinoFinishStep,
   chipsBought,
   closedLine,
   ERASE_WAIT_MS,
@@ -12,9 +14,11 @@ import {
   handsFate,
   handsPlayed,
   handsText,
+  pokerAdded,
   roomFinish,
   type EraseState,
 } from './finishGame'
+import { addPoker } from './gameMode'
 
 const NBSP = ' '
 const MIN = 60_000
@@ -240,5 +244,50 @@ describe('окно «Закончить игру» (#465)', () => {
       '«Не сохранять» — игра удалится, в «Играх» её не будет.',
     ])
     expect(casinoFinish(1, 21, true).erase?.[0]).toBe('Сотрётся игра: 1 раунд, 21 участник.')
+  })
+})
+
+describe('казино: игра сменилась, пока открыто окно (#466, Р-173)', () => {
+  const round = (id: string) => ({ id, at: '2027-01-01T20:00:00.000Z', amounts: [] })
+  const shown: Game = {
+    id: 'g',
+    name: 'Вечер',
+    date: '2027-01-01',
+    rate: 1,
+    mode: 'casino',
+    players: [
+      { id: 'a', name: 'Аня' },
+      { id: 'b', name: 'Боря' },
+    ],
+    entries: [],
+    casino: [round('r1')],
+    updatedAt: '2027-01-01T20:00:00.000Z',
+  }
+
+  it('та же игра — дальше; удалена или закрыта — нет', () => {
+    expect(casinoFinishStep(shown, { ...shown })).toBe('go')
+    expect(casinoFinishStep(shown, undefined)).toBe('gone')
+    expect(casinoFinishStep(shown, { ...shown, closed: true })).toBe('gone')
+    expect(casinoFinishStep(shown, { ...addPoker(shown, 1), closed: true })).toBe('gone')
+  })
+
+  it('другие раунды или участники — в окне новые числа, и второе нажатие проходит', () => {
+    const grown: Game = { ...shown, casino: [round('r1'), round('r2')] }
+    expect(casinoFinishStep(shown, grown)).toBe('changed')
+    expect(casinoFinishStep(grown, grown)).toBe('go')
+    expect(casinoFinishStep(shown, { ...shown, players: [...shown.players, { id: 'c', name: 'Вика' }] })).toBe('changed')
+  })
+
+  it('добавили покер — окно закрыть, а не просить нажать ещё раз; записать или удалить игру отсюда нельзя никогда', () => {
+    const mixed = addPoker(shown, 1)
+    expect(casinoFinishStep(shown, mixed)).toBe('poker')
+    expect(casinoFinishStep(mixed, mixed)).toBe('poker')
+    expect(casinoFinishStep(shown, { ...mixed, casino: [round('r1'), round('r2')] })).toBe('poker')
+  })
+
+  it('слова под столом говорят, куда идти, а при незаписанном раунде — сначала записать его', () => {
+    for (const pending of [false, true]) expect(pokerAdded(pending)).toMatch(/^В игру добавили покер\. .*«←\sИгра» → «Закрыть игру»\.$/)
+    expect(pokerAdded(true)).toContain('Сначала запишите раунд')
+    expect(pokerAdded(false)).not.toContain('раунд')
   })
 })

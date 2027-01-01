@@ -1,9 +1,11 @@
 // «Закончить игру» с выбором (#465, Р-169): «Записать» или «Не сохранять» — слова окна и числа к ним. Окно —
 // src/screens/FinishPop.tsx; что сделать по кнопке, решает экран стола
+import type { Game } from '../model'
 import { ERASED_DAYS } from '../poker/protocol'
 import type { TableState } from '../poker/table'
 import { prizePool } from '../poker/tournament'
 import { formatNumber, formatRub, pluralForm } from './format'
+import { gameMode } from './gameMode'
 
 export type FinishAsk = {
   title: string
@@ -156,4 +158,23 @@ export function casinoFinish(rounds: number, players: number, pending: boolean):
     'Играли на деньги — сначала нажмите «Назад» и «Записать».',
   ]
   return { title: FINISH_TITLE, lines, save: 'Записать', erase: rounds > 0 ? erase : null }
+}
+
+// Игра перечитана по кнопке окна: shown — та, чьи числа в окне, fresh — та, что в хранилище сейчас. go — записывать или
+// удалять; gone — удалена или закрыта на другом устройстве; poker — в ней теперь и покер: закрыть или удалить её отсюда
+// нельзя, пропал бы покер вечера, и сколько ни нажимай — окно закрывается (pokerAdded); changed — другие раунды или
+// участники: в окне новые числа, решать ещё раз
+export type CasinoFinishStep = 'go' | 'gone' | 'poker' | 'changed'
+
+export function casinoFinishStep(shown: Game, fresh: Game | undefined): CasinoFinishStep {
+  if (!fresh || fresh.closed) return 'gone'
+  if (gameMode(fresh) !== 'casino') return 'poker'
+  const roundIds = (g: Game) => (g.casino ?? []).map((r) => r.id).join()
+  return roundIds(fresh) !== roundIds(shown) || fresh.players.length !== shown.players.length ? 'changed' : 'go'
+}
+
+// Слова под столом, когда окно закрылось из-за покера; pending — раунд на столе не записан, он остался
+export function pokerAdded(pending: boolean): string {
+  const first = pending ? 'Сначала запишите раунд, потом:' : 'Закончить её — на экране игры:'
+  return `В игру добавили покер. ${first} «←\u00a0Игра» → «Закрыть игру».`
 }
